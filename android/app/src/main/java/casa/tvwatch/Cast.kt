@@ -145,7 +145,7 @@ object Cast {
   fun emitiendo(context: Context): Boolean = sesion(context) != null
 
   /** Lo que se está emitiendo ahora, para poder recargarlo con otro audio. */
-  data class Emision(val fileId: Int, val itemId: Int, val episodioId: Int?, val titulo: String, val audioId: Int?, val subtituloId: String? = null)
+  data class Emision(val fileId: Int, val itemId: Int, val episodioId: Int?, val titulo: String, val audioId: Int?, val subtituloId: String? = null, val original: Boolean = false)
 
   @Volatile var emision: Emision? = null
 
@@ -236,6 +236,7 @@ object Cast {
     audioId: Int? = null,
     subtituloPuesto: Long? = null,
     abrirControl: Boolean = true,
+    forzarHls: Boolean = false,
   ) {
     val s = sesion(context) ?: return
     val cliente = s.remoteMediaClient ?: return
@@ -275,7 +276,9 @@ object Cast {
       } else null
     }
     val subtituloIdStr = subtituloActivo?.let { idx -> infoPistas?.subtitles?.getOrNull((idx - 1).toInt())?.id } ?: "off"
-    emision = Emision(fileId, itemId, episodioId, titulo, audio?.id, subtituloIdStr)
+    // «Original» (sin tope) y un fichero que el Chromecast puede leer tal cual: se manda sin recodificar.
+    val original = !forzarHls && tope == 0 && infoPistas != null && sePuedeMandarOriginal(infoPistas, audio, s.castDevice?.modelName)
+    emision = Emision(fileId, itemId, episodioId, titulo, audio?.id, subtituloIdStr, original)
     idsSubtitulos = infoPistas?.subtitles?.map { it.id } ?: emptyList()
     saltos = infoPistas?.skip ?: emptyList()
     if (infoPistas != null) Registro.i("pistas", "cast: " + Pistas.describir(infoPistas.audio, audio))
@@ -302,13 +305,14 @@ object Cast {
       addImage(WebImage(Uri.parse("$base/api/items/$itemId/fanart?w=1280&token=$token")))
     }
     val info = MediaInfo.Builder(
-      "$base/api/play/$fileId/hls/master.m3u8?token=$token" +
+      if (original) "$base/api/play/$fileId/stream?raw=1&token=$token"
+      else "$base/api/play/$fileId/hls/master.m3u8?token=$token" +
         (if (surround) "&surround=1" else "") +
         (if (tope > 0) "&max=$tope" else "") +
         (audio?.let { "&audio=${it.id}" } ?: ""),
     )
       .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-      .setContentType("application/x-mpegURL")
+      .setContentType(if (!original) "application/x-mpegURL" else if (infoPistas?.container?.contains("mp4") == true) "video/mp4" else "video/x-matroska")
       .setMetadata(meta)
       .setMediaTracks(pistas)
       .setTextTrackStyle(
@@ -323,7 +327,7 @@ object Cast {
 
     // Qué tele es y a qué se le manda (sin el token), para poder leerlo en el registro si algo falla.
     val tele = s.castDevice
-    Registro.i("cast", "tope ${if (tope > 0) "${tope}p" else "ninguno"} · emitiendo a «${tele?.friendlyName}» (${tele?.modelName}) · fichero=$fileId desde=${desde.toInt()}s · servidor=$base")
+    Registro.i("cast", "${if (original) "ORIGINAL ${infoPistas?.video?.codec} ${infoPistas?.video?.height}p ${audio?.codec}" else "recodificado"} · tope ${if (tope > 0) "${tope}p" else "ninguno"} · emitiendo a «${tele?.friendlyName}» (${tele?.modelName}) · fichero=$fileId desde=${desde.toInt()}s · servidor=$base")
     cliente.load(
       MediaLoadRequestData.Builder()
         .setMediaInfo(info)
@@ -336,6 +340,10 @@ object Cast {
         Registro.i("cast", "la tele aceptó el contenido")
       } else {
         Registro.e("cast", "la tele NO aceptó el contenido: código ${r.status.statusCode} ${r.status.statusMessage ?: ""}", null)
+        if (original) {
+          volverARecodificar(context, desde)
+          return@setResultCallback
+        }
         android.widget.Toast.makeText(context, "La tele no ha aceptado el vídeo (código ${r.status.statusCode})", android.widget.Toast.LENGTH_LONG).show()
       }
     }
@@ -360,6 +368,7 @@ object Cast {
           Registro.e("cast", "la tele no ha podido reproducirlo (receptor parado por error)", null)
           cliente.unregisterCallback(this)
           vigilante = null
+          if (original) volverARecodificar(context, ultimaPosicion?.first?.let { it / 1000.0 } ?: desde)
         }
       }
     }
@@ -372,6 +381,36 @@ object Cast {
   }
 
   private var oyente: RemoteMediaClient.ProgressListener? = null
+
+  /**
+   * ¿Puede el Chromecast leer el fichero tal cual? Sin probar en ningún aparato (no hay uno a mano): por eso, si falla,
+   * `volverARecodificar` lo manda otra vez por el HLS de siempre en el mismo segundo.
+   *  - Vídeo H.264 o HEVC en MKV o MP4. El receptor por defecto no anuncia MKV, pero los Google TV lo suelen leer.
+   *  - Audio AAC, AC3 o E-AC3 (con o sin Atmos): el Chromecast pasa AC3/E-AC3 por HDMI a la tele o la barra.
+   *  - La pista elegida es la PRIMERA del fichero: otra obliga al servidor a rehacer el MKV por tubería, sin Range,
+   *    y el Chromecast no podría saltar. Con otra pista se va por HLS (que sí cambia de idioma).
+   *  - El «Chromecast HD» no decodifica 4K: un fichero de más de 1080p va recodificado a 1080p.
+   * Un Chromecast que no lea HEVC (3.ª gen) da error y cae al HLS solo.
+   */
+  private fun sePuedeMandarOriginal(info: casa.tvwatch.datos.InfoReproduccion, audio: casa.tvwatch.datos.PistaAudio?, modelo: String?): Boolean {
+    val v = info.video ?: return false
+    if (v.codec !in setOf("h264", "hevc")) return false
+    // `container` es el format_name de ffprobe: «matroska,webm» o «mov,mp4,m4a,3gp,3g2,mj2» (probe.ts:168).
+    if (!(info.container.contains("matroska") || info.container.contains("mp4"))) return false
+    if (audio == null || audio.id != info.audio.firstOrNull()?.id) return false
+    val c = audio.codec.lowercase()
+    if (!(c == "aac" || c == "ac3" || c.startsWith("eac3"))) return false
+    if (modelo.equals("Chromecast HD", ignoreCase = true) && v.height > 1100) return false
+    return true
+  }
+
+  /** El original no ha funcionado en este Chromecast: lo mismo por HLS recodificado, desde el mismo sitio. */
+  private fun volverARecodificar(context: Context, desde: Double) {
+    val e = emision ?: return
+    Registro.w("cast", "el original no va en este Chromecast: paso a recodificado en ${desde.toInt()} s")
+    android.widget.Toast.makeText(context, "Este Chromecast no lee el original: se manda recodificado", android.widget.Toast.LENGTH_SHORT).show()
+    emitir(context, e.fileId, e.itemId, e.episodioId, e.titulo, desde, e.audioId, abrirControl = false, forzarHls = true)
+  }
 
   private var oyenteSesion: com.google.android.gms.cast.framework.SessionManagerListener<CastSession>? = null
 
