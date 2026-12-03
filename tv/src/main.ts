@@ -27,6 +27,7 @@ import { actual, ajustarListaEpisodios, ajustarVentanaRejilla, alEnfocar, alEnfo
 import { Reproductor, calcularRectDisplay } from './player.ts';
 import { abrirApp, cargarAppsInstaladas, idDeApp } from './plataformas.ts';
 import { apuntar } from './registro.ts';
+import { itemDeLaVistaPrevia, publicarVistaPrevia } from './vista-previa.ts';
 import { quitarEsquema, urlServidor } from './servidor-url.ts';
 import { posicionDeReintento } from './reintento.ts';
 import { etiquetaNR } from './edad.ts';
@@ -138,6 +139,16 @@ const ACCIONES: Record<string, string> = {
   marcadorSi: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor"/>',
   metadatos: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   eliminar: '<path d="M4.5 7h15M9.5 7V4.6h5V7M6.6 7l.9 12.4h9l.9-12.4M10.2 10.8v5.4M13.8 10.8v5.4"/>',
+  // Reproductor (03/12/2026): los botones del OSD pasan de texto a iconos, como los de la ficha.
+  atras: '<path d="M11.5 6.5L5 12l6.5 5.5zM19 6.5L12.5 12l6.5 5.5z" fill="currentColor" stroke="none"/>',
+  alante: '<path d="M12.5 6.5L19 12l-6.5 5.5zM5 6.5L11.5 12 5 17.5z" fill="currentColor" stroke="none"/>',
+  pausa: '<rect x="6.5" y="5" width="3.6" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.9" y="5" width="3.6" height="14" rx="1" fill="currentColor" stroke="none"/>',
+  escucha: '<path d="M6 4v16M12 4v16M18 4v16"/><circle cx="6" cy="14.5" r="2.2" fill="currentColor"/><circle cx="12" cy="8.5" r="2.2" fill="currentColor"/><circle cx="18" cy="15.5" r="2.2" fill="currentColor"/>',
+  capitulos: '<path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/><circle cx="5" cy="6.5" r="1.3" fill="currentColor"/><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="5" cy="17.5" r="1.3" fill="currentColor"/>',
+  siguiente: '<path d="M5.5 5.5L15 12l-9.5 6.5z" fill="currentColor" stroke="none"/><path d="M18.3 5.5v13" stroke-width="2.4"/>',
+  marcar: '<path d="M5.5 21V4M5.5 4.5h11.5l-2.4 4.2 2.4 4.3H5.5"/>',
+  dormir: '<path d="M20 14.6A8.5 8.5 0 1 1 9.4 4a6.9 6.9 0 0 0 10.6 10.6z"/>',
+  info: '<circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none"/>',
 };
 
 const iconoAccion = (nombre: string) =>
@@ -4856,38 +4867,47 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     }
   };
 
+  // Icono y rótulo del botón: el rótulo solo se ve en el enfocado (como en la ficha) y es el que dice el estado.
+  const contenidoBotonOsd = (icono: string, texto: string) =>
+    iconoAccion(icono) + '<span class="rotulo">' + esc(texto) + '</span>';
   const refrescarPlay = () => {
     const b = cajaBotones.querySelector<HTMLElement>('[data-accion="play"]');
-    if (b) b.textContent = reproductor.reproduciendo() ? tr('Pausa', 'Pause') : t('play');
+    if (!b) return;
+    const enMarcha = reproductor.reproduciendo();
+    const texto = enMarcha ? tr('Pausa', 'Pause') : t('play');
+    b.innerHTML = contenidoBotonOsd(enMarcha ? 'pausa' : 'play', texto);
+    b.setAttribute('aria-label', texto);
   };
 
   /** «Capítulos» solo aparece si el fichero los trae; por eso se reconstruye. */
   const construirBotones = () => {
+    const enMarcha = reproductor.reproduciendo();
     const lista = [
-      { accion: 'atras', texto: '\u25c0\u25c0' },
-      { accion: 'play', texto: reproductor.reproduciendo() ? tr('Pausa', 'Pause') : t('play') },
-      { accion: 'alante', texto: '\u25b6\u25b6' },
-      { accion: 'audio', texto: t('audio') },
-      { accion: 'escucha', texto: modoAudio === 'normal' ? tr('Escucha: normal', 'Sound: original') : modoAudio === 'night' ? tr('Escucha: noche', 'Sound: night') : tr('Escucha: voces', 'Sound: voices') },
-      { accion: 'subs', texto: t('subtitles') },
+      { accion: 'atras', icono: 'atras', texto: tr('Retroceder', 'Rewind') },
+      { accion: 'play', icono: enMarcha ? 'pausa' : 'play', texto: enMarcha ? tr('Pausa', 'Pause') : t('play') },
+      { accion: 'alante', icono: 'alante', texto: tr('Avanzar', 'Forward') },
+      { accion: 'audio', icono: 'audio', texto: t('audio') },
+      { accion: 'escucha', icono: 'escucha', texto: modoAudio === 'normal' ? tr('Escucha: normal', 'Sound: original') : modoAudio === 'night' ? tr('Escucha: noche', 'Sound: night') : tr('Escucha: voces', 'Sound: voices') },
+      { accion: 'subs', icono: 'subtitulos', texto: t('subtitles') },
     ];
     if (infoServidor && infoServidor.chapters && infoServidor.chapters.length > 1) {
-      lista.push({ accion: 'capitulos', texto: tr('Capítulos', 'Chapters') });
+      lista.push({ accion: 'capitulos', icono: 'capitulos', texto: tr('Capítulos', 'Chapters') });
     }
     // En series, pasar al siguiente sin esperar a que acabe (con la misma cuenta atrás de siempre).
-    if (siguienteEpisodio()) lista.push({ accion: 'siguiente', texto: tr('Siguiente episodio', 'Next episode') });
+    if (siguienteEpisodio()) lista.push({ accion: 'siguiente', icono: 'siguiente', texto: tr('Siguiente episodio', 'Next episode') });
     const esSerie = episodeId !== null;
     const skips = infoServidor?.skip || [];
     const introCompleta = skips.some((s) => s.kind === 'intro' && s.confidence >= 100);
     const creditosCompletos = skips.some((s) => s.kind === 'credits' && s.confidence >= 100);
     const todoAl100 = esSerie ? (introCompleta && creditosCompletos) : creditosCompletos;
-    if (soyAdmin && !todoAl100) lista.push({ accion: 'marcar', texto: tr('Marcar tramo', 'Set markers') });
-    const txtDormir = minutosApagado > 0 ? tr('Dormir: ' + minutosApagado + 'm', 'Sleep: ' + minutosApagado + 'm') : tr('Temporizador', 'Sleep timer');
-    lista.push({ accion: 'dormir', texto: txtDormir });
-    lista.push({ accion: 'info', texto: tr('Información', 'Info') });
+    if (soyAdmin && !todoAl100) lista.push({ accion: 'marcar', icono: 'marcar', texto: tr('Marcar tramo', 'Set markers') });
+    const txtDormir = minutosApagado > 0 ? tr('Dormir: ' + minutosApagado + ' min', 'Sleep: ' + minutosApagado + ' min') : tr('Temporizador', 'Sleep timer');
+    lista.push({ accion: 'dormir', icono: 'dormir', texto: txtDormir });
+    lista.push({ accion: 'info', icono: 'info', texto: tr('Información', 'Info') });
 
     cajaBotones.innerHTML = lista
-      .map((b) => '<button class="boton-osd" data-accion="' + b.accion + '">' + b.texto + '</button>')
+      .map((b) => '<button class="boton-osd' + (b.accion === 'play' ? ' principal' : '') + (b.accion === 'dormir' && minutosApagado > 0 ? ' activo' : '') +
+        '" data-accion="' + b.accion + '" aria-label="' + esc(b.texto) + '">' + contenidoBotonOsd(b.icono, b.texto) + '</button>')
       .join('');
     botones = [];
     cajaBotones.querySelectorAll<HTMLElement>('[data-accion]').forEach((el) => {
@@ -7686,7 +7706,19 @@ async function arrancar() {
     soyAdmin = u.is_admin === 1;
     perfilInfantil = Boolean(u.kid_ratings && u.kid_ratings.length > 0);
   }).catch(() => undefined);
-  pantallaPortada().then(quitarArranque, quitarArranque);
+  pantallaPortada().then(() => {
+    quitarArranque();
+    // Filas en el menú de la tele (ver vista-previa.ts) con lo que ya trajo la portada.
+    if (portadaGuardada) publicarVistaPrevia(portadaGuardada.datos.rows);
+    // Abierta desde una carátula del menú de la tele: a su ficha.
+    const desdeMenu = itemDeLaVistaPrevia();
+    if (desdeMenu) void pantallaFicha(desdeMenu);
+  }, quitarArranque);
+  // Con la app ya abierta, la carátula llega por este evento (eden_resume en config.xml).
+  window.addEventListener('appcontrol', () => {
+    const id = itemDeLaVistaPrevia();
+    if (id && !document.body.classList.contains('viendo')) void pantallaFicha(id);
+  });
   escucharAlMovil();
 }
 

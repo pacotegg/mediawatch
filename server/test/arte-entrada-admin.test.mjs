@@ -84,3 +84,18 @@ test('la ficha de datos de un título de entrada solo se sirve a un administrado
   assert.equal((await pedir('GET', `/api/items/${idEntrada}?entrada=1`, { galleta: galletaNormal })).status, 404, 'un perfil normal nunca');
   assert.equal((await pedir('GET', `/api/items/${idBiblioteca}?entrada=1`, { galleta: galletaNormal })).status, 200, 'y la marca no estorba en una biblioteca real');
 });
+
+/*
+ * Las filas del menú de la tele (Smart Hub Preview) solo aceptan PNG o JPG: con las miniaturas en WebP la tele pintó la
+ * fila del icono PNG y descartó las de carátulas (03/12/2026). `formato=jpg` da la misma miniatura en JPEG.
+ */
+test('miniatura en JPEG con formato=jpg, y en WebP sin él', async () => {
+  const jpg = await pedir('GET', `/api/items/${idBiblioteca}/poster?w=50&formato=jpg`, { galleta: galletaNormal });
+  assert.equal(jpg.status, 200);
+  assert.equal(jpg.headers.get('content-type'), 'image/jpeg');
+  const b = Buffer.from(await jpg.arrayBuffer());
+  assert.equal(b[0], 0xff);
+  assert.equal(b[1], 0xd8);
+  const webp = await pedir('GET', `/api/items/${idBiblioteca}/poster?w=50`, { galleta: galletaNormal });
+  assert.equal(webp.headers.get('content-type'), 'image/webp');
+});

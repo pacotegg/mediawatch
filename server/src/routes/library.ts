@@ -55,11 +55,11 @@ async function sendImage(reply: FastifyReply, path: string) {
     .send(createReadStream(path));
 }
 
-async function serveArt(reply: FastifyReply, source: string | null, width: number | undefined) {
+async function serveArt(reply: FastifyReply, source: string | null, width: number | undefined, formato: 'webp' | 'jpg' = 'webp') {
   if (!source) return reply.code(404).send({ error: 'Sin imagen' });
   if (!width) return sendImage(reply, source);
   try {
-    return sendImage(reply, await thumbnail(source, Math.min(Math.round(width), 1920)));
+    return sendImage(reply, await thumbnail(source, Math.min(Math.round(width), 1920), formato));
   } catch {
     return sendImage(reply, source);
   }
@@ -1003,7 +1003,9 @@ export default async function libraryRoutes(app: FastifyInstance) {
       // Lo de una carpeta de ENTRADA del scraper solo lo ve el administrador (el Asistente y la Biblioteca del Scraper lo pintan); para el resto no existe.
       const tabla = currentUser(req)?.is_admin ? 'items' : 'items_biblioteca';
       const row = db.prepare(`SELECT ${column} AS src FROM ${tabla} WHERE id = ?`).get(id) as { src: string | null } | undefined;
-      return serveArt(reply, row?.src ?? null, width);
+      // `formato=jpg`: las filas del menú de la tele (Smart Hub Preview) no aceptan WebP.
+      const formato = (req.query as { formato?: string }).formato === 'jpg' ? 'jpg' : 'webp';
+      return serveArt(reply, row?.src ?? null, width, formato);
     });
   }
 

@@ -25,6 +25,22 @@
        excepción y el botón no haría nada. -->
   <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
 
+  <!-- Filas en el menú de la tele (Smart Hub Preview, «personal preview»): las entrega el servicio de fondo
+       service/service.js. eden_resume con reload='disable': al pulsar una carátula con la app ya abierta, le llega
+       el dato sin recargarla. Probado en la QN93A el 03/12/2026 (ver vista-previa.ts). -->
+  <tizen:metadata key="http://samsung.com/tv/metadata/use.preview" value="bg_service"/>
+  <tizen:app-control>
+    <tizen:src name="index.html" reload="disable"/>
+    <tizen:operation name="http://samsung.com/appcontrol/operation/eden_resume"/>
+  </tizen:app-control>
+  <tizen:service id="Cineteca01.preview" auto-restart="false">
+    <tizen:content src="service/service.js"/>
+    <tizen:name>preview</tizen:name>
+    <tizen:icon src="icon.png"/>
+    <tizen:description>Filas de Media Watch en el menú de la tele</tizen:description>
+    <tizen:category name="http://tizen.org/category/service"/>
+  </tizen:service>
+
   <!-- El servidor va por HTTP en la red local, no por HTTPS. -->
   <access origin="*" subdomains="true"/>
 

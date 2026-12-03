@@ -2074,25 +2074,83 @@ body.rend-rapido .lamina img {
   font-weight: 600;
 }
 
+/*
+ * Botones del reproductor (03/12/2026): círculos con icono como los de la ficha, en una sola línea; el nombre (y el estado:
+ * «Escucha: noche», «Dormir: 30 min») sale debajo solo en el enfocado. Antes eran bloques de texto de 24 px que no cabían
+ * en una línea. El hueco de abajo es para ese rótulo.
+ */
 .osd-botones {
   clear: both;
-  padding-top: 24px;
+  display: flex;
+  align-items: center;
+  padding-top: 22px;
+  padding-bottom: 34px;
 }
 
 .boton-osd {
-  margin-right: 14px;
-  padding: 14px 30px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  margin-right: 16px;
+  padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   background: rgba(255, 255, 255, 0.14);
   color: var(--texto);
   font-family: inherit;
-  font-size: 24px;
+  transition: transform 0.13s ease-out;
+}
+
+.boton-osd .icono-accion {
+  display: block;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+
+/* Reproducir/pausa, un poco mayor para encontrarlo de un vistazo. */
+.boton-osd.principal {
+  width: 72px;
+  height: 72px;
+}
+
+.boton-osd.principal .icono-accion {
+  width: 36px;
+  height: 36px;
+}
+
+/* Temporizador puesto: el icono en dorado aunque no esté enfocado. */
+.boton-osd.activo {
+  color: var(--acento);
 }
 
 .boton-osd.enfocado {
   background: #fff;
   color: #111;
+  transform: scale(1.08);
+}
+
+.boton-osd .rotulo {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 10px;
+  transform: translateX(-50%);
+  font-size: 20px;
+  line-height: 24px;
+  white-space: nowrap;
+  color: var(--texto);
+  opacity: 0;
+  transition: opacity 0.15s linear;
+  pointer-events: none;
+}
+
+.boton-osd.enfocado .rotulo {
+  opacity: 1;
 }
 
 /*

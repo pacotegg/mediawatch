@@ -83,7 +83,11 @@ async function selloDe(ruta: string): Promise<{ mtimeMs: number; size: number }>
   return { mtimeMs: st.mtimeMs, size: st.size };
 }
 
-export async function thumbnail(source: string, width: number): Promise<string> {
+/*
+ * `formato = 'jpg'`: solo para las filas del menú de la tele (Smart Hub Preview), que no aceptan WebP. La clave lleva «|jpg»
+ * para no tocar las de siempre (las WebP no se rehacen).
+ */
+export async function thumbnail(source: string, width: number, formato: 'webp' | 'jpg' = 'webp'): Promise<string> {
   let stat;
   try {
     stat = await selloDe(source);
@@ -91,11 +95,11 @@ export async function thumbnail(source: string, width: number): Promise<string> 
     // La fila puede ser de antes de pasar el arte a WebP: se prueba la hermana (.webp, .jpg, .png).
     const hermana = await hermanaDeArte(source);
     if (!hermana) throw new Error('imagen no encontrada');
-    return thumbnail(hermana, width);
+    return thumbnail(hermana, width, formato);
   }
 
-  const key = createHash('sha1').update(`${source}|${stat.mtimeMs}|${stat.size}|${width}`).digest('hex');
-  const out = join(CACHE_DIR, `${key}.webp`);
+  const key = createHash('sha1').update(`${source}|${stat.mtimeMs}|${stat.size}|${width}${formato === 'jpg' ? '|jpg' : ''}`).digest('hex');
+  const out = join(CACHE_DIR, `${key}.${formato}`);
   if (await existe(out)) {
     const ahora = new Date();
     utimes(out, ahora, ahora).catch(() => { /* no es crítico */ });
@@ -105,9 +109,11 @@ export async function thumbnail(source: string, width: number): Promise<string> 
   // Fallback: la caché anterior era jpg/png; servirla mientras exista.
   // Sin tocar mtime: a los 45 días limpiarCache() la borra y la siguiente
   // petición genera el webp.
-  for (const ext of ['.jpg', '.png']) {
-    const legacy = join(CACHE_DIR, `${key}${ext}`);
-    if (await existe(legacy)) return legacy;
+  if (formato === 'webp') {
+    for (const ext of ['.jpg', '.png']) {
+      const legacy = join(CACHE_DIR, `${key}${ext}`);
+      if (await existe(legacy)) return legacy;
+    }
   }
 
   const pending = inFlight.get(out);
@@ -122,8 +128,7 @@ export async function thumbnail(source: string, width: number): Promise<string> 
         '-i', source,
         '-frames:v', '1',
         '-vf', `scale=${width}:-1:flags=lanczos`,
-        '-q:v', '60',
-        '-f', 'webp',
+        ...(formato === 'jpg' ? ['-c:v', 'mjpeg', '-q:v', '4', '-f', 'mjpeg'] : ['-q:v', '60', '-f', 'webp']),
         tmp,
       ];
       // Temporal + renombrado: una salida a medias o vacía de un ffmpeg fallido
