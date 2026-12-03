@@ -12,7 +12,7 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
-## 3.99 — 03/12/2026
+## 4.0 — 03/12/2026
 
 - Nuevo «Mi historial» en Opciones: lo que has visto, cuántas películas, series y episodios, y curiosidades (tu género favorito, tu mayor maratón, cuándo ves más y tu mejor racha de días).
 - «Quién está viendo» (administrador): cada persona sale una sola vez, con sus aparatos debajo en un desplegable, en vez de repetirse por cada móvil, tele o navegador.
@@ -20,6 +20,10 @@ al final, en bloques por intervalo, sin asignarlos a un número.
 - Chromecast: se guarda el subtítulo que de verdad tienes puesto y la posición exacta al cortar la emisión.
 - Chromecast en calidad «Original»: manda la película tal cual, sin recodificar (4K y HDR en los Chromecast que lo admiten, 1080p en el Chromecast HD). Si ese Chromecast no puede con ella, sigue solo en la versión recodificada desde el mismo punto.
 - El botón «En la tele» pasa a llamarse «App de la tele»: manda a la app MediaWatch de la Samsung, no es Chromecast (para eso, el icono de Cast de arriba).
+
+## 3.99 — 03/12/2026
+
+Solo se publicó en GitHub y nunca se ofreció en la página de instalación: todo lo que traía va en la 4.0, junto con el envío del original al Chromecast.
 
 ## 3.98 — 23/11/2026
 
