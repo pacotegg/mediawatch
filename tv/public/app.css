@@ -25,9 +25,9 @@
   --superficie: #23242c;
   --panel: #1d1e25;
 
-  --acento: #0094ff;
-  --acento-claro: #6ec4ff;
-  --acento-suave: rgba(0, 148, 255, 0.22);
+  --acento: #f0a54a;
+  --acento-claro: #ffc880;
+  --acento-suave: rgba(240, 165, 74, 0.22);
   --verde: #1bfd8d;
   --rojo: #ff223c;
 
@@ -441,7 +441,7 @@ button {
   background: #fff;
   color: var(--fondo);
   transform: scale(1.06);
-  box-shadow: 0 0 0 4px rgba(0, 148, 255, 0.55);
+  box-shadow: 0 0 0 4px rgba(240, 165, 74, 0.55);
 }
 
 /* ----------------------------------------------------------------- filas */
@@ -699,8 +699,8 @@ body.rend-rapido .lamina img {
 }
 
 .estuche-3d-tv.enfocado .estuche-caja-tv {
-  border-color: rgba(56, 189, 248, 0.8);
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.5), 0 30px 65px rgba(0, 0, 0, 0.95);
+  border-color: rgba(240, 165, 74, 0.85);
+  box-shadow: 0 0 0 3px rgba(240, 165, 74, 0.5), 0 30px 65px rgba(0, 0, 0, 0.95);
 }
 
 .estuche-lomo-sup-tv {
@@ -1000,8 +1000,7 @@ body.rend-rapido .lamina img {
 .coleccionista-estuche {
   position: relative;
   transform-style: preserve-3d;
-  /* Inclinar con las flechas: medio segundo con frenada larga, en vez de un salto de 0,16 s por pulsación. */
-  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  /* Sin transición: el giro con las flechas lo lleva el script fotograma a fotograma (ver dialogoEdicionColeccionista). */
   will-change: transform;
 }
 
@@ -4607,8 +4606,8 @@ body.viendo-extra .marco * {
 }
 
 .tarjeta-capitulo.activa {
-  border-color: rgba(59, 130, 246, 0.7);
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.35);
+  border-color: rgba(240, 165, 74, 0.7);
+  box-shadow: 0 0 20px rgba(240, 165, 74, 0.35);
 }
 
 .thumb-capitulo {
@@ -4660,10 +4659,10 @@ body.viendo-extra .marco * {
   left: 8px;
   padding: 4px 10px;
   border-radius: 8px;
-  background: #3b82f6;
+  background: var(--acento);
   font-size: 12px;
   font-weight: 700;
-  color: #fff;
+  color: #12100c;
   letter-spacing: 0.5px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
 }
@@ -4680,7 +4679,7 @@ body.viendo-extra .marco * {
 .barra-cap i {
   display: block;
   height: 100%;
-  background: #3b82f6;
+  background: var(--acento);
 }
 
 .meta-capitulo {
@@ -4763,19 +4762,28 @@ body.viendo-extra .marco * {
 }
 
 .ficha.animar-entrada {
-  animation: entradaFicha 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: entradaFicha 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes entradaFicha {
   0% {
     opacity: 0;
-    transform: scale(0.96) translateZ(0);
+    transform: translate3d(0, 28px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateZ(0);
+    transform: translate3d(0, 0, 0);
   }
+}
+
+/* El fondo se funde hasta su atenuación normal (0,3, ver .ficha-fondo img). */
+.ficha-fondo.animar-entrada img {
+  animation: fundidoFondoFicha 0.4s ease-out backwards;
+}
+
+@keyframes fundidoFondoFicha {
+  from { opacity: 0; }
+  to { opacity: 0.3; }
 }
 
 /* Aviso de calificación de edad al arrancar reproducción (estilo Apple TV) */
@@ -4868,3 +4876,37 @@ body.viendo-extra .marco * {
 .aviso-edad-textos > * + * { margin-top: 3px; }
 .campos-meta > * { margin: 0 8px 8px 0; }
 .perfiles > * { margin: 0 7px 14px; }
+
+/*
+ * Pantalla de arranque estilo Plex (03/12/2026): fondo negro y el logo que aparece en fundido mientras carga la portada;
+ * main.ts (quitarArranque) la funde y la retira. Solo opacity y transform.
+ */
+#arranque {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  z-index: 2000;
+  background: #0a0a0b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.45s ease;
+}
+
+#arranque img {
+  width: 300px;
+  height: 300px;
+  opacity: 0;
+  animation: aparecerLogoArranque 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards;
+}
+
+#arranque.fuera {
+  opacity: 0;
+}
+
+@keyframes aparecerLogoArranque {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}

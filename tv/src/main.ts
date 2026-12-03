@@ -2232,10 +2232,13 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
    * porque el fondo ya es la imagen, y el detalle técnico se aparta a una
    * esquina: interesa antes de darle a reproducir, pero no compite con el resto.
    */
+  // Entrada (03/12/2026): el fondo se funde y el contenido sube, ~0,3 s, solo transform y opacity. Al abrir la ficha, no al
+  // repintarla (focoInicialId: se vuelve a ella) ni cuando el cartel ya vuela a pantalla completa, que hace de transición.
+  const conEntrada = focoInicialId === undefined && !(vuelo && vuelo.vuela);
   let cuerpo =
-    '<div class="ficha-fondo">' + (ficha.has_fanart ? '<img src="' + imagen.fondo(ficha.id, 1920) + '" alt="">' : '') + '</div>' +
+    '<div class="ficha-fondo' + (conEntrada ? ' animar-entrada' : '') + '">' + (ficha.has_fanart ? '<img src="' + imagen.fondo(ficha.id, 1920) + '" alt="">' : '') + '</div>' +
     '<div class="ficha-velo"></div>' +
-    '<div class="ficha' + (elOrigen && !(vuelo && vuelo.vuela) ? ' animar-entrada' : '') + '" data-bloque>' +
+    '<div class="ficha' + (conEntrada ? ' animar-entrada' : '') + '" data-bloque>' +
     '<div class="ficha-cuerpo">' +
 
     (ficha.has_logo
@@ -3729,8 +3732,29 @@ function dialogoEdicionColeccionista(ficha: Ficha, elOrigen?: HTMLElement | null
   const estuche = capa.querySelector<HTMLElement>('.coleccionista-estuche')!;
   let abierto = false;
 
+  // El giro con las flechas sigue al objetivo fotograma a fotograma (requestAnimationFrame) en vez de con una transición
+  // CSS: cada pulsación reiniciaba la transición de 0,5 s y, con la tecla mantenida, avanzaba a tirones y muy despacio.
+  let rotacionVista = rotacionY;
+  let giroPendiente = 0;
+  let ultimoFotograma = 0;
   const actualizarPerspectiva = () => {
-    estuche.style.transform = 'translate(0, 0) scale(1) rotateY(' + rotacionY + 'deg) rotateX(2deg)';
+    estuche.style.transform = 'translate(0, 0) scale(1) rotateY(' + rotacionVista.toFixed(2) + 'deg) rotateX(2deg)';
+  };
+  const pasoGiro = (ahora: number) => {
+    const dt = ultimoFotograma ? Math.min(64, ahora - ultimoFotograma) : 16.7;
+    ultimoFotograma = ahora;
+    const falta = rotacionY - rotacionVista;
+    if (Math.abs(falta) < 0.05) {
+      rotacionVista = rotacionY;
+      actualizarPerspectiva();
+      giroPendiente = 0;
+      ultimoFotograma = 0;
+      return;
+    }
+    // ~90 % del camino en 160 ms, independiente de los fotogramas por segundo de la tele.
+    rotacionVista += falta * (1 - Math.pow(0.75, dt / 16.7));
+    actualizarPerspectiva();
+    giroPendiente = window.requestAnimationFrame(pasoGiro);
   };
 
   // Al acabar la apertura (vuelo, tapa y disco: 2,1 s; ver app.css) se suelta la clase: la tapa y el libro ya están en
@@ -3745,6 +3769,7 @@ function dialogoEdicionColeccionista(ficha: Ficha, elOrigen?: HTMLElement | null
       estuche.classList.remove('animando-apertura');
       estuche.classList.add('abierto');
       abierto = true;
+      rotacionVista = rotacionY;
       actualizarPerspectiva();
     }, 2150);
   };
@@ -3759,6 +3784,7 @@ function dialogoEdicionColeccionista(ficha: Ficha, elOrigen?: HTMLElement | null
     if (cerrando) return;
     cerrando = true;
     window.clearTimeout(temporizadorApertura);
+    if (giroPendiente) window.cancelAnimationFrame(giroPendiente);
     alPulsar(teclasAntes);
     if (focoAntes) enfocar(focoAntes);
     capa.classList.remove('preparando');
@@ -3770,8 +3796,8 @@ function dialogoEdicionColeccionista(ficha: Ficha, elOrigen?: HTMLElement | null
     if (tecla === TECLA.IZQUIERDA || tecla === TECLA.DERECHA) {
       // Antes de que termine la apertura, la animación manda: tocar el transform ahora lo haría saltar.
       if (!abierto) return true;
-      rotacionY = tecla === TECLA.IZQUIERDA ? Math.max(-28, rotacionY - 5) : Math.min(28, rotacionY + 5);
-      actualizarPerspectiva();
+      rotacionY = tecla === TECLA.IZQUIERDA ? Math.max(-35, rotacionY - 12) : Math.min(35, rotacionY + 12);
+      if (!giroPendiente) giroPendiente = window.requestAnimationFrame(pasoGiro);
       return true;
     }
     if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.ENTRAR) {
@@ -7629,8 +7655,24 @@ function escucharAlMovil() {
   consultar();
 }
 
+/*
+ * Pantalla de arranque (#arranque en index.html): se queda al menos 0,9 s para que el logo llegue a verse entero y se
+ * funde al tener la primera pantalla. Con tope de 10 s por si algo no llega a contestar.
+ */
+const inicioArranque = Date.now();
+function quitarArranque() {
+  const capa = document.getElementById('arranque');
+  if (!capa || capa.classList.contains('fuera')) return;
+  window.setTimeout(() => {
+    capa.classList.add('fuera');
+    window.setTimeout(() => { if (capa.parentElement) capa.parentElement.removeChild(capa); }, 500);
+  }, Math.max(0, 900 - (Date.now() - inicioArranque)));
+}
+window.setTimeout(quitarArranque, 10_000);
+
 async function arrancar() {
   if (!token()) {
+    quitarArranque();
     void pantallaConexion();
     return;
   }
@@ -7644,7 +7686,7 @@ async function arrancar() {
     soyAdmin = u.is_admin === 1;
     perfilInfantil = Boolean(u.kid_ratings && u.kid_ratings.length > 0);
   }).catch(() => undefined);
-  void pantallaPortada();
+  pantallaPortada().then(quitarArranque, quitarArranque);
   escucharAlMovil();
 }
 
