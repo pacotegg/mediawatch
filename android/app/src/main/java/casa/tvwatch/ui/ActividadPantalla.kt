@@ -2,6 +2,7 @@ package casa.tvwatch.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,7 +97,10 @@ fun PantallaActividad(alPerderSesion: () -> Unit) {
     item { Cabecera("Viendo ahora", if (viendo.isEmpty()) "Nadie está viendo nada ahora mismo." else "${viendo.size} reproduciendo") }
     items(viendo, key = { it.sesion }) { TarjetaAparato(it, { paraMensaje = it }, { paraParar = it }, { paraCerrar = it }) }
     item { Spacer(Modifier.height(6.dp)); Cabecera("Conectados", "Aparatos con sesión vistos en las últimas 24 horas") }
-    items(resto, key = { it.sesion }) { TarjetaAparato(it, { paraMensaje = it }, { paraParar = it }, { paraCerrar = it }) }
+    val porPersona = resto.groupBy { it.usuario }.toList()
+    items(porPersona, key = { (usuario, _) -> usuario }) { (_, aparatos) ->
+      TarjetaPersona(aparatos, { paraMensaje = it }, { paraCerrar = it })
+    }
     if (resto.isEmpty()) item { Text("Ninguno.", color = TextoTenue, fontSize = 13.sp) }
   }
 
@@ -265,6 +269,49 @@ private fun TarjetaAparato(a: AparatoActividad, alMensaje: () -> Unit, alParar: 
       if (v != null) TextButton(onClick = alParar) { Text("Parar", color = Color(0xFFE5705F)) }
       // Su propia sesión no se cierra desde aquí: sería salir de la app sin querer.
       if (!a.esta) TextButton(onClick = alCerrar) { Text("Cerrar sesión", color = TextoSuave) }
+    }
+  }
+}
+
+/**
+ * Una persona con uno o varios aparatos conectados: una cabecera (punto, nombre, admin) plegable
+ * y una fila compacta por aparato debajo, oculta hasta que se despliega. Antes salía una tarjeta
+ * entera por aparato y la misma persona se repetía tantas veces como aparatos tuviera conectados
+ * (móvil, navegador, tele a la vez); con uno solo no merece la pena plegar, así que empieza abierta.
+ */
+@Composable
+private fun TarjetaPersona(aparatos: List<AparatoActividad>, alMensaje: (AparatoActividad) -> Unit, alCerrar: (AparatoActividad) -> Unit) {
+  val primero = aparatos.first()
+  var desplegado by remember(primero.usuario) { mutableStateOf(aparatos.size == 1) }
+  Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(FondoTarjeta).padding(12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      Modifier.fillMaxWidth().clickable { desplegado = !desplegado },
+      verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+      Box(Modifier.size(10.dp).clip(CircleShape).background(colorDePerfil(primero.color)))
+      Spacer(Modifier.width(8.dp))
+      Text(primero.usuario, color = Texto, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+      if (primero.esAdmin == 1) Text("  administrador", color = TextoTenue, fontSize = 11.sp)
+      if (aparatos.size > 1) {
+        Text("  ${aparatos.size} aparatos", color = TextoTenue, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(if (desplegado) "▾" else "▸", color = TextoTenue, fontSize = 14.sp)
+      }
+    }
+    if (!desplegado) return@Column
+    aparatos.forEach { a ->
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+          Text("${a.dispositivo ?: "aparato"} · ${hace(a.ultimaVez)}", color = TextoTenue, fontSize = 12.sp)
+          if (a.esta) Text("  este aparato", color = Realce, fontSize = 11.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(onClick = { alMensaje(a) }) { Text("Mensaje", color = Realce, fontSize = 13.sp) }
+          if (!a.esta) TextButton(onClick = { alCerrar(a) }) { Text("Cerrar sesión", color = TextoSuave, fontSize = 13.sp) }
+        }
+      }
     }
   }
 }

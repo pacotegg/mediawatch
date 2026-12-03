@@ -13,6 +13,7 @@ import { limpiarHuerfanas as limpiarTrickplayHuerfano, reanudarLoteSiPendiente }
 import { reanudarAfinadoSiPendiente, revisarAfinadas } from './media/creditos-afinado.ts';
 import animeRoutes from './routes/anime.ts';
 import actividadRoutes from './routes/actividad.ts';
+import historialRoutes from './routes/historial.ts';
 import authRoutes, { currentUser, deFuera, limpiarSesiones } from './routes/auth.ts';
 import descargaRoutes from './routes/descargas.ts';
 import enrichRoutes from './routes/enrich.ts';
@@ -612,6 +613,7 @@ await app.register(subtitleRoutes);
 await app.register(novedadesRoutes);
 await app.register(animeRoutes);
 await app.register(actividadRoutes);
+await app.register(historialRoutes);
 await app.register(descargaRoutes);
 await app.register(mandoRoutes);
 await app.register(mantenimientoRoutes);

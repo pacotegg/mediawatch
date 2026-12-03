@@ -500,6 +500,10 @@ export const api = {
   // Lo que el servidor tiene para este aparato: avisos del administrador.
   mando: () => request<{ mensaje: string | null; parar: boolean }>('/api/mando'),
 
+  // Historial de visionado por persona (propio, o el de quien sea si eres administrador).
+  historial: (userId: number, limit = 50, offset = 0) =>
+    request<HistorialRespuesta>(`/api/historial/${userId}?limit=${limit}&offset=${offset}`),
+
   // `resumen=1`: esta web sabe qué es un resumen («Anteriormente en…»); a los clientes viejos no se les manda.
   skipRanges: (episodeId: number) => request<{ ranges: SkipRange[] }>(`/api/episodes/${episodeId}/skip?resumen=1`),
   skipStatus: () => request<{ job: SkipJob; shows: SkipShow[] }>('/api/skip/status'),
@@ -791,6 +795,38 @@ export type DialogueHit = {
   startMs: number;
   snippet: string;
 };
+
+export type FilaHistorial = {
+  id: number;
+  itemId: number;
+  episodeId: number | null;
+  cuando: string;
+  terminado: boolean;
+  posicion: number;
+  duracion: number | null;
+  titulo: string;
+  kind: string;
+  poster: string | null;
+  temporada: number | null;
+  episodio: number | null;
+  tituloEpisodio: string | null;
+};
+
+export type ResumenHistorial = {
+  peliculas: number;
+  series: number;
+  episodios: number;
+  horasVistas: number;
+  diasVistos: number;
+  curiosidades: {
+    generoFavorito: { nombre: string; horas: number } | null;
+    maraton: { titulo: string; fecha: string; episodios: number } | null;
+    franjaFavorita: { franja: string; horas: number } | null;
+    rachaDias: number;
+  };
+};
+
+export type HistorialRespuesta = { items: FilaHistorial[]; resumen: ResumenHistorial };
 
 export type Aparato = {
   sesion: string;

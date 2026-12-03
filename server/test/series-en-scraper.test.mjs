@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { esCarpetaDeSerie } from '../src/scanner/scan.ts';
-import { resolverDestino } from '../src/scanner/enviar.ts';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Modo portable con datos propios: `resolverDestino` mira `config.libraries`, y sin esto
+// el test dependía de las bibliotecas reales de este equipo (no existen en el CI).
+process.env.MEDIAWATCH_DATA_DIR = mkdtempSync(join(tmpdir(), 'mediawatch-test-'));
+const { esCarpetaDeSerie } = await import('../src/scanner/scan.ts');
+const { resolverDestino } = await import('../src/scanner/enviar.ts');
+const { config } = await import('../src/config.ts');
+config.libraries = [
+  { name: 'Peliculas', path: 'E:\\Peliculas', kind: 'movie' },
+  { name: 'Series', path: 'E:\\Series', kind: 'show' },
+];
 
 test('esCarpetaDeSerie: detecta carpetas con episodios de serie', () => {
   const archivosSerie = [

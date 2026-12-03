@@ -149,6 +149,9 @@ object Api {
 
   fun perfiles(): ListaDePerfiles = pedir("/api/users")
 
+  /** El perfil de la sesión actual (para saber su id, de cara al historial propio). */
+  fun yo(): Perfil = pedir("/api/me")
+
   /**
    * Quien es el servidor y cual es su direccion de fuera.
    *
@@ -346,6 +349,9 @@ object Api {
   fun actividadCerrar(sesion: String) {
     texto("/api/actividad/$sesion", borrar = true)
   }
+
+  /** Historial de visionado de un perfil: el propio, o cualquiera si quien pregunta es administrador. */
+  fun historial(userId: Int): HistorialRespuesta = pedir("/api/historial/$userId")
 
   /** Por dónde va el escaneo y cómo acabó el último (solo administradores). */
   fun escaneoEstado(): EstadoEscaneo = pedir("/api/scan/estado")
@@ -1093,6 +1099,56 @@ data class AparatoActividad(
   /** El aparato de quien pregunta (lo marca el servidor desde la 3.84). */
   val esta: Boolean = false,
   val viendo: VisionadoActivo? = null,
+)
+
+@Serializable
+data class FilaHistorial(
+  val id: Int,
+  val itemId: Int,
+  val episodeId: Int? = null,
+  val cuando: String = "",
+  val terminado: Boolean = false,
+  val posicion: Double = 0.0,
+  val duracion: Double? = null,
+  val titulo: String = "",
+  val kind: String = "",
+  val poster: String? = null,
+  val temporada: Int? = null,
+  val episodio: Int? = null,
+  val tituloEpisodio: String? = null,
+)
+
+@Serializable
+data class GeneroFavorito(val nombre: String, val horas: Double)
+
+@Serializable
+data class MaratonHistorial(val titulo: String, val fecha: String, val episodios: Int)
+
+@Serializable
+data class FranjaFavorita(val franja: String, val horas: Double)
+
+@Serializable
+data class CuriosidadesHistorial(
+  val generoFavorito: GeneroFavorito? = null,
+  val maraton: MaratonHistorial? = null,
+  val franjaFavorita: FranjaFavorita? = null,
+  val rachaDias: Int = 0,
+)
+
+@Serializable
+data class ResumenHistorial(
+  val peliculas: Int = 0,
+  val series: Int = 0,
+  val episodios: Int = 0,
+  val horasVistas: Double = 0.0,
+  val diasVistos: Double = 0.0,
+  val curiosidades: CuriosidadesHistorial = CuriosidadesHistorial(),
+)
+
+@Serializable
+data class HistorialRespuesta(
+  val items: List<FilaHistorial> = emptyList(),
+  val resumen: ResumenHistorial = ResumenHistorial(),
 )
 
 @Serializable

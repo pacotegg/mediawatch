@@ -64,6 +64,7 @@ import casa.tvwatch.ui.Movimiento
 import casa.tvwatch.ui.NovedadesDialogo
 import casa.tvwatch.ui.AvisoDeVersionNueva
 import casa.tvwatch.ui.PantallaActividad
+import casa.tvwatch.ui.PantallaHistorial
 import casa.tvwatch.ui.PantallaAjustes
 import casa.tvwatch.ui.PantallaBiblioteca
 import casa.tvwatch.ui.PantallaBuscar
@@ -186,6 +187,7 @@ private object Rutas {
   const val MANDO = "mando"
   const val AJUSTES = "ajustes"
   const val ACTIVIDAD = "actividad"
+  const val HISTORIAL = "historial"
   const val REPRODUCTOR_LOCAL = "ver_local/{uriEncoded}/{tituloEncoded}"
 
   fun saga(nombre: String) = "saga/" + URLEncoder.encode(nombre, "UTF-8")
@@ -205,6 +207,7 @@ private object Rutas {
 
   fun arte(id: Int, kind: String, titulo: String, anio: Int?) =
     "arte/$id/$kind/" + URLEncoder.encode(titulo, "UTF-8") + "/" + (anio ?: -1)
+
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -375,6 +378,7 @@ private fun Navegacion(nav: NavHostController) {
           PantallaAjustes(
             alIrADescargas = { nav.navigate(Rutas.DESCARGAS) },
             alIrAActividad = { nav.navigate(Rutas.ACTIVIDAD) },
+            alIrAHistorial = { nav.navigate(Rutas.HISTORIAL) },
             alCerrarSesion = { aConexion() },
           )
         }
@@ -383,6 +387,12 @@ private fun Navegacion(nav: NavHostController) {
       composable(Rutas.ACTIVIDAD) {
         Pantalla(titulo = "Quién está viendo", nav = nav) {
           PantallaActividad(alPerderSesion = { aConexion() })
+        }
+      }
+
+      composable(Rutas.HISTORIAL) {
+        Pantalla(titulo = "Mi historial", nav = nav) {
+          PantallaHistorial()
         }
       }
 

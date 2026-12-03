@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 fun PantallaAjustes(
   alIrADescargas: () -> Unit,
   alIrAActividad: () -> Unit,
+  alIrAHistorial: () -> Unit,
   alCerrarSesion: () -> Unit,
 ) {
   val contexto = LocalContext.current
@@ -386,6 +387,14 @@ fun PantallaAjustes(
           fontSize = 14.sp,
         )
       }
+
+      Spacer(Modifier.height(10.dp))
+
+      FilaBoton(
+        titulo = "Mi historial",
+        detalle = "Lo que has visto, estadísticas y curiosidades",
+        alPulsar = alIrAHistorial,
+      )
 
       Spacer(Modifier.height(10.dp))
 

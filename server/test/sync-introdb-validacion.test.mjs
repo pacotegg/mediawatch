@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizarSegundos, validarRangoContraFichero } from '../src/media/sync-introdb.ts';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Modo portable con datos propios: el caso de «diálogos posteriores» mira la tabla `dialogue`
+// de verdad, y sin esto el test dependía de que file_id=1 fuera 007 en la BD real de este equipo
+// (en el CI, con la base vacía, no había diálogos y la validación daba el rango por bueno).
+process.env.MEDIAWATCH_DATA_DIR = mkdtempSync(join(tmpdir(), 'mediawatch-test-'));
+const { normalizarSegundos, validarRangoContraFichero } = await import('../src/media/sync-introdb.ts');
+await import('../src/scanner/dialogue.ts'); // crea la tabla FTS5 `dialogue`
+const { db } = await import('../src/db.ts');
+const insertarDialogo = db.prepare('INSERT INTO dialogue (text, file_id, start_ms) VALUES (?, ?, ?)');
+for (const s of [8300, 8380, 8460, 8540]) insertarDialogo.run('frase de prueba', 1, s * 1000);
 
 test('normalizarSegundos extrae segundos directos o milisegundos', () => {
   assert.deepStrictEqual(normalizarSegundos({ start_sec: 10.5, end_sec: 35.2 }), { start_s: 10.5, end_s: 35.2 });

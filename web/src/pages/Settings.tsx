@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { Button, Field, Panel, Select, Slider, TextInput, Toggle } from '../components/Controls.tsx';
 import AnalysisPanels from '../components/AnalysisPanels.tsx';
 import Actividad from '../components/Actividad.tsx';
+import Historial from '../components/Historial.tsx';
 import { api, type User } from '../lib/api.ts';
 import { fileSize } from '../lib/format.ts';
 import { usePreferences } from '../lib/preferences.tsx';
@@ -18,6 +19,7 @@ const TABS = [
   { key: 'usuarios', label: 'Usuarios' },
   { key: 'pin', label: 'PIN' },
   { key: 'actividad', label: 'Actividad' },
+  { key: 'historial', label: 'Mi historial' },
   { key: 'server', label: 'Servidor' },
   { key: 'licencia', label: 'Coleccionista' },
 ] as const;
@@ -1551,6 +1553,7 @@ export default function Settings() {
       {tab === 'usuarios' && <UsuariosTab />}
       {tab === 'pin' && <PinTab />}
       {tab === 'actividad' && <Actividad />}
+      {tab === 'historial' && <Historial />}
       {tab === 'server' && <ServerTab />}
       {tab === 'licencia' && <LicenciaTab />}
     </div>
