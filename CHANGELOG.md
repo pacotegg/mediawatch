@@ -16,6 +16,9 @@ al final, en bloques por intervalo, sin asignarlos a un número.
 
 - Nuevo «Mi historial» en Opciones: lo que has visto, cuántas películas, series y episodios, y curiosidades (tu género favorito, tu mayor maratón, cuándo ves más y tu mejor racha de días).
 - «Quién está viendo» (administrador): cada persona sale una sola vez, con sus aparatos debajo en un desplegable, en vez de repetirse por cada móvil, tele o navegador.
+- Chromecast: al acabar un episodio pasa solo al siguiente, y hay un botón «Saltar / siguiente» en la pantalla de control (salta la intro, el resumen o los créditos; en una serie, pone el siguiente episodio).
+- Chromecast: se guarda el subtítulo que de verdad tienes puesto y la posición exacta al cortar la emisión.
+- El botón «En la tele» pasa a llamarse «App de la tele»: manda a la app MediaWatch de la Samsung, no es Chromecast (para eso, el icono de Cast de arriba).
 
 ## 3.98 — 23/11/2026
 

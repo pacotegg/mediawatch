@@ -92,6 +92,14 @@ class ControlDeCast : ExpandedControllerActivity() {
     } catch (e: Exception) {
       Registro.w("cast", "no se pudo preparar el botón de audio: ${e.javaClass.simpleName}: ${e.message}")
     }
+    try {
+      val boton = getButtonImageViewAt(2)
+      boton.setImageResource(R.drawable.ic_saltar_cast)
+      boton.contentDescription = "Saltar o siguiente"
+      boton.setOnClickListener { Cast.saltar(this) }
+    } catch (e: Exception) {
+      Registro.w("cast", "no se pudo preparar el botón de saltar: ${e.javaClass.simpleName}: ${e.message}")
+    }
   }
 
   private fun elegirAudio() {
@@ -140,6 +148,62 @@ object Cast {
   data class Emision(val fileId: Int, val itemId: Int, val episodioId: Int?, val titulo: String, val audioId: Int?, val subtituloId: String? = null)
 
   @Volatile var emision: Emision? = null
+
+  /** Los `id` de los subtítulos en el orden de las pistas de Cast (pista n = posición n-1). */
+  @Volatile private var idsSubtitulos: List<String> = emptyList()
+
+  private var vigilante: RemoteMediaClient.Callback? = null
+
+  /** Tramos de intro, resumen y créditos del fichero que se emite (los mismos que usa el reproductor de aquí). */
+  @Volatile private var saltos: List<casa.tvwatch.datos.RangoSalto> = emptyList()
+
+  /** Última posición conocida, para guardarla aunque la sesión se corte entre dos avisos de progreso. */
+  @Volatile private var ultimaPosicion: Pair<Long, Long>? = null
+
+  /**
+   * «Saltar / siguiente»: dentro de un tramo de intro, resumen o créditos, al final del tramo; fuera de tramo (o en los
+   * créditos de un episodio con siguiente), el episodio siguiente.
+   */
+  fun saltar(context: Context) {
+    val e = emision ?: return
+    val cliente = sesion(context)?.remoteMediaClient ?: return
+    val ahora = cliente.approximateStreamPosition / 1000.0
+    val tramo = saltos.firstOrNull { ahora >= it.desde - 1 && ahora < it.hasta - 1 }
+    if (tramo != null && !(tramo.kind == "credits" && e.episodioId != null)) {
+      Registro.i("cast", "saltar ${tramo.kind}: ${ahora.toInt()} → ${tramo.hasta.toInt()} s")
+      cliente.seek(com.google.android.gms.cast.MediaSeekOptions.Builder().setPosition((tramo.hasta * 1000).toLong()).build())
+      return
+    }
+    if (e.episodioId != null) emitirSiguiente(context.applicationContext, e) else
+      android.widget.Toast.makeText(context, "Aquí no hay nada que saltar", android.widget.Toast.LENGTH_SHORT).show()
+  }
+
+  /** El episodio siguiente con fichero, en el mismo Chromecast, desde el principio. */
+  private fun emitirSiguiente(context: Context, e: Emision) {
+    val epId = e.episodioId ?: return
+    CoroutineScope(Dispatchers.Main).launch {
+      val sig = try {
+        val ficha = withContext(Dispatchers.IO) { Api.ficha(e.itemId) }
+        val orden = ficha.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+        val i = orden.indexOfFirst { it.id == epId }
+        if (i < 0) null else orden.drop(i + 1).firstOrNull { it.ficheroId != null }
+      } catch (ex: Exception) {
+        Registro.w("cast", "no se pudo pedir el episodio siguiente: ${ex.javaClass.simpleName}: ${ex.message}")
+        null
+      }
+      if (sig == null) {
+        Registro.i("cast", "no hay episodio siguiente")
+        return@launch
+      }
+      // Dar por visto el que acaba: el último aviso de progreso puede haber quedado lejos del final.
+      try {
+        withContext(Dispatchers.IO) { Api.guardarProgreso(e.itemId, epId, 0.0, null, vista = true) }
+      } catch (ex: Exception) { /* el servidor lo marcará por el progreso, si llegó */ }
+      Registro.i("cast", "encadenando el episodio ${sig.season}x${sig.episode}")
+      val titulo = e.titulo
+      emitir(context, sig.ficheroId!!, e.itemId, sig.id, titulo, 0.0, abrirControl = false)
+    }
+  }
 
   /**
    * Cambiar la pista de audio mientras se emite: se vuelve a cargar la misma
@@ -212,6 +276,8 @@ object Cast {
     }
     val subtituloIdStr = subtituloActivo?.let { idx -> infoPistas?.subtitles?.getOrNull((idx - 1).toInt())?.id } ?: "off"
     emision = Emision(fileId, itemId, episodioId, titulo, audio?.id, subtituloIdStr)
+    idsSubtitulos = infoPistas?.subtitles?.map { it.id } ?: emptyList()
+    saltos = infoPistas?.skip ?: emptyList()
     if (infoPistas != null) Registro.i("pistas", "cast: " + Pistas.describir(infoPistas.audio, audio))
     val pistas = try {
       infoPistas!!.subtitles.mapIndexed { i, st ->
@@ -274,31 +340,88 @@ object Cast {
       }
     }
     // Si la tele lo acepta pero no consigue ponerlo, el receptor lo dice al quedarse parado por error.
-    cliente.registerCallback(object : RemoteMediaClient.Callback() {
+    // Uno solo: antes cada carga (y cada cambio de audio) dejaba otro enganchado para siempre.
+    vigilante?.let { cliente.unregisterCallback(it) }
+    val nuevoVigilante = object : RemoteMediaClient.Callback() {
       override fun onStatusUpdated() {
         val st = cliente.mediaStatus ?: return
+        if (st.playerState == com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE &&
+          st.idleReason == com.google.android.gms.cast.MediaStatus.IDLE_REASON_FINISHED
+        ) {
+          // Acabado de verdad (no parado ni cambiado): en una serie, el siguiente.
+          cliente.unregisterCallback(this)
+          vigilante = null
+          emision?.takeIf { it.episodioId != null && it.fileId == fileId }?.let { emitirSiguiente(context.applicationContext, it) }
+          return
+        }
         if (st.playerState == com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE &&
           st.idleReason == com.google.android.gms.cast.MediaStatus.IDLE_REASON_ERROR
         ) {
           Registro.e("cast", "la tele no ha podido reproducirlo (receptor parado por error)", null)
           cliente.unregisterCallback(this)
+          vigilante = null
         }
       }
-    })
+    }
+    vigilante = nuevoVigilante
+    cliente.registerCallback(nuevoVigilante)
     apuntarProgreso(cliente, itemId, episodioId)
+    vigilarFinDeSesion(context.applicationContext)
     if (abrirControl) context.startActivity(Intent(context, ControlDeCast::class.java))
     }
   }
 
   private var oyente: RemoteMediaClient.ProgressListener? = null
 
+  private var oyenteSesion: com.google.android.gms.cast.framework.SessionManagerListener<CastSession>? = null
+
+  /**
+   * Al cortar la emisión (desde el móvil, la notificación o el propio Chromecast) se guarda la última posición
+   * conocida: el aviso de progreso va cada 15 s y lo de entre medias se perdía. Se registra una sola vez.
+   */
+  private fun vigilarFinDeSesion(context: Context) {
+    if (oyenteSesion != null) return
+    val gestor = try { CastContext.getSharedInstance(context).sessionManager } catch (e: Exception) { return }
+    val o = object : com.google.android.gms.cast.framework.SessionManagerListener<CastSession> {
+      override fun onSessionEnding(session: CastSession) {
+        val e = emision ?: return
+        val (pos, dur) = session.remoteMediaClient?.let { c ->
+          val p = c.approximateStreamPosition
+          val d = c.streamDuration
+          if (p > 5_000 && d > 0) p to d else null
+        } ?: ultimaPosicion ?: return
+        Registro.i("cast", "fin de la emisión: guardo ${pos / 1000} s")
+        CoroutineScope(Dispatchers.IO).launch {
+          try {
+            Api.guardarProgreso(e.itemId, e.episodioId, pos / 1000.0, dur / 1000.0, audio = e.audioId?.toString(), subtitulo = e.subtituloId ?: "off")
+          } catch (ex: Exception) { /* sin red no hay nada que hacer */ }
+        }
+      }
+      override fun onSessionStarting(session: CastSession) {}
+      override fun onSessionStarted(session: CastSession, sessionId: String) {}
+      override fun onSessionStartFailed(session: CastSession, error: Int) {}
+      override fun onSessionEnded(session: CastSession, error: Int) {}
+      override fun onSessionResuming(session: CastSession, sessionId: String) {}
+      override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {}
+      override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+      override fun onSessionSuspended(session: CastSession, reason: Int) {}
+    }
+    gestor.addSessionManagerListener(o, CastSession::class.java)
+    oyenteSesion = o
+  }
+
   private fun apuntarProgreso(cliente: RemoteMediaClient, itemId: Int, episodioId: Int?) {
     oyente?.let { cliente.removeProgressListener(it) }
     val nuevo = RemoteMediaClient.ProgressListener { posicionMs, duracionMs ->
+      if (posicionMs > 5_000 && duracionMs > 0) ultimaPosicion = posicionMs to duracionMs
       if (posicionMs > 5_000 && duracionMs > 0) {
+        // El subtítulo que se ve AHORA (puede haberse cambiado en la pantalla de control), leído en el hilo principal.
+        val activo = cliente.mediaStatus?.activeTrackIds?.firstOrNull()
+        val subtitulo = activo?.let { idsSubtitulos.getOrNull((it - 1).toInt()) } ?: "off"
+        emision = emision?.copy(subtituloId = subtitulo)
         CoroutineScope(Dispatchers.IO).launch {
           try {
-            Api.guardarProgreso(itemId, episodioId, posicionMs / 1000.0, duracionMs / 1000.0, audio = emision?.audioId?.toString(), subtitulo = emision?.subtituloId ?: "off")
+            Api.guardarProgreso(itemId, episodioId, posicionMs / 1000.0, duracionMs / 1000.0, audio = emision?.audioId?.toString(), subtitulo = subtitulo)
           } catch (e: Exception) { /* al siguiente */ }
         }
       }

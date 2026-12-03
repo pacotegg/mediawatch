@@ -240,7 +240,12 @@ function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
   const ancho = p.info.video ? Math.round((p.info.video.width * alto) / p.info.video.height / 2) * 2 : 0;
   const bitrate = String(Math.round(p.calidad.bitrate / 1000)) + 'k';
 
-  const isHevc = config.transcodeCodec === 'hevc';
+  /*
+   * HLS siempre en H.264, aunque `transcodeCodec` sea 'hevc': la lista maestra anuncia `avc1` y lo usan el Chromecast
+   * (receptor por defecto, sin HEVC en los de 3.ª gen) y hls.js en el navegador. Con HEVC aquí, los trozos no
+   * casaban con lo anunciado (Chromecast HD «receptor parado por error», 20/11/2026).
+   */
+  const isHevc = false;
   let video: string[];
   if (qsv) {
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';

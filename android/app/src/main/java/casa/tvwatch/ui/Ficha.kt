@@ -121,7 +121,7 @@ fun PantallaFicha(
     ambitoTele.launch {
       val texto = try {
         withContext(Dispatchers.IO) { Api.verEnLaTele(fileId, itemId, episodioId, desde) }
-        "Enviado a la tele. Si está en el reproductor, lo recoge al salir."
+        "Enviado a la app MediaWatch de la tele (esto no es Chromecast: para eso, el icono de Cast de arriba). Tiene que estar abierta; si está viendo algo, lo abre al salir."
       } catch (e: Exception) {
         "No se pudo enviar: " + (e.message ?: "sin respuesta")
       }
@@ -635,7 +635,7 @@ fun PantallaFicha(
           }
           if (!esSerie && ficheroPelicula != null) {
             BotonIcono("Descargar", "descargar") { fileIdDescargaDialogo = ficheroPelicula.id }
-            BotonIcono("En la tele", "tele") { mandarALaTele(ficheroPelicula.id, null, reanudarEn) }
+            BotonIcono("App de la tele", "tele") { mandarALaTele(ficheroPelicula.id, null, reanudarEn) }
           }
           // Acciones de administración: editar metadatos y eliminar (el último en rojo)
           if (Ajustes.esAdmin) {

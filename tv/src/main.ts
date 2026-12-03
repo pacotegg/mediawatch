@@ -7575,6 +7575,8 @@ function escucharAlMovil() {
    * a preguntar enseguida. Antes se preguntaba cada 1,2 s y cada tecla del mando del móvil tardaba eso en notarse.
    * Una sola consulta a la vez: con el servidor caído no se amontonan, se espera 3 s entre intentos.
    */
+  let ordenDelMovil: { orden: { itemId: number; fileId: number; episodeId: number | null; position: number }; cuando: number } | null = null;
+  let busquedaDelMovil: string | null = null;
   const consultar = () => {
     if (!token()) { window.setTimeout(consultar, 2000); return; }
     let siguiente = 150;
@@ -7590,14 +7592,23 @@ function escucharAlMovil() {
           aviso('Mensaje: ' + r.mensaje);
         }
         const teclas = r.teclas && r.teclas.length ? r.teclas : r.tecla ? [r.tecla] : [];
-        if (teclas.length) {
-          // Un respiro entre una y otra: un «ok» abre una pantalla y la siguiente flecha ya debe caer en ella.
-          teclas.forEach((t, i) => window.setTimeout(() => despacharTeclaVirtual(t), i * 120));
-          return;
-        }
-        if (document.body.classList.contains('viendo')) return;
+        // Un respiro entre una y otra: un «ok» abre una pantalla y la siguiente flecha ya debe caer en ella.
+        teclas.forEach((t, i) => window.setTimeout(() => despacharTeclaVirtual(t), i * 120));
+        /*
+         * El servidor entrega la orden UNA vez: si llega viendo otra cosa (o junto a teclas) se guarda aquí y se abre al
+         * salir del reproductor. Antes se tiraba y el móvil decía «lo recoge al salir» (03/12/2026). Caduca a 30 min.
+         */
         if (r.reproducir) {
-          const o = r.reproducir;
+          ordenDelMovil = { orden: r.reproducir, cuando: Date.now() };
+          if (document.body.classList.contains('viendo')) aviso('Desde el móvil: se abrirá al salir del vídeo');
+        }
+        if (r.buscar) busquedaDelMovil = r.buscar;
+        if (teclas.length || document.body.classList.contains('viendo')) return;
+        if (ordenDelMovil && Date.now() - ordenDelMovil.cuando > 30 * 60_000) ordenDelMovil = null;
+        if (ordenDelMovil) {
+          const o = ordenDelMovil.orden;
+          ordenDelMovil = null;
+          busquedaDelMovil = null;
           aviso('Desde el móvil: reproduciendo…');
           api
             .ficha(o.itemId)
@@ -7605,9 +7616,11 @@ function escucharAlMovil() {
             .catch(() => aviso('No se pudo abrir lo que mandó el móvil'));
           return;
         }
-        if (r.buscar) {
-          aviso('Desde el móvil: «' + r.buscar + '»');
-          pantallaBuscar(r.buscar);
+        if (busquedaDelMovil) {
+          const texto = busquedaDelMovil;
+          busquedaDelMovil = null;
+          aviso('Desde el móvil: «' + texto + '»');
+          pantallaBuscar(texto);
         }
       })
       .catch(() => { siguiente = 3000; })
