@@ -61,6 +61,16 @@ test('se rechaza si el destino no es una biblioteca, es de otro tipo o ya existe
   mkdirSync(join(destino, 'Pelicula Tres (2020)'));
   assert.throws(() => planEnvio(id('Pelicula Tres (2020)'), destino), /ya existe/i);
   rmSync(join(destino, 'Pelicula Tres (2020)'), { recursive: true });
+
+  // Si existe en la BD en el destino (aunque la carpeta física no esté o se haya borrado)
+  const libDestinoId = db.prepare('SELECT id FROM libraries WHERE path = ?').get(destino).id;
+  db.prepare("INSERT INTO items (library_id, title, search_title, folder, kind, scanned_at) VALUES (?, 'Duplicado en BD', 'duplicado en bd', ?, 'movie', datetime('now'))")
+    .run(libDestinoId, join(destino, 'Pelicula Tres (2020)'));
+  try {
+    assert.throws(() => planEnvio(id('Pelicula Tres (2020)'), destino), /ya existe en la biblioteca de destino/i);
+  } finally {
+    db.prepare("DELETE FROM items WHERE folder = ?").run(join(destino, 'Pelicula Tres (2020)'));
+  }
 });
 
 test('enviar copia con comprobacion, el titulo conserva su id y pasa a la otra biblioteca, y el original se aparta (no se borra)', async () => {

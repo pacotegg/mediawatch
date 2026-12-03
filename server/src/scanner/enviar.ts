@@ -73,6 +73,8 @@ export function planEnvio(itemId: number, destinoRaiz?: string): PlanEnvio {
   if (mismoSitio(biblioteca.path, it.raiz)) throw new EnvioError('El título ya está en esa biblioteca');
   if (!existsSync(biblioteca.path)) throw new EnvioError('La carpeta de destino no existe (¿el disco está desconectado?)');
   const destino = join(biblioteca.path, basename(it.folder));
+  const enBd = db.prepare('SELECT id, title FROM items WHERE folder = ? AND id != ?').get(destino, itemId) as { id: number; title: string } | undefined;
+  if (enBd) throw new EnvioError(`Ya existe en la biblioteca de destino: «${enBd.title}»`);
   if (existsSync(destino)) throw new EnvioError(`Ya existe ${destino}: no se mezcla ni se pisa nada`);
   const bytes = ficheros(it.folder).reduce((s, f) => s + f.size, 0);
   const mismoDisco = parse(resolve(it.folder)).root.toLowerCase() === parse(resolve(destino)).root.toLowerCase();
