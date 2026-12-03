@@ -2655,6 +2655,41 @@ body.rend-rapido .lamina img {
   color: var(--fondo);
 }
 
+/*
+ * Menú pequeño del reproductor (audio, subtítulos, escucha, temporizador): encima del botón pulsado, sin capa oscura,
+ * para no tapar el vídeo. Sin `backdrop-filter` (caro en la tele y AVPlay pinta en otro plano).
+ */
+.capa.capa-compacta {
+  background: transparent;
+}
+
+.panel.panel-compacto {
+  top: auto;
+  bottom: 230px;
+  width: 560px;
+  max-height: 600px;
+  margin: 0;
+  padding: 22px 22px 14px;
+  border-radius: 20px;
+  background: rgba(22, 23, 28, 0.94);
+}
+
+.panel-compacto h3 {
+  margin-bottom: 14px;
+  font-size: 24px;
+  color: var(--texto-sec);
+}
+
+.panel-compacto .linea {
+  padding: 12px 18px;
+  margin-bottom: 6px;
+  font-size: 21px;
+}
+
+.panel-compacto .nota-linea {
+  font-size: 17px;
+}
+
 /* Selector visual de arte con miniaturas */
 .grid-arte {
   display: grid;

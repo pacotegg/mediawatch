@@ -66,3 +66,21 @@ test('resumenUsuario: sin reproducciones no revienta y da ceros', () => {
   assert.equal(r.curiosidades.maraton, null);
   assert.equal(r.curiosidades.generoFavorito, null);
 });
+
+// Va la última: añade reproducciones y cambiaría las cifras de las anteriores.
+test('resumenUsuario: «lo más visto» cuenta las veces terminadas, por título', () => {
+  pb.run(1, 1, null, '2026-01-12T16:00:00.000Z', '2026-01-12T16:00:00.000Z', 6300, 6300, 6300, 1);
+  // Una sesión a medias no cuenta como otra vez, aunque venga marcada como terminada (volver a abrir algo ya visto la marca).
+  pb.run(1, 1, null, '2026-01-13T16:00:00.000Z', '2026-01-13T16:00:00.000Z', 600, 600, 6300, 0);
+  pb.run(1, 1, null, '2026-01-14T16:00:00.000Z', '2026-01-14T16:00:00.000Z', 1900, 1900, 6300, 1);
+  // Ni una reanudación de 0 s ya al final.
+  pb.run(1, 1, null, '2026-01-15T16:00:00.000Z', '2026-01-15T16:00:00.000Z', 6290, 0, 6300, 1);
+  const m = resumenUsuario(1).masVistos;
+  assert.equal(m.length, 2);
+  assert.deepEqual(
+    m.map((x) => [x.titulo, x.veces, x.episodios]),
+    [['Logan', 2, null], ['Una Serie', 2, 2]],
+  );
+  assert.equal(m[0].itemId, 1);
+  assert.equal(m[0].ultima, '2026-01-12T16:00:00.000Z');
+});

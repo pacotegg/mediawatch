@@ -1143,6 +1143,18 @@ data class ResumenHistorial(
   val horasVistas: Double = 0.0,
   val diasVistos: Double = 0.0,
   val curiosidades: CuriosidadesHistorial = CuriosidadesHistorial(),
+  val masVistos: List<MasVisto> = emptyList(),
+)
+
+/** «Lo más visto» (como Tautulli): veces terminado; en series, `episodios` distintos y `veces` en total. */
+@Serializable
+data class MasVisto(
+  val itemId: Int,
+  val titulo: String,
+  val kind: String = "movie",
+  val veces: Int = 0,
+  val episodios: Int? = null,
+  val ultima: String = "",
 )
 
 @Serializable

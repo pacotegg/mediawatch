@@ -95,6 +95,12 @@ export type ResumenUsuario = {
     franjaFavorita: { franja: string; horas: number } | null;
     rachaDias: number;
   };
+  /**
+   * «Lo más visto», como Tautulli: cuántas veces se llegó al final de cada título (una sesión a medias no cuenta). En una serie,
+   * `veces` son los episodios terminados en total y `episodios` los distintos. Primero lo más repetido; a igualdad, lo
+   * último visto. Hasta 50.
+   */
+  masVistos: { itemId: number; titulo: string; kind: string; veces: number; episodios: number | null; ultima: string }[];
 };
 
 export function resumenUsuario(userId: number): ResumenUsuario {
@@ -161,6 +167,29 @@ export function resumenUsuario(userId: number): ResumenUsuario {
     if (racha > mejorRacha) mejorRacha = racha;
   }
 
+  const porTitulo = new Map<number, { itemId: number; titulo: string; kind: string; veces: number; eps: Set<number>; ultima: string }>();
+  for (const r of rows) {
+    /*
+     * `finished` no basta: se pone también al volver a abrir algo ya visto (los primeros 60 s conservan el «vista»), y
+     * esa sesión puede cortarse a la media hora. Medido el 03/12/2026: Super Mario Bros salía 12 veces y 6 de ellas
+     * acababan a 24-48 de 92 min. Cuenta si se llegó al 85 % (los créditos largos empiezan antes del 90 %) y se vio más
+     * de un minuto en esa sesión (las de 0 min son reanudaciones ya al final).
+     */
+    if (r.finished !== 1 || r.seconds < 60 || (r.duration && r.position < r.duration * 0.85)) continue;
+    let t = porTitulo.get(r.item_id);
+    if (!t) {
+      t = { itemId: r.item_id, titulo: r.titulo, kind: r.kind, veces: 0, eps: new Set(), ultima: r.updated_at };
+      porTitulo.set(r.item_id, t);
+    }
+    t.veces++;
+    if (r.episode_id !== null) t.eps.add(r.episode_id);
+    if (r.updated_at > t.ultima) t.ultima = r.updated_at;
+  }
+  const masVistos = [...porTitulo.values()]
+    .sort((a, b) => b.veces - a.veces || (a.ultima < b.ultima ? 1 : a.ultima > b.ultima ? -1 : 0))
+    .slice(0, 50)
+    .map((t) => ({ itemId: t.itemId, titulo: t.titulo, kind: t.kind, veces: t.veces, episodios: t.kind === 'show' ? t.eps.size : null, ultima: t.ultima }));
+
   return {
     peliculas,
     series,
@@ -173,5 +202,6 @@ export function resumenUsuario(userId: number): ResumenUsuario {
       franjaFavorita: mejorFranja ? { franja: mejorFranja[0], horas: Math.round((mejorFranja[1] / 3600) * 10) / 10 } : null,
       rachaDias: mejorRacha,
     },
+    masVistos,
   };
 }

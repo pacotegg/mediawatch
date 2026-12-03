@@ -4463,14 +4463,22 @@ function menuLista(
   elegida: number,
   alElegir: (valor: number) => void,
   alCerrar?: () => void,
+  anclaX?: number,
 ) {
   const teclasAntes = manejadorActual();
   const focoAntes = actual();
 
+  /*
+   * `anclaX`: menú pequeño del reproductor (03/12/2026), encima del botón pulsado y sin oscurecer la pantalla; el vídeo
+   * sigue a la vista. Sin él, el panel de siempre en el centro con la capa oscura.
+   */
+  const compacto = anclaX !== undefined;
   const capa = document.createElement('div');
-  capa.className = 'capa';
+  capa.className = compacto ? 'capa capa-compacta' : 'capa';
   capa.innerHTML =
-    '<div class="panel"><h3>' + esc(titulo) + '</h3>' +
+    '<div class="panel' + (compacto ? ' panel-compacto' : '') + '"' +
+    (compacto ? ' style="left: ' + Math.max(60, Math.min(1920 - 620, Math.round(anclaX as number) - 20)) + 'px"' : '') +
+    '><h3>' + esc(titulo) + '</h3>' +
     opciones
       .map(
         (o) =>
@@ -4887,8 +4895,8 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       { accion: 'play', icono: enMarcha ? 'pausa' : 'play', texto: enMarcha ? tr('Pausa', 'Pause') : t('play') },
       { accion: 'alante', icono: 'alante', texto: tr('Avanzar', 'Forward') },
       { accion: 'audio', icono: 'audio', texto: t('audio') },
-      { accion: 'escucha', icono: 'escucha', texto: modoAudio === 'normal' ? tr('Escucha: normal', 'Sound: original') : modoAudio === 'night' ? tr('Escucha: noche', 'Sound: night') : tr('Escucha: voces', 'Sound: voices') },
       { accion: 'subs', icono: 'subtitulos', texto: t('subtitles') },
+      { accion: 'escucha', icono: 'escucha', texto: modoAudio === 'normal' ? tr('Escucha: normal', 'Sound: original') : modoAudio === 'night' ? tr('Escucha: noche', 'Sound: night') : tr('Escucha: voces', 'Sound: voices') },
     ];
     if (infoServidor && infoServidor.chapters && infoServidor.chapters.length > 1) {
       lista.push({ accion: 'capitulos', icono: 'capitulos', texto: tr('Capítulos', 'Chapters') });
@@ -5716,6 +5724,25 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
 
   /* ------------------------------------------------------------ las pistas */
 
+  /** Dónde abrir el menú pequeño: sobre el botón del OSD que tiene el foco. */
+  const anclaMenu = (): number => {
+    // offsetLeft y no getBoundingClientRect: este da píxeles de pantalla, que con escala no son los del diseño (1920).
+    let x = 0;
+    for (let e = enBotones ? botones[iBoton] as HTMLElement | null : null; e; e = e.offsetParent as HTMLElement | null) x += e.offsetLeft;
+    return x || 110;
+  };
+
+  // Antes, este botón pasaba al modo siguiente a ciegas; ahora se elige en un menú (los mismos tres del de audio).
+  const menuEscucha = () => {
+    const opciones: OpcionLista[] = [
+      { valor: -10, texto: 'Normal', nota: 'la pista llega intacta; el Atmos sigue siendo Atmos' },
+      { valor: -11, texto: 'Volumen nocturno', nota: 'comprime los golpes; recodifica a DD+ y se pierde el Atmos' },
+      { valor: -12, texto: 'Voces claras', nota: 'estéreo con el canal central subido; se pierde el multicanal' },
+    ];
+    const actualModo = modoAudio === 'night' ? -11 : modoAudio === 'dialogue' ? -12 : -10;
+    menuLista('Escucha', opciones, actualModo, (v) => { cambiarAudio(v); construirBotones(); }, () => alPulsar(manejarTeclas), anclaMenu());
+  };
+
   const menuAudio = () => {
     if (!infoServidor || !infoServidor.audio.length) {
       aviso('Todavía no se han leído las pistas');
@@ -5726,13 +5753,9 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       texto: nombreAudio(a),
       nota: a.compatible === false ? 'la tele no la lee: el servidor la convierte a DD+ 5.1' : undefined,
     }));
-    // Los modos de escucha van detrás de las pistas, con números negativos para
-    // no chocar con los ordinales.
-    opciones.push({ valor: -10, texto: 'Escucha: normal' + (modoAudio === 'normal' ? ' ✓' : ''), nota: 'la pista llega intacta; el Atmos sigue siendo Atmos' });
-    opciones.push({ valor: -11, texto: 'Escucha: volumen nocturno' + (modoAudio === 'night' ? ' ✓' : ''), nota: 'comprime los golpes; recodifica a DD+ y se pierde el Atmos' });
-    opciones.push({ valor: -12, texto: 'Escucha: voces claras' + (modoAudio === 'dialogue' ? ' ✓' : ''), nota: 'estéreo con el canal central subido; se pierde el multicanal' });
+    // Los modos de escucha tienen su propio botón y menú (menuEscucha) desde el 03/12/2026: aquí solo las pistas.
 
-    menuLista('Pista de audio', opciones, audioOrdinal, cambiarAudio, () => alPulsar(manejarTeclas));
+    menuLista('Pista de audio', opciones, audioOrdinal, cambiarAudio, () => alPulsar(manejarTeclas), anclaMenu());
   };
 
   function cambiarAudio(n: number) {
@@ -5806,7 +5829,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       texto: 'Ajustar el desfase…',
       nota: retardoSubs ? 'ahora: ' + (retardoSubs / 1000).toFixed(1) + ' s' : 'ahora: sincronizados',
     });
-    menuLista('Subtítulos', opciones, subOrdinal, cambiarSubtitulo, () => alPulsar(manejarTeclas));
+    menuLista('Subtítulos', opciones, subOrdinal, cambiarSubtitulo, () => alPulsar(manejarTeclas), anclaMenu());
   };
 
   const buscarSubtitulosInternet = async () => {
@@ -6207,7 +6230,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
         }, val * 60 * 1000);
       }
       construirBotones();
-    }, () => alPulsar(manejarTeclas));
+    }, () => alPulsar(manejarTeclas), anclaMenu());
   };
 
   /** Menú de marcado rápido de tramos (cabecera, créditos y post-créditos); solo administrador. */
@@ -6282,14 +6305,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     else if (accion === 'alante') saltar(aj.saltoLargo);
     else if (accion === 'play') { reproductor.alternarPausa(); refrescarPlay(); mostrar(); }
     else if (accion === 'audio') menuAudio();
-    else if (accion === 'escucha') {
-      const sig = modoAudio === 'normal' ? 'night' : modoAudio === 'night' ? 'dialogue' : 'normal';
-      modoAudio = sig;
-      guardarAjustes({ modoAudio: sig });
-      avisoRapido(sig === 'normal' ? 'Audio original' : sig === 'night' ? 'Volumen nocturno' : 'Voces claras');
-      construirBotones();
-      abrirFlujo(reproductor.tiempo());
-    }
+    else if (accion === 'escucha') menuEscucha();
     else if (accion === 'subs') menuSubtitulos();
     else if (accion === 'capitulos') menuCapitulos();
     else if (accion === 'marcar') menuMarcarTramos();

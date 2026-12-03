@@ -12,6 +12,11 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.1 — 03/12/2026
+
+- Mi historial: las cifras van centradas y con una letra redondeada.
+- Nuevo desplegable «Lo más visto»: cuántas veces has visto cada película o serie, de más a menos.
+
 ## 4.0 — 03/12/2026
 
 - Nuevo «Mi historial» en Opciones: lo que has visto, cuántas películas, series y episodios, y curiosidades (tu género favorito, tu mayor maratón, cuándo ves más y tu mejor racha de días).
