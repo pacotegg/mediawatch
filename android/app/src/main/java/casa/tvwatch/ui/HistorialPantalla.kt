@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -75,20 +74,18 @@ fun PantallaHistorial() {
 
 @Composable
 private fun Estadisticas(resumen: casa.tvwatch.datos.ResumenHistorial) {
-  LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    items(
-      listOf(
-        resumen.peliculas to "películas",
-        resumen.series to "series",
-        resumen.episodios to "episodios",
-        resumen.diasVistos to "días vistos",
-      ),
-    ) { (valor, etiqueta) ->
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    listOf(
+      resumen.peliculas.toString() to "películas",
+      resumen.series.toString() to "series",
+      resumen.episodios.toString() to "episodios",
+      decimal(resumen.diasVistos) to "días vistos",
+    ).forEach { (valor, etiqueta) ->
       Column(
-        Modifier.width(100.dp).clip(RoundedCornerShape(14.dp)).background(FondoTarjeta).padding(14.dp),
+        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(FondoTarjeta).padding(vertical = 14.dp, horizontal = 10.dp),
       ) {
-        Text(valor.toString(), color = Texto, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(etiqueta, color = TextoTenue, fontSize = 11.sp)
+        Text(valor, color = Texto, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(etiqueta, color = TextoTenue, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
   }
@@ -104,9 +101,9 @@ private val FRANJA_TEXTO = mapOf(
 @Composable
 private fun Curiosidades(c: CuriosidadesHistorial) {
   val notas = buildList {
-    c.generoFavorito?.let { add("Tu género favorito es ${it.nombre.lowercase()}: ${it.horas} horas.") }
+    c.generoFavorito?.let { add("Tu género favorito es ${it.nombre.lowercase()}: ${decimal(it.horas)} horas.") }
     c.maraton?.let { add("Tu mayor maratón: ${it.episodios} episodios de ${it.titulo} el mismo día.") }
-    c.franjaFavorita?.let { add("Ves más contenido ${FRANJA_TEXTO[it.franja] ?: it.franja} (${it.horas} horas).") }
+    c.franjaFavorita?.let { add("Ves más contenido ${FRANJA_TEXTO[it.franja] ?: it.franja} (${decimal(it.horas)} horas).") }
     if (c.rachaDias >= 2) add("Tu mejor racha: ${c.rachaDias} días seguidos viendo algo.")
   }
   if (notas.isEmpty()) return
@@ -120,7 +117,11 @@ private fun Curiosidades(c: CuriosidadesHistorial) {
   }
 }
 
-private val FORMATO_FECHA = DateTimeFormatter.ofPattern("d MMM yyyy")
+private val ES = java.util.Locale("es", "ES")
+private val FORMATO_FECHA = DateTimeFormatter.ofPattern("d MMM yyyy", ES)
+
+private fun decimal(v: Double): String =
+  if (v % 1.0 == 0.0) v.toLong().toString() else String.format(ES, "%.1f", v)
 
 private fun fecha(iso: String): String = try {
   Instant.parse(iso).atZone(ZoneId.systemDefault()).format(FORMATO_FECHA)

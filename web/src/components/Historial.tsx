@@ -4,6 +4,8 @@ import { Panel } from './Controls.tsx';
 import { api, img } from '../lib/api.ts';
 import type { FilaHistorial, ResumenHistorial } from '../lib/api.ts';
 
+const n = (v: number) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 });
+
 function fecha(iso: string): string {
   const d = new Date(iso);
   return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -67,7 +69,7 @@ export default function Historial() {
             <Estadistica valor={data.resumen.peliculas} etiqueta="películas" />
             <Estadistica valor={data.resumen.series} etiqueta="series" />
             <Estadistica valor={data.resumen.episodios} etiqueta="episodios" />
-            <Estadistica valor={data.resumen.diasVistos} etiqueta="días vistos" />
+            <Estadistica valor={n(data.resumen.diasVistos)} etiqueta="días vistos" />
           </div>
 
           <Curiosidades resumen={data.resumen} />
@@ -92,7 +94,7 @@ export default function Historial() {
   );
 }
 
-function Estadistica({ valor, etiqueta }: { valor: number; etiqueta: string }) {
+function Estadistica({ valor, etiqueta }: { valor: number | string; etiqueta: string }) {
   return (
     <div className="rounded-2xl bg-white/4 p-4 text-center ring-1 ring-white/6">
       <p className="text-2xl font-bold text-white">{valor}</p>
@@ -104,9 +106,9 @@ function Estadistica({ valor, etiqueta }: { valor: number; etiqueta: string }) {
 function Curiosidades({ resumen }: { resumen: ResumenHistorial }) {
   const { curiosidades: c } = resumen;
   const notas: string[] = [];
-  if (c.generoFavorito) notas.push(`Tu género favorito es ${c.generoFavorito.nombre.toLowerCase()}: ${c.generoFavorito.horas} horas.`);
+  if (c.generoFavorito) notas.push(`Tu género favorito es ${c.generoFavorito.nombre.toLowerCase()}: ${n(c.generoFavorito.horas)} horas.`);
   if (c.maraton) notas.push(`Tu mayor maratón: ${c.maraton.episodios} episodios de ${c.maraton.titulo} el mismo día.`);
-  if (c.franjaFavorita) notas.push(`Ves más contenido ${FRANJA_TEXTO[c.franjaFavorita.franja] ?? c.franjaFavorita.franja} (${c.franjaFavorita.horas} horas).`);
+  if (c.franjaFavorita) notas.push(`Ves más contenido ${FRANJA_TEXTO[c.franjaFavorita.franja] ?? c.franjaFavorita.franja} (${n(c.franjaFavorita.horas)} horas).`);
   if (c.rachaDias >= 2) notas.push(`Tu mejor racha: ${c.rachaDias} días seguidos viendo algo.`);
 
   if (notas.length === 0) return null;
