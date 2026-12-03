@@ -2661,6 +2661,8 @@ body.rend-rapido .lamina img {
  */
 .capa.capa-compacta {
   background: transparent;
+  /* Por encima del reproductor (.reproductor, z-index 60): con el 55 de .capa la barra y el degradado del OSD lo tapaban. */
+  z-index: 62;
 }
 
 .panel.panel-compacto {

@@ -13,10 +13,14 @@ type Fila = { key: string; title: string; items: { id: number; title: string }[]
 
 const ID_SERVICIO = 'Cineteca01.preview';
 
-function seccion(titulo: string, items: { id: number; title: string }[]) {
+// `position`: la tele ordena secciones y carátulas por él (ascendente). Sin él las pintaba en un orden propio, no en el
+// que llegan (foto del 03/12/2026: Continuar viendo revuelto con el servidor mandándolo bien).
+function seccion(titulo: string, items: { id: number; title: string }[], posicion: number) {
   return {
     title: titulo,
-    tiles: items.slice(0, 12).map((t) => ({
+    position: posicion,
+    tiles: items.slice(0, 12).map((t, i) => ({
+      position: i,
       title: t.title,
       // JPEG: con WebP la tele descartaba la fila entera (prueba del 03/12/2026).
       image_url: imagen.poster(t.id, 170) + '&formato=jpg',
@@ -37,8 +41,8 @@ export function publicarVistaPrevia(filas: Fila[]) {
   const sections: object[] = [];
   const seguir = filas.filter((f) => f.key === 'continue')[0];
   const recientes = filas.filter((f) => f.key === 'recent')[0];
-  if (seguir && seguir.items.length) sections.push(seccion('Continuar viendo', seguir.items));
-  if (recientes && recientes.items.length) sections.push(seccion('Añadido recientemente', recientes.items));
+  if (seguir && seguir.items.length) sections.push(seccion('Continuar viendo', seguir.items, sections.length));
+  if (recientes && recientes.items.length) sections.push(seccion('Añadido recientemente', recientes.items, sections.length));
   const json = JSON.stringify({ sections: sections });
   apuntar('vista previa: ' + sections.length + ' secciones, ' + json.length + ' caracteres');
 
