@@ -33,7 +33,30 @@ export type PlaybackPlan = {
   targetHeight: number;
   /** Tope de vídeo en kb/s si se pidió uno; si no, cero. */
   maxKbps: number;
+  /*
+   * Códec de la recodificación, según lo que acepta el aparato (06/12/2026). Antes salía siempre de
+   * config.transcodeCodec: la tablet de Pardos (HEVC solo hasta 1080p) recibió HEVC y, al rebajarse a hevc=0,
+   * otra vez HEVC (ERROR_CODE_DECODING_FAILED).
+   */
+  outputCodec: 'h264' | 'hevc';
 };
+
+/** 1088 (lo que dicen muchos decodificadores) y similares se quedan en la altura estándar de debajo. */
+function alturaEstandar(h: number): number {
+  for (const e of [2160, 1440, 1080, 720, 576, 480]) if (h >= e) return e;
+  return h;
+}
+
+/*
+ * El tope que manda Android es `supportedHeights.upper` del decodificador, que cuenta el vídeo en VERTICAL: uno de
+ * 1920x1088 dice «1920». La web manda alturas de verdad (720, 1080, 2160). Así que 1920, 3840, 4096… (que no son
+ * alturas de vídeo apaisado) se leen como el lado largo: 1920 -> 1080p, 3840 -> 2160p. Sin esto, la tablet de Pardos
+ * («1920») habría recibido 1440p H.264, que su decodificador tampoco puede.
+ */
+function alturaReal(tope: number): number {
+  if (tope >= 1920 && tope !== 2160 && tope !== 1440) return alturaEstandar(Math.round((tope * 9) / 16));
+  return tope;
+}
 
 const MP4_CONTAINERS = /mp4|m4v|mov/;
 const BROWSER_AUDIO = new Set(['aac', 'mp3', 'flac', 'opus', 'vorbis']);
@@ -57,7 +80,7 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
     video.codec === 'av1';
   if (!videoOk) reasons.push(`vídeo ${video?.codec} no soportado por el cliente`);
 
-  const tope = video?.codec === 'hevc' && caps.maxHeightHevc ? caps.maxHeightHevc : caps.maxHeight;
+  const tope = alturaReal(video?.codec === 'hevc' && caps.maxHeightHevc ? caps.maxHeightHevc : caps.maxHeight);
   const tooTall = Boolean(video && tope && video.height > tope);
   if (tooTall) reasons.push(`${video!.height}p supera el máximo del cliente (${tope}p)`);
 
@@ -81,16 +104,23 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
   if (audioPesado) reasons.push(`audio ${audioCodec} recodificado para caber en ${maxKbps} kb/s`);
   const audioAction: 'copy' | 'encode' = audioOk && !audioPesado ? 'copy' : 'encode';
 
+  const targetHeight = tooTall ? alturaEstandar(tope) : video?.height ?? 0;
+  // HEVC solo si el servidor lo prefiere, el aparato lo acepta y la salida cabe en su tope HEVC; si no, H.264.
+  const topeHevc = alturaReal(caps.maxHeightHevc || caps.maxHeight);
+  const outputCodec: 'h264' | 'hevc' =
+    config.transcodeCodec === 'hevc' && caps.hevc && (!topeHevc || targetHeight <= topeHevc) ? 'hevc' : 'h264';
+
   if (containerOk && videoAction === 'copy' && audioAction === 'copy') {
-    return { mode: 'direct', videoAction, audioAction, reasons: ['compatible tal cual'], targetHeight: video?.height ?? 0, maxKbps: 0 };
+    return { mode: 'direct', videoAction, audioAction, reasons: ['compatible tal cual'], targetHeight: video?.height ?? 0, maxKbps: 0, outputCodec };
   }
   return {
     mode: videoAction === 'encode' ? 'transcode' : 'remux',
     videoAction,
     audioAction,
     reasons,
-    targetHeight: tooTall ? tope : video?.height ?? 0,
+    targetHeight,
     maxKbps: videoAction === 'encode' ? maxKbps : 0,
+    outputCodec,
   };
 }
 
@@ -105,23 +135,24 @@ function topeDeTasa(plan: PlaybackPlan): string[] {
   return ['-maxrate', `${plan.maxKbps}k`, '-bufsize', `${plan.maxKbps * 2}k`];
 }
 
-function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
+export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
   if (plan.videoAction === 'copy') return ['-c:v', 'copy'];
 
   const filters: string[] = [];
   const qsv = config.hwaccel === 'qsv';
-  const isHevc = config.transcodeCodec === 'hevc';
+  const isHevc = plan.outputCodec === 'hevc';
   const needsScale = plan.targetHeight > 0 && info.video && info.video.height > plan.targetHeight;
 
   if (qsv) {
-    // h264_qsv solo acepta 8 bits; HEVC acepta 10 bits nativo en QSV.
+    // Siempre 8 bits (nv12): h264_qsv no acepta otra cosa, y un HEVC Main10 no lo decodifican muchos aparatos que
+    // dicen «HEVC sí» (y tras el tonemap a SDR los 10 bits no aportan).
     const vpp: string[] = [];
     if (needsScale && info.video) {
       const width = Math.round((info.video.width * plan.targetHeight) / info.video.height / 2) * 2;
       vpp.push(`w=${width}`, `h=${plan.targetHeight}`);
     }
     if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
-    if (!isHevc) vpp.push('format=nv12');
+    vpp.push('format=nv12');
     filters.push(`vpp_qsv=${vpp.join(':')}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
