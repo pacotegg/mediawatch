@@ -126,6 +126,9 @@ export function calcularRectDisplay(
   }
 }
 
+/** Bastante antes de los 20 min a los que el servidor cierra un flujo que nadie lee. */
+const PAUSA_LARGA_MS = 15 * 60_000;
+
 export class Reproductor {
   private nativo: AVPlay | null;
   private video: HTMLVideoElement | null = null;
@@ -154,6 +157,10 @@ export class Reproductor {
    */
   public pausarAlEmpezar = false;
   private pausaAlLlegar: (() => void) | null = null;
+  /** Desde cuándo está en pausa (0: no lo está). */
+  private pausadoEn = 0;
+  /** Reabre el flujo en `segundos`: reanudar tras una pausa larga encontraba la conexión cerrada y volvía al inicio. */
+  public alReanudarTarde: ((segundos: number) => void) | null = null;
 
   constructor(cb: Callbacks) {
     this.nativo = avplay();
@@ -275,6 +282,7 @@ export class Reproductor {
   ) {
     this.duracionConocida = duracionSegundos;
     this.desfase = desfaseDelFlujo;
+    this.pausadoEn = 0;
     const gen = ++this.generacion;
     /** Este aviso, ¿es de la reproducción de ahora o de una que ya se cerró? */
     const vigente = () => gen === this.generacion;
@@ -459,6 +467,12 @@ export class Reproductor {
   }
 
   reproducir() {
+    const larga = this.pausadoEn > 0 && Date.now() - this.pausadoEn > PAUSA_LARGA_MS;
+    this.pausadoEn = 0;
+    if (larga && this.alReanudarTarde) {
+      this.alReanudarTarde(this.tiempo());
+      return;
+    }
     if (this.nativo) {
       try {
         this.nativo.play();
@@ -471,6 +485,7 @@ export class Reproductor {
   }
 
   pausar() {
+    if (!this.pausadoEn) this.pausadoEn = Date.now();
     if (this.nativo) {
       try {
         this.nativo.pause();
@@ -561,6 +576,7 @@ export class Reproductor {
     // Lo que llegue a partir de aquí es de una reproducción que ya no existe.
     this.generacion++;
     this.pausaAlLlegar = null;
+    this.pausadoEn = 0;
     if (this.nativo) {
       try { this.nativo.stop(); } catch (_) { /* no estaba reproduciendo */ }
       try { this.nativo.close(); } catch (_) { /* ya estaba cerrado */ }

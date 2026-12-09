@@ -433,6 +433,19 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     return index >= 0 ? (show.episodes.slice(index + 1).find((e) => e.file_id) ?? null) : null;
   })();
 
+  // La película que va detrás en la saga (vienen por orden de estreno). No arranca sola: se ofrece. Con mpv no, que
+  // cambiar de título dentro de su ventana solo está hecho para episodios.
+  const trasEsta = (() => {
+    if (conMpv || episodeId || ficha?.kind !== 'movie') return null;
+    const lista = ficha.collectionItems ?? [];
+    const index = lista.findIndex((x) => x.id === ficha.id);
+    return index >= 0 ? (lista[index + 1] ?? null) : null;
+  })();
+  const { data: fichaSaga } = useQuery({ queryKey: ['item', trasEsta?.id], queryFn: () => api.item(trasEsta!.id), enabled: Boolean(trasEsta) });
+  const saga = trasEsta && fichaSaga?.id === trasEsta.id && fichaSaga.files.some((f) => !f.episode_id) ? fichaSaga : null;
+  const [finDeSaga, setFinDeSaga] = useState(false);
+  useEffect(() => { setFinDeSaga(false); }, [fileId]);
+
   /*
    * HLS solo cuando hace falta. Dentro de casa la tubería directa gana: una
    * conexión, sin trocear y sin recodificar. Fuera, HLS baja la calidad sola si
@@ -992,6 +1005,22 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true });
   };
 
+  /** Dar esta película por vista y poner la siguiente de la saga. */
+  const verDeLaSaga = () => {
+    const fichero = saga?.files.find((f) => !f.episode_id);
+    if (!saga || !fichero) return;
+    marcadoVistoRef.current = true;
+    if (itemId) {
+      api.saveProgress({
+        itemId, position: duration, duration, watched: true,
+        audio: audioTrackRef.current, subtitle: subtitleRef.current ?? 'off',
+      }).catch(() => undefined);
+    }
+    const p = saga.progress.find((x) => !x.episode_id);
+    const desde = prefs.playback.resume && p && !p.watched ? Math.floor(p.position) : 0;
+    navigate(`/ver/${fichero.id}?item=${saga.id}&t=${desde}`, { replace: true });
+  };
+
   // Tecla multimedia «siguiente» (teclado, auriculares) mientras se ve algo con mpv.
   useEffect(() => {
     if (!mpv?.alTecla) return;
@@ -1196,6 +1225,9 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
             }
             if (prefs.playback.autoPlayNext && nextEpisode?.file_id) {
               navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true });
+            } else if (saga) {
+              marcadoVistoRef.current = true;
+              setFinDeSaga(true);
             } else {
               salir();
             }
@@ -1301,7 +1333,9 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
               if (siguienteEnCreditos || siguienteEnCola) {
                 irAlSiguiente();
               } else if (activeSkip) {
-                if (activeSkip.kind === 'credits' && !escenaFinal) {
+                if (activeSkip.kind === 'credits' && !escenaFinal && saga) {
+                  verDeLaSaga();
+                } else if (activeSkip.kind === 'credits' && !escenaFinal) {
                   marcadoVistoRef.current = true;
                   if (itemId) {
                     api.saveProgress({
@@ -1324,10 +1358,23 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
           >
             {siguienteEnCreditos || siguienteEnCola
               ? 'Siguiente episodio'
-              : activeSkip?.kind === 'intro' ? 'Saltar cabecera' : activeSkip?.kind === 'recap' ? 'Saltar resumen' : escenaFinal ? 'Ver escena final' : 'Saltar créditos'}
+              : activeSkip?.kind === 'intro' ? 'Saltar cabecera' : activeSkip?.kind === 'recap' ? 'Saltar resumen' : escenaFinal ? 'Ver escena final' : saga ? `Siguiente de la saga: ${saga.title}` : 'Saltar créditos'}
           </motion.button>
         )}
       </AnimatePresence>
+
+      {finDeSaga && saga && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-black/80">
+          <div className="max-w-md px-6 text-center">
+            <div className="text-[11px] uppercase tracking-wide text-accent">Siguiente de la saga</div>
+            <div className="mt-2 mb-6 text-2xl font-bold text-white">{saga.title}{saga.year ? ` (${saga.year})` : ''}</div>
+            <div className="flex justify-center gap-3">
+              <button autoFocus onClick={verDeLaSaga} className="rounded-xl bg-accent px-6 py-3 text-[13px] font-bold text-ink-950">Ver ahora</button>
+              <button onClick={salir} className="rounded-xl bg-white/10 px-5 py-3 text-[13px] font-semibold text-mist-200 hover:bg-white/15">Volver</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <AnimatePresence>
         {buffering && (

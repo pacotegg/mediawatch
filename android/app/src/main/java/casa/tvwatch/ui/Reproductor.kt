@@ -121,6 +121,7 @@ import casa.tvwatch.datos.Api
 import casa.tvwatch.datos.Cache
 import casa.tvwatch.datos.Capacidades
 import casa.tvwatch.datos.Episodio
+import casa.tvwatch.datos.Ficha
 import casa.tvwatch.datos.InfoReproduccion
 import casa.tvwatch.datos.EleccionDePistas
 import casa.tvwatch.datos.PistaSubtitulo
@@ -171,6 +172,8 @@ fun PantallaReproductor(
    * reproductor y le devolvía la orientación a vertical.
    */
   var actual by remember { mutableStateOf(Triple(fileId, episodioId, desdeSegundos)) }
+  // El título cambia al pasar a la siguiente película de la saga.
+  var itemActual by remember { mutableStateOf(itemId) }
   // El episodio de ahora llegó encadenado del anterior (acabó o se pulsó «Siguiente episodio» en los créditos): es lo
   // único que activa el modo maratón. Abrirlo a mano o pasar de episodio a mitad no cuenta.
   var encadenado by remember { mutableStateOf(false) }
@@ -213,9 +216,17 @@ fun PantallaReproductor(
     Box(Modifier.fillMaxSize().background(Color.Black))
     return
   }
-  Reproduciendo(r, actual.first, itemId, actual.second, actual.third, encadenado, alSalir) { fichero, episodio, porEncadenado ->
-    encadenado = porEncadenado
-    actual = Triple(fichero, episodio, 0.0)
+  // `key`: otra película empieza con todo el estado de la pantalla limpio.
+  androidx.compose.runtime.key(itemActual) {
+    val alVerDeSaga = { fichero: Int, item: Int, desde: Double ->
+      encadenado = false
+      actual = Triple(fichero, null, desde)
+      itemActual = item
+    }
+    Reproduciendo(r, actual.first, itemActual, actual.second, actual.third, encadenado, alSalir, alVerDeSaga) { fichero, episodio, porEncadenado ->
+      encadenado = porEncadenado
+      actual = Triple(fichero, episodio, 0.0)
+    }
   }
 }
 
@@ -229,6 +240,7 @@ private fun Reproduciendo(
   desdeSegundos: Double,
   encadenado: Boolean,
   alSalir: () -> Unit,
+  alVerDeSaga: (fileId: Int, itemId: Int, desde: Double) -> Unit,
   alSiguiente: (fileId: Int, episodioId: Int, encadenado: Boolean) -> Unit,
 ) {
   val contexto = LocalContext.current
@@ -245,11 +257,21 @@ private fun Reproduciendo(
   var anterior by remember(fileId) { mutableStateOf<Episodio?>(null) }
   /** Si el título tiene disco (la carátula redonda), para enseñarlo en la pausa. */
   var tieneDisco by remember(itemId) { mutableStateOf(Cache.fichaGuardada(itemId)?.tieneDisco == 1) }
+  /** La película que va detrás en la saga (vienen por orden de estreno). No arranca sola: se ofrece. */
+  var saga by remember(fileId) { mutableStateOf<Ficha?>(null) }
+  var finDeSaga by remember(fileId) { mutableStateOf(false) }
   LaunchedEffect(fileId) {
     try {
       val ficha = Cache.fichaGuardada(itemId) ?: withContext(Dispatchers.IO) { Api.ficha(itemId) }.also { Cache.guardarFicha(it) }
       tieneDisco = ficha.tieneDisco == 1
-      if (episodioId == null) return@LaunchedEffect
+      if (episodioId == null) {
+        val lista = ficha.coleccionItems
+        val n = lista.indexOfFirst { it.id == itemId }
+        if (ficha.kind == "movie" && n >= 0 && n + 1 < lista.size) {
+          saga = withContext(Dispatchers.IO) { Api.ficha(lista[n + 1].id) }.also { Cache.guardarFicha(it) }
+        }
+        return@LaunchedEffect
+      }
       val orden = ficha.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
       val i = orden.indexOfFirst { it.id == episodioId }
       if (i >= 0) {
@@ -740,6 +762,27 @@ private fun Reproduciendo(
     }
   }
 
+  /** Dar por vista esta película y poner la siguiente de la saga. */
+  fun verDeSaga() {
+    val otra = saga ?: return
+    val fichero = otra.files.firstOrNull { it.episodioId == null } ?: return
+    if (encadenando) return
+    encadenando = true
+    reproductor.pause()
+    ambito.launch {
+      try {
+        val sub = subtituloPuesto()
+        withContext(Dispatchers.IO) { Api.guardarProgreso(itemId, null, duracionConocida, duracionConocida, vista = true, audio = pistaAudio?.toString(), subtitulo = sub) }
+      } catch (e: Exception) { /* se pasa igual */ }
+      val p = otra.progress.firstOrNull { it.episodioId == null }
+      alVerDeSaga(fichero.id, otra.id, if (p != null && p.watched == 0) p.position else 0.0)
+    }
+  }
+
+  /** En unos créditos que llegan hasta el final y con película detrás, el botón lleva a ella. */
+  fun llevaALaSaga(tramo: RangoSalto) =
+    tramo.kind == "credits" && saga != null && (info?.duration ?: 0.0) - tramo.hasta <= 20
+
   /**
    * Cambiar de episodio a mano, con los botones de los controles.
    *
@@ -872,6 +915,7 @@ private fun Reproduciendo(
         // «terminado» del anterior puede llegar con el siguiente ya puesto.
         val esEste = reproductor.currentMediaItem?.localConfiguration?.uri?.toString()?.contains("/play/$fileId/") == true
         if (estado == Player.STATE_ENDED && esEste && siguiente != null && cuentaAtras == null) cuentaAtras = 5
+        if (estado == Player.STATE_ENDED && esEste && saga != null) finDeSaga = true
       }
       override fun onIsPlayingChanged(isPlaying: Boolean) { enMarcha = isPlaying }
       /*
@@ -942,7 +986,7 @@ private fun Reproduciendo(
   }
   fun teclaTele(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
     if (e.type != KeyEventType.KeyDown) return false
-    if (menuAbierto || cuentaAtras != null || fallo.isNotEmpty()) return false
+    if (menuAbierto || cuentaAtras != null || finDeSaga || fallo.isNotEmpty()) return false
     when (e.key) {
       Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
         val tramo = tramoALaVista
@@ -951,7 +995,7 @@ private fun Reproduciendo(
           tramosSaltados += tramo.kind + tramo.desde
           tramoALaVista = null
           tramoEnfocado = false
-          if (encadena) pasarAlSiguiente() else irA(tramo.hasta)
+          if (encadena) pasarAlSiguiente() else if (llevaALaSaga(tramo)) verDeSaga() else irA(tramo.hasta)
         } else {
           tocar()
           if (reproductor.isPlaying) reproductor.pause() else reproductor.play()
@@ -1241,7 +1285,7 @@ private fun Reproduciendo(
         }
       } else {
         Text(
-          if (tramo.kind == "credits") "Saltar créditos" else if (tramo.kind == "recap") "Saltar resumen" else "Saltar cabecera",
+          if (llevaALaSaga(tramo)) "Siguiente de la saga: ${saga?.title}" else if (tramo.kind == "credits") "Saltar créditos" else if (tramo.kind == "recap") "Saltar resumen" else "Saltar cabecera",
           color = Color.Black,
           fontSize = 15.sp,
           fontWeight = FontWeight.SemiBold,
@@ -1254,12 +1298,14 @@ private fun Reproduciendo(
             .clickable {
               tramosSaltados += tramo.kind + tramo.desde
               tramoALaVista = null
-              irA(tramo.hasta)
+              if (llevaALaSaga(tramo)) verDeSaga() else irA(tramo.hasta)
             }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         )
       }
     }
+
+    if (finDeSaga) saga?.let { FinDeSaga(it, esTele, alVer = { verDeSaga() }, alVolver = { salir() }) }
 
     cuentaAtras?.let { c ->
       val sig = siguiente
@@ -3083,6 +3129,33 @@ private fun BandejaCapitulos(
             )
           }
         }
+      }
+    }
+  }
+}
+
+/** Al acabar una película con otra detrás en la saga. Aparte de `Reproduciendo`, como la tarjeta de episodios. */
+@Composable
+private fun FinDeSaga(otra: Ficha, esTele: Boolean, alVer: () -> Unit, alVolver: () -> Unit) {
+  Box(Modifier.fillMaxSize().background(Color(0xDD000000)), contentAlignment = Alignment.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text("Siguiente de la saga", color = TextoSuave, fontSize = 13.sp)
+      Spacer(Modifier.height(6.dp))
+      Text(otra.title + (otra.year?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+      Spacer(Modifier.height(18.dp))
+      val focoYa = remember { FocusRequester() }
+      LaunchedEffect(Unit) { if (esTele) runCatching { focoYa.requestFocus() } }
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+          "Ver ahora", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.focusRequester(focoYa).resaltarFoco(RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp))
+            .background(Realce).clickable { alVer() }.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+        Text(
+          "Volver", color = Color.White, fontSize = 15.sp,
+          modifier = Modifier.resaltarFoco(RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp))
+            .background(Color(0x33FFFFFF)).clickable { alVolver() }.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
       }
     }
   }

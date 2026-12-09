@@ -101,7 +101,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.11';
+const VERSION_APP = '3.68.13';
 
 function versionTizen(): string {
   try {
@@ -4801,6 +4801,22 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   let desfaseNativoAplicado = 0;
   let cerrado = false;
   let marcadoVisto = false;
+
+  // La película que va detrás en la saga (el servidor ya las manda por orden de estreno). Se pide al empezar para que
+  // esté lista en los créditos. No arranca sola: son dos horas y se ofrece.
+  let saga: { ficha: Ficha; fileId: number; desde: number } | null = null;
+  if (!ep && ficha.kind === 'movie') {
+    const lista = ficha.collectionItems || [];
+    for (let n = 0; n < lista.length - 1; n++) {
+      if (lista[n].id !== ficha.id) continue;
+      api.ficha(lista[n + 1].id).then((f) => {
+        const fich = f.files.filter((x) => !x.episode_id)[0];
+        const p = f.progress.filter((x) => !x.episode_id)[0];
+        if (fich) saga = { ficha: f, fileId: fich.id, desde: aj.reanudar && p && !p.watched && p.position >= 45 ? p.position : 0 };
+      }, () => undefined);
+      break;
+    }
+  }
   let tira: Tira | null = null;
   /** Cortes del flujo que se han intentado recuperar, y cuándo fue el último. */
   let reintentos = 0;
@@ -5148,7 +5164,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     for (const r of rangos) {
       // «Siguiente episodio» no depende del ajuste de saltar cabecera: se ofrece siempre.
       const maraton = encadenado && aj.modoMaraton && (r.kind === 'intro' || r.kind === 'recap');
-      const ofrecer = aj.saltarCabecera || maraton || (r.kind === 'credits' && haySiguiente);
+      const ofrecer = aj.saltarCabecera || maraton || (r.kind === 'credits' && (haySiguiente || !!saga));
       if (ofrecer && segundos >= r.start_s && segundos < r.end_s - 1 && !tramosSaltados[r.kind + r.start_s]) dentro = r;
     }
     if (dentro === tramoActivo) return;
@@ -5175,7 +5191,8 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
 
     botonTramo.textContent = hayEscenaFinal(dentro)
       ? 'Ver escena final'
-      : dentro.kind === 'credits' && haySiguiente ? 'Siguiente episodio' : NOMBRE_TRAMO[dentro.kind] || 'Saltar';
+      : dentro.kind === 'credits' && haySiguiente ? 'Siguiente episodio'
+      : dentro.kind === 'credits' && saga ? 'Siguiente de la saga: ' + saga.ficha.title : NOMBRE_TRAMO[dentro.kind] || 'Saltar';
     botonTramo.classList.add('visible', 'enfocado');
     enTramo = true;
   };
@@ -5410,6 +5427,14 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   // y esta es la única instancia viva mientras dura la película.
   reproductorActivo = reproductor;
 
+  // Solo AVPlay: el <video> del navegador vuelve a pedir su trozo y sigue donde iba.
+  if (reproductor.usaNativo) {
+    reproductor.alReanudarTarde = (segundos) => {
+      apuntar('reanuda tras pausa larga: reabre');
+      abrirFlujo(segundos > 0 ? segundos : ultimaPosBuena);
+    };
+  }
+
   // AVPlay pierde el decodificador cuando la app pasa a segundo plano (cambiar
   // de app en la tele). Al volver, dispara onerror y sale "Error de reproducción".
   // Pausar al irse y reabrir al volver lo evita.
@@ -5592,7 +5617,14 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       pantallaReproductor(ficha, sig.file_id, sig.id, 0, alVolver, true);
       return;
     }
-    if (!sig || !sig.file_id) {
+    const otra = sig ? null : saga;
+    const verOtra = () => pantallaReproductor((otra as { ficha: Ficha }).ficha, otra!.fileId, null, otra!.desde, null);
+    if (directo && otra) {
+      reproductor.cerrar();
+      verOtra();
+      return;
+    }
+    if ((!sig || !sig.file_id) && !otra) {
       reproductor.cerrar();
       if (alVolver) alVolver();
       else void pantallaFicha(ficha.id);
@@ -5606,9 +5638,11 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     const capa = document.createElement('div');
     capa.className = 'capa';
     capa.innerHTML =
-      '<div class="panel"><h3>Siguiente episodio</h3>' +
-      '<p class="dato">T' + sig.season + 'E' + sig.episode + (sig.title ? ' · ' + esc(sig.title) : '') + '</p>' +
-      '<button class="linea enfocado" data-ver>Ver ahora <span class="nota-linea" data-cuenta>empieza en ' + quedan + ' s</span></button>' +
+      '<div class="panel"><h3>' + (otra ? 'Siguiente de la saga' : 'Siguiente episodio') + '</h3>' +
+      '<p class="dato">' + (otra
+        ? esc(otra.ficha.title) + (otra.ficha.year ? ' (' + otra.ficha.year + ')' : '')
+        : 'T' + sig!.season + 'E' + sig!.episode + (sig!.title ? ' · ' + esc(sig!.title) : '')) + '</p>' +
+      '<button class="linea enfocado" data-ver>Ver ahora <span class="nota-linea" data-cuenta>' + (otra ? '' : 'empieza en ' + quedan + ' s') + '</span></button>' +
       '<button class="linea" data-no>Volver a la ficha</button></div>';
     marco.appendChild(capa);
 
@@ -5624,9 +5658,10 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     };
     const ver = () => {
       parar();
-      pantallaReproductor(ficha, sig.file_id as number, sig.id, 0, alVolver, true);
+      if (otra) verOtra();
+      else pantallaReproductor(ficha, sig!.file_id as number, sig!.id, 0, alVolver, true);
     };
-    const reloj10 = window.setInterval(() => {
+    const reloj10 = otra ? 0 : window.setInterval(() => {
       quedan--;
       cuenta.textContent = 'empieza en ' + quedan + ' s';
       if (quedan <= 0) ver();
