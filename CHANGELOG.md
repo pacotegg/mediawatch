@@ -12,6 +12,14 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.3 — 09/12/2026
+
+- Los vídeos en AV1 solo se envían tal cual a los aparatos que lo descodifican; en el resto se recodifican y se ven en vez de quedarse en negro.
+
+## 4.2 — 07/12/2026
+
+- Al terminar una película de una saga se ofrece la siguiente: en los créditos y en un panel al final. No arranca sola.
+
 ## 4.1 — 03/12/2026
 
 - Mi historial: las cifras van centradas y con una letra redondeada.

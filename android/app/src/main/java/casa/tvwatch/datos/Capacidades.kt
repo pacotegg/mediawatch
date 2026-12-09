@@ -88,6 +88,20 @@ object Capacidades {
 
   val alturaMaxima: Int get() = alturas["h264"] ?: 0
   val alturaMaximaHevc: Int get() = alturas["hevc"] ?: 0
+  val alturaMaximaAv1: Int get() = alturas["av1"] ?: 0
+
+  /**
+   * ¿Descodifica AV1 por hardware, perfil Main 10? (09/12/2026). Hasta ahora se
+   * detectaba pero no se le decía al servidor, que daba AV1 por bueno en todos
+   * los aparatos. Se exige el de 10 bits por lo mismo que en HEVC: el servidor
+   * no sabe la profundidad del fichero, y uno que lea 10 bits lee también 8.
+   */
+  val av1: Boolean by lazy {
+    "av1" in soportados && perfilDeVideo(
+      "video/av01",
+      setOf(MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10, MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10),
+    )
+  }
 
   /**
    * ¿Descodifica HEVC de 10 bits?
@@ -208,6 +222,12 @@ object Capacidades {
     val techoHevc = listOf(alturaMaximaHevc, calidad.altura).filter { it > 0 }.minOrNull() ?: 0
     if (techo > 0) append("&maxHeight=").append(techo)
     if (techoHevc > 0 && !sinHevc) append("&maxHeightHevc=").append(techoHevc)
+    // `sinHevc` es la marcha atrás tras un fallo del decodificador: entonces tampoco se fía del AV1.
+    if (av1 && !sinHevc) {
+      append("&av1=1")
+      val techoAv1 = listOf(alturaMaximaAv1, calidad.altura).filter { it > 0 }.minOrNull() ?: 0
+      if (techoAv1 > 0) append("&maxHeightAv1=").append(techoAv1)
+    }
     if (calidad.kbps > 0) append("&maxKbps=").append(calidad.kbps)
   }
 
@@ -216,5 +236,6 @@ object Capacidades {
   /** Para la pantalla de información y para los registros: qué se ha detectado. */
   val resumen: String
     get() = soportados.sorted().joinToString(", ") +
-      "  · H.264 hasta " + alturaMaxima + "p, HEVC hasta " + alturaMaximaHevc + "p"
+      "  · H.264 hasta " + alturaMaxima + "p, HEVC hasta " + alturaMaximaHevc + "p" +
+      (if (av1) ", AV1 hasta " + alturaMaximaAv1 + "p" else ", sin AV1")
 }

@@ -1052,6 +1052,8 @@ export function capsQuery(): string {
   if (cachedCaps) return cachedCaps;
   const params = new URLSearchParams();
   if (supports('video/mp4; codecs="hvc1.1.6.L93.B0"')) params.set('hevc', '1');
+  // AV1 Main de 10 bits a 4K (09/12/2026): antes el servidor lo daba por bueno sin preguntar al navegador.
+  if (supports('video/mp4; codecs="av01.0.13M.10"')) params.set('av1', '1');
   if (supports('audio/mp4; codecs="ac-3"')) params.set('ac3', '1');
   if (supports('audio/mp4; codecs="ec-3"')) params.set('eac3', '1');
   cachedCaps = params.toString();

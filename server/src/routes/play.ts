@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config, DATA_DIR } from '../config.ts';
 import { db, parseRatingCategoria } from '../db.ts';
 import { audioTardio, mediaInfo, retrasoDeAudio, type MediaInfo } from '../media/probe.ts';
-import { dialogueDownmix, planPlayback, sessions, startStream, stopSession, type AudioMode, type ClientCaps } from '../media/transcode.ts';
+import { dialogueDownmix, planPlayback, sessions, startStream, stopSession, videoArgs, type AudioMode, type ClientCaps, type PlaybackPlan } from '../media/transcode.ts';
 import { clearOffset, isMeasuring, measure, offsetFor, saveOffset } from '../media/resync.ts';
 import { afinarPeliculas, deshacerAfinado, jobAfinado, pararAfinado, resumenAfinado } from '../media/creditos-afinado.ts';
 import { cobertura, generarLote, lote, pararLote, readManifest, sheetPath } from '../media/trickplay.ts';
@@ -34,6 +34,8 @@ function caps(req: FastifyRequest): ClientCaps {
     eac3: q.eac3 === '1',
     maxHeight: Number(q.maxHeight ?? 0) || 0,
     maxHeightHevc: Number(q.maxHeightHevc ?? 0) || 0,
+    av1: q.av1 === '1',
+    maxHeightAv1: Number(q.maxHeightAv1 ?? 0) || 0,
     maxKbps: Number(q.maxKbps ?? 0) || 0,
   };
 }
@@ -556,8 +558,16 @@ export default async function playRoutes(app: FastifyInstance) {
     const forzarRemux = q.compat === '1';
     // AVPlay no prepara si el audio llega a 15 s o más del vídeo: se le rellena el principio con silencio.
     const rellenarInicio = raw && !!pistaElegida && audioTardio(await retrasoDeAudio(row.path, statFichero.size, audioIndex), start);
+    /*
+     * AV1 en la tele (09/12/2026). En crudo el plan no se mira, así que un AV1 llegaba tal cual a cualquier tele, la
+     * descodificara o no. Si la tele no dice `av1=1` se recodifica SOLO el vídeo a HEVC de 8 bits (lo que la tele
+     * lee siempre) y el audio, si no hay que tocarlo, va copiado: el Atmos sigue intacto. Solo con `perfil`, que lo
+     * manda la tele; Android pide crudo únicamente cuando el plan ya dijo que el vídeo le vale.
+     */
+    const av1Recodificar = raw && !!perfil && info.video?.codec === 'av1' && !caps(req).av1;
+    const audioIntacto = !(incompatible || modoAudio !== 'normal' || normalizar || forzarRemux || rellenarInicio);
 
-    if (raw && pistaElegida && (incompatible || modoAudio !== 'normal' || normalizar || forzarRemux || rellenarInicio)) {
+    if (raw && pistaElegida && (!audioIntacto || av1Recodificar)) {
       const salida = salidaDeAudio(perfil);
       const origen = pistaElegida.channels ?? 2;
       // «Voces claras» mezcla a estereo subiendo el canal central; el resto
@@ -575,20 +585,27 @@ export default async function playRoutes(app: FastifyInstance) {
       if (normalizar) filtros.push('loudnorm=I=-16:TP=-1.5:LRA=11');
       if (rellenarInicio) filtros.unshift('aresample=async=1:first_pts=0');
 
+      // AV1 que la tele no lee: el plan de siempre, pero con el vídeo recodificado a HEVC a su altura y sin tope de tasa.
+      const planAv1: PlaybackPlan = { ...plan, videoAction: 'encode', targetHeight: info.video?.height ?? 0, maxKbps: 0, outputCodec: 'hevc' };
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
         ...(start > 0 ? ['-ss', String(start)] : []),
+        ...(av1Recodificar && config.hwaccel === 'qsv' ? ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'] : []),
         '-i', row.path,
         '-map', '0:v:0', '-map', `0:${audioIndex}`,
         // Los subtítulos de un MP4 (`mov_text`, o de mapa de bits) ni se copian ni se convierten a Matroska
         // y ffmpeg no escribe nada; la tele pide los suyos aparte por `/subtitle/`, así que se dejan fuera.
         ...mapaSubtitulos(info.container),
-        '-c:v', 'copy', '-c:s', 'copy',
-        '-c:a', salida.codec,
-        // `pan` ya ha dejado dos canales; pedir -ac otra vez volveria a mezclar.
-        ...(downmix ? [] : ['-ac', String(canales)]),
-        '-b:a', canales > 2 ? salida.bitrate : '224k',
-        ...(filtros.length ? ['-af', filtros.join(',')] : []),
+        ...(av1Recodificar ? videoArgs(planAv1, info) : ['-c:v', 'copy']), '-c:s', 'copy',
+        ...(audioIntacto
+          ? ['-c:a', 'copy']
+          : [
+              '-c:a', salida.codec,
+              // `pan` ya ha dejado dos canales; pedir -ac otra vez volveria a mezclar.
+              ...(downmix ? [] : ['-ac', String(canales)]),
+              '-b:a', canales > 2 ? salida.bitrate : '224k',
+              ...(filtros.length ? ['-af', filtros.join(',')] : []),
+            ]),
         // Sin tope de intercalado el vídeo sale hasta 21 s por delante del audio (medido con «Lock & Stock»)
         // y AVPlay no prepara con 15 s o más; con 0 salen alternados (0,3 s).
         ...(rellenarInicio ? ['-max_interleave_delta', '0'] : []),
@@ -621,7 +638,7 @@ export default async function playRoutes(app: FastifyInstance) {
       return reply
         .header('Content-Type', 'video/x-matroska')
         .header('Cache-Control', 'no-store')
-        .header('X-TvWatch-Mode', modoAudio === 'normal' ? 'remux-audio' : 'remux-audio-' + modoAudio)
+        .header('X-TvWatch-Mode', av1Recodificar ? 'transcode-av1' : modoAudio === 'normal' ? 'remux-audio' : 'remux-audio-' + modoAudio)
         .send(proc.stdout);
     }
 

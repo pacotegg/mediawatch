@@ -17,6 +17,13 @@ export type ClientCaps = {
    */
   maxHeightHevc?: number;
   /*
+   * AV1 (09/12/2026). Antes se daba por bueno en CUALQUIER aparato y se servía tal cual: un móvil o una tele sin
+   * decodificador AV1 se quedaban en negro. Ahora solo vale si el aparato dice `av1=1`; si no, se recodifica.
+   * `maxHeightAv1` es como `maxHeightHevc`: cero es «usa el tope general».
+   */
+  av1?: boolean;
+  maxHeightAv1?: number;
+  /*
    * Tope de tasa de bits en kb/s, elegido a mano por quien ve desde fuera de
    * casa: «1080p a 8 Mb/s», «720p a 4». Cero es «sin tope». Si el fichero lo
    * supera se recodifica aunque el aparato pudiera con él tal cual, que es
@@ -77,10 +84,14 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
     video.codec === 'h264' ||
     (video.codec === 'hevc' && caps.hevc) ||
     video.codec === 'vp9' ||
-    video.codec === 'av1';
+    (video.codec === 'av1' && Boolean(caps.av1));
   if (!videoOk) reasons.push(`vídeo ${video?.codec} no soportado por el cliente`);
 
-  const tope = alturaReal(video?.codec === 'hevc' && caps.maxHeightHevc ? caps.maxHeightHevc : caps.maxHeight);
+  const topeCodec =
+    video?.codec === 'hevc' && caps.maxHeightHevc ? caps.maxHeightHevc :
+    video?.codec === 'av1' && caps.maxHeightAv1 ? caps.maxHeightAv1 :
+    caps.maxHeight;
+  const tope = alturaReal(topeCodec);
   const tooTall = Boolean(video && tope && video.height > tope);
   if (tooTall) reasons.push(`${video!.height}p supera el máximo del cliente (${tope}p)`);
 

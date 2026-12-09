@@ -679,8 +679,27 @@ export function perfilReproduccion(): string {
 }
 
 /**
+ * ¿Descodifica AV1 esta tele? (09/12/2026). Se pregunta al motor web por AV1 Main de 10 bits a 4K: si llega a eso,
+ * llega a cualquier AV1 de la biblioteca. Si dice que no (o no se puede preguntar), el servidor recodifica el vídeo
+ * a HEVC, que es lo seguro. NO VERIFICADO en la QN93A ni en la tele de 2024: que el motor web lo diga no garantiza
+ * que AVPlay lo reproduzca.
+ */
+let av1EnLaTele: boolean | null = null;
+export function teleLeeAv1(): boolean {
+  if (av1EnLaTele === null) {
+    try {
+      av1EnLaTele = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="av01.0.13M.10"');
+    } catch {
+      av1EnLaTele = false;
+    }
+  }
+  return av1EnLaTele;
+}
+
+/**
  * `raw=1` entrega el fichero original: AVPlay decodifica MKV, HEVC, AC3 y DD+
  * por hardware, y una pista DD+ JOC llega intacta a la barra como Atmos.
+ * Un AV1 solo va tal cual si `teleLeeAv1()`; si no, el servidor recodifica el vídeo.
  * Con `audio=` y el perfil, si esa pista es de las que la tele no lee (DTS,
  * TrueHD, FLAC) el servidor convierte solo el audio a DD+ 5.1 y copia el video.
  */
@@ -694,6 +713,7 @@ export function urlReproduccion(
   const t = token();
   return (
     servidor() + '/api/play/' + fileId + '/stream?raw=1&perfil=' + perfilReproduccion() +
+    (teleLeeAv1() ? '&av1=1' : '') +
     (audioId !== undefined ? '&audio=' + audioId : '') +
     // Solo se manda cuando no es «normal»: en normal la pista va intacta y la
     // barra recibe el Atmos tal cual.
