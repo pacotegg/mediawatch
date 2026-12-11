@@ -87,6 +87,15 @@ object Pistas {
    * que el aparato decodifique). `false` en Cast: el servidor reconvierte el audio de
    * todos modos para el HLS, así que el idioma manda sobre el códec.
    */
+  /**
+   * ¿Se pide el flujo por tubería (con `t=`, sin rangos) o el fichero tal cual?
+   * Por tubería si el vídeo se recodifica, si la pista hay que convertirla o si NO es la primera del fichero: el servidor
+   * sirve esa pista sola con un ffmpeg que no admite rangos. Pedirla sin `t=` y saltar dentro del flujo lo cerraba a 0 s
+   * y la película volvía al principio (Dune y Atrapa la bandera, 11/12/2026).
+   */
+  fun hayQueAbrirPorTuberia(videoEnCrudo: Boolean, pistas: List<PistaAudio>, elegida: PistaAudio?): Boolean =
+    !videoEnCrudo || (elegida != null && (!elegida.compatible || elegida.id != pistas.firstOrNull()?.id))
+
   fun elegirAudio(
     pistas: List<PistaAudio>,
     actual: Int?,

@@ -12,6 +12,10 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.4 — 11/12/2026
+
+- Cambiar el idioma del audio ya no reinicia la película: se queda en el mismo punto.
+
 ## 4.3 — 09/12/2026
 
 - Los vídeos en AV1 solo se envían tal cual a los aparatos que lo descodifican; en el resto se recodifican y se ven en vez de quedarse en negro.

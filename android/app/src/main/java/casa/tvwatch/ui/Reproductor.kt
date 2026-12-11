@@ -468,7 +468,7 @@ private fun Reproduciendo(
        * flujo sale por tubería: no admite rangos y buscar obliga a reabrir.
        */
       videoEnCrudo = i.plan.videoDirecto
-      porTuberia = !videoEnCrudo || (elegida != null && !elegida.compatible)
+      porTuberia = Pistas.hayQueAbrirPorTuberia(videoEnCrudo, i.audio, elegida)
 
       desdeDeLaTuberia = desde
       val url = Api.urlDeFlujo(fileId, elegida?.id, if (porTuberia) desde else 0.0, videoEnCrudo, sinHevc, calidad)
@@ -1388,7 +1388,7 @@ private fun Reproduciendo(
           if (id != pistaAudio) {
             val donde = desfase + reproductor.currentPosition / 1000.0
             pistaAudio = id
-            porTuberia = !compatible || !videoEnCrudo
+            porTuberia = !compatible || Pistas.hayQueAbrirPorTuberia(videoEnCrudo, info?.audio.orEmpty(), info?.audio?.firstOrNull { it.id == id })
             desdeDeLaTuberia = donde
             // Mismo motivo que en cargar(): setMediaItem(item, posición), no
             // seekTo() después de prepare().

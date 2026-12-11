@@ -68,4 +68,21 @@ class PistasTest {
     val lista = listOf(PistaSubtitulo("0", "eng"), PistaSubtitulo("1", "es", forced = true), PistaSubtitulo("2", "spa"))
     assertEquals("2", Pistas.subtituloParecido(lista, querido)?.id)
   }
+  // 11/12/2026: Dune y Atrapa la bandera reiniciaban al cambiar de audio. El servidor sirve una pista que no es la primera
+  // por tubería (no admite rangos) y la app, con audio compatible y vídeo en crudo, no pedía `t=` y saltaba dentro del flujo.
+  @Test fun unaPistaQueNoEsLaPrimeraVaPorTuberiaAunqueSeaCompatible() {
+    val dos = listOf(pista(1, "spa", "ac3"), pista(2, "cat", "ac3"))
+    assertEquals(true, Pistas.hayQueAbrirPorTuberia(true, dos, dos[1]))
+  }
+
+  @Test fun laPrimeraPistaCompatibleConVideoEnCrudoVaPorRangos() {
+    val dos = listOf(pista(1, "spa", "ac3"), pista(2, "cat", "ac3"))
+    assertEquals(false, Pistas.hayQueAbrirPorTuberia(true, dos, dos[0]))
+  }
+
+  @Test fun unaPistaQueHayQueConvertirOUnVideoRecodificadoVanPorTuberia() {
+    val dts = listOf(pista(1, "spa", "dts", compatible = false))
+    assertEquals(true, Pistas.hayQueAbrirPorTuberia(true, dts, dts[0]))
+    assertEquals(true, Pistas.hayQueAbrirPorTuberia(false, dts, null))
+  }
 }
