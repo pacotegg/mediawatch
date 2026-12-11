@@ -686,6 +686,12 @@ export function perfilReproduccion(): string {
  */
 let av1EnLaTele: boolean | null = null;
 export function teleLeeAv1(): boolean {
+  // 11/12/2026, medido en la QN93A: el motor web dice que sí pero AVPlay se queda en IDLE (pantalla negra, Dune 2021).
+  // Hasta que AVPlay demuestre leer AV1, se pide siempre la recodificacion a HEVC.
+  if (av1EnLaTele === null) {
+    av1EnLaTele = false;
+    return false;
+  }
   if (av1EnLaTele === null) {
     try {
       av1EnLaTele = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="av01.0.13M.10"');
