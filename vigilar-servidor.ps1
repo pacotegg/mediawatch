@@ -101,6 +101,45 @@ function Test-Responde {
 
 # Deja en vigilante.log lo que se ve en este momento, para saber DESPUES por que se colgo.
 # Nunca puede tumbar al vigilante: todo va dentro de un try.
+# (11/12/2026) Quien tiene abierta la base: el 10/12 el servidor no arrancaba por 'database is locked'
+# y no se supo quien la bloqueaba. Restart Manager lo dice sin ser administrador.
+function Get-QuienTieneAbierto([string[]]$rutas) {
+  if (-not ('RmQuien' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class RmQuien {
+  [StructLayout(LayoutKind.Sequential)] struct RM_UNIQUE_PROCESS { public int dwProcessId; public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct RM_PROCESS_INFO {
+    public RM_UNIQUE_PROCESS Process;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+    public int ApplicationType; public uint AppStatus; public uint TSSessionId; [MarshalAs(UnmanagedType.Bool)] public bool bRestartable; }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, string k);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] f, uint a, RM_UNIQUE_PROCESS[] p, uint s, string[] sv);
+  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] RM_PROCESS_INFO[] info, ref uint reason);
+  public static int[] Quien(string[] rutas) {
+    uint h; var r = new List<int>();
+    if (RmStartSession(out h, 0, Guid.NewGuid().ToString()) != 0) return r.ToArray();
+    try {
+      if (RmRegisterResources(h, (uint)rutas.Length, rutas, 0, null, 0, null) != 0) return r.ToArray();
+      uint need = 0, n = 0, reason = 0;
+      int res = RmGetList(h, out need, ref n, null, ref reason);
+      if (res == 234 && need > 0) { var info = new RM_PROCESS_INFO[need]; n = need;
+        if (RmGetList(h, out need, ref n, info, ref reason) == 0) for (int i = 0; i < n; i++) r.Add(info[i].Process.dwProcessId); }
+    } finally { RmEndSession(h); }
+    return r.ToArray();
+  }
+}
+'@
+  }
+  [RmQuien]::Quien($rutas) | ForEach-Object {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue
+    $c = [string]$p.CommandLine; if ($c.Length -gt 90) { $c = $c.Substring(0, 90) }
+    'pid ' + $_ + ' ' + $p.Name + ' [' + $c + ']'
+  }
+}
+
 function Diagnostico([string]$momento) {
   try {
     $escucha = [bool](Get-NetTCPConnection -LocalPort $Puerto -State Listen -ErrorAction SilentlyContinue)
@@ -115,6 +154,7 @@ function Diagnostico([string]$momento) {
     $ffmpeg = @(Get-Process ffmpeg -ErrorAction SilentlyContinue).Count
     Apuntar ('diagnostico (' + $momento + '): chequeo=' + $script:ultimoError + ' | escucha=' + $escucha + ' | conexiones ' + $estados + ' | ffmpeg=' + $ffmpeg)
     Apuntar ('diagnostico (' + $momento + '): node: ' + $nodos)
+    Apuntar ('diagnostico (' + $momento + '): base abierta por: ' + ((Get-QuienTieneAbierto @((Join-Path (Split-Path $Raiz) 'data\tvwatch.db'), (Join-Path (Split-Path $Raiz) 'data\tvwatch.db-wal'))) -join ' | '))
   } catch {
     Apuntar ('diagnostico fallo: ' + $_.Exception.Message)
   }
