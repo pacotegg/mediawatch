@@ -84,6 +84,24 @@ export function planEnvio(itemId: number, destinoRaiz?: string): PlanEnvio {
   return { itemId, origen: it.folder, destino, bytes, libre, mismoDisco };
 }
 
+/**
+ * Renombra reintentando unos segundos ante «fichero en uso». En Windows renombrar una CARPETA falla con EPERM/EBUSY/EACCES mientras algo
+ * tenga abierto un fichero de dentro: el antivirus justo despues de escribir un MKV grande, Plex, o un handle nuestro recien cerrado. Es
+ * pasajero (11/12/2026: Dune, copia verificada y EPERM al darle su nombre; la limpieza se llevo la copia). Cualquier otro error se lanza ya.
+ */
+export async function renombrarConReintentos(
+  desde: string, hasta: string,
+  { renombrar = renameSync, intentos = 20, esperaMs = 1500 }: { renombrar?: (a: string, b: string) => void; intentos?: number; esperaMs?: number } = {},
+): Promise<void> {
+  for (let i = 1; ; i++) {
+    try { renombrar(desde, hasta); return; } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (i >= intentos || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw e;
+      await new Promise((r) => setTimeout(r, esperaMs));
+    }
+  }
+}
+
 async function copiarConHash(origen: string, destino: string, alBytes: (n: number) => void): Promise<string> {
   const h = createHash('sha256');
   const rs = createReadStream(origen, { highWaterMark: 4 * 1024 * 1024 });
@@ -119,7 +137,7 @@ export async function enviarTitulo(
 
   if (plan.mismoDisco && !opciones.forzarCopia) {
     avisar('actualizando');
-    renameSync(it.folder, plan.destino);
+    await renombrarConReintentos(it.folder, plan.destino);
     try { actualizarBase({ id: it.id, kind: it.kind, title: '', year: null, folder: it.folder }, remap, plan.destino, origenes, libId); }
     catch (e) { renameSync(plan.destino, it.folder); throw e; }
     return { copiado: false, destino: plan.destino };
@@ -152,7 +170,7 @@ export async function enviarTitulo(
       avisar('verificando', f.rel);
     }
     avisar('actualizando');
-    renameSync(temporal, plan.destino);
+    await renombrarConReintentos(temporal, plan.destino);
   } catch (e) {
     rmSync(temporal, { recursive: true, force: true }); // es la copia parcial que acabamos de crear nosotros
     throw e;
