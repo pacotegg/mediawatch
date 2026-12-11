@@ -1,7 +1,7 @@
 /**
  * Enriquecer biografías de actores en segundo plano.
  *
- * Busca biografías ricas y completas en inglés en TMDb y TheTVDB para los
+ * Busca biografías ricas y completas en TMDb, TheTVDB y Wikipedia (por Wikidata) para los
  * actores que tienen biografía vacía, escueta (<150 caracteres) o en inglés,
  * y las traduce al español de España con Gemini Flash (sin asteriscos ni negritas).
  *
@@ -64,6 +64,55 @@ async function consultarTmdb(tmdbId: number, idioma: string): Promise<FichaTmdb 
     return (await res.json()) as FichaTmdb;
   } catch {
     return null;
+  }
+}
+
+const UA = { 'user-agent': 'MediaWatch/1.0 (servidor doméstico)' };
+async function json<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(15_000) });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Introducción del artículo de Wikipedia (es y en) de esa persona. El artículo se localiza por el id de Wikidata
+ * que da TMDb, nunca por nombre: buscar por nombre dio la foto de otra persona en 28 de 71 casos.
+ * Medido el 10/12/2026 con 60 protagonistas sin biografía: 10 con artículo en español y 23 en inglés.
+ */
+async function wikipediaDe(tmdbId: number): Promise<{ es: string; en: string }> {
+  const vacio = { es: '', en: '' };
+  const ex = await json<{ wikidata_id?: string | null }>(`https://api.themoviedb.org/3/person/${tmdbId}/external_ids?api_key=${config.tmdbApiKey}`);
+  const qid = ex?.wikidata_id;
+  if (!qid || !/^Q\d+$/.test(qid)) return vacio;
+  const ent = await json<{ entities?: Record<string, { sitelinks?: Record<string, { title: string }> }> }>(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`);
+  const enlaces = ent?.entities?.[qid]?.sitelinks ?? {};
+  const intro = async (lang: 'es' | 'en') => {
+    const titulo = enlaces[`${lang}wiki`]?.title;
+    if (!titulo) return '';
+    const r = await json<{ query?: { pages?: Record<string, { extract?: string }> } }>(
+      `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&titles=${encodeURIComponent(titulo)}`,
+    );
+    return Object.values(r?.query?.pages ?? {})[0]?.extract?.trim() ?? '';
+  };
+  return { es: await intro('es'), en: await intro('en') };
+}
+
+/**
+ * Un escaneo completo del servidor retiene la base más de los 10 s de espera: el 11/12/2026 a las 02:08 este
+ * script murió con «database is locked» tras 6.969 personas. Se espera hasta 30 min reintentando cada 15 s.
+ */
+async function conReintento<T>(fn: () => T): Promise<T> {
+  for (let intento = 1; ; intento++) {
+    try {
+      return fn();
+    } catch (err) {
+      if (!/database is locked|SQLITE_BUSY/i.test(String((err as Error).message)) || intento >= 120) throw err;
+      if (intento === 1) console.log('  (base ocupada por otro proceso; espero y reintento)');
+      await espera(15_000);
+    }
   }
 }
 
@@ -196,10 +245,32 @@ async function main() {
       }
     }
 
-    // 3. Guardar si obtuvimos biografía o metadatos nuevos
+    // 3. Wikipedia, por el id de Wikidata (en español directo; en inglés, traducida)
+    if (!bioElegida && p.tmdb_id) {
+      const w = await wikipediaDe(p.tmdb_id);
+      if (w.es.length > 150) {
+        bioElegida = w.es;
+        origen = `Wikipedia ES (${w.es.length} chars)`;
+      } else if (w.en.length > 180) {
+        origen = `Wikipedia EN (${w.en.length} chars)`;
+        const trad = await traducirConGemini(w.en);
+        if (trad) {
+          bioElegida = trad;
+          traducidas++;
+        } else {
+          fallosTraduccion++;
+          bioElegida = w.es.length > 30 ? w.es : w.en;
+        }
+      } else if (w.es.length > 30) {
+        bioElegida = w.es;
+        origen = `Wikipedia ES corta (${w.es.length} chars)`;
+      }
+    }
+
+    // 4. Guardar si obtuvimos biografía o metadatos nuevos
     if (bioElegida) {
       const ahora = new Date().toISOString();
-      stmtActualizar.run(
+      await conReintento(() => stmtActualizar.run(
         bioElegida,
         nuevoCumple,
         nuevaMuerte,
@@ -208,12 +279,12 @@ async function main() {
         nuevoTvdb,
         ahora,
         p.id
-      );
+      ));
       actualizadas++;
       console.log(`${etiqueta} -> ${origen} -> Guardada (${bioElegida.length} chars)`);
     } else {
       sinDatos++;
-      console.log(`${etiqueta} -> Sin biografía disponible en TMDb ni TVDB`);
+      console.log(`${etiqueta} -> Sin biografía disponible en TMDb, TVDB ni Wikipedia`);
     }
 
     // Pausa suave para respetar rate-limits (4 req/segundo máx)

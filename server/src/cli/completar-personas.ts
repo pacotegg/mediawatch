@@ -1,13 +1,13 @@
 /**
  * Fotos e ids de TMDb para el reparto, título a título. Ver `scanner/personas.ts`.
  *
- *   node src/cli/completar-personas.ts
+ *   node src/cli/completar-personas.ts [--todos]   (--todos: también los títulos revisados hace menos de un mes)
  */
 import { completarPersonas, estadoPersonas } from '../scanner/personas.ts';
 
 console.log('Casando el reparto con TMDb…');
 const empezado = Date.now();
-const pasada = completarPersonas();
+const pasada = completarPersonas({ todos: process.argv.includes('--todos') });
 const enTerminal = Boolean(process.stdout.isTTY);
 const reloj = setInterval(() => {
   const e = estadoPersonas();
