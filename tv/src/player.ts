@@ -151,6 +151,8 @@ export class Reproductor {
    * con un número viejo se tira.
    */
   private generacion = 0;
+  /** Un `prepareAsync` sigue sin contestar: cerrar y volver a abrir de golpe deja el aparato clavado (11/12/2026). */
+  private preparando = false;
   /**
    * La próxima apertura arranca en pausa. Al volver de otra app (YouTube…) se reabre el flujo, y antes se ponía a
    * reproducir aunque se hubiera dejado en pausa: la película corría sola sin nadie delante.
@@ -276,6 +278,31 @@ export class Reproductor {
     desdeSegundos: number,
     duracionSegundos: number,
     pistas?: { audio: number; subtitulo: number },
+    desfaseDelFlujo = 0,
+    rectDisplay?: RectDisplay,
+  ) {
+    if (this.nativo && this.preparando) {
+      /*
+       * Se cambia de pista o se salta mientras la anterior aún se prepara: en la tele, cerrar y reabrir al instante dejó
+       * AVPlay sin responder ni a las teclas (Atrapa la bandera, 11/12/2026: dos aperturas en 2 s y silencio). Se da un
+       * respiro tras el `close`; si mientras tanto llega otro `abrir` o un `cerrar`, este se descarta.
+       */
+      this.preparando = false;
+      const gen = ++this.generacion;
+      window.setTimeout(() => {
+        if (gen === this.generacion) this.abrirYa(url, contenedor, desdeSegundos, duracionSegundos, pistas, desfaseDelFlujo, rectDisplay);
+      }, 600);
+      return;
+    }
+    this.abrirYa(url, contenedor, desdeSegundos, duracionSegundos, pistas, desfaseDelFlujo, rectDisplay);
+  }
+
+  private abrirYa(
+    url: string,
+    contenedor: HTMLElement,
+    desdeSegundos: number,
+    duracionSegundos: number,
+    pistas?: { audio: number; subtitulo: number },
     /** El flujo ya empieza cortado en este segundo: no hay que buscar. */
     desfaseDelFlujo = 0,
     rectDisplay?: RectDisplay,
@@ -353,9 +380,11 @@ export class Reproductor {
         try { p.close(); } catch {}
         this.cb.onError('el vídeo no termina de prepararse (25 s)');
       }, 25000);
+      this.preparando = true;
       p.prepareAsync(
         () => {
           preparado = true;
+          if (vigente()) this.preparando = false;
           // Se ha salido mientras se preparaba: ni `play()` ni nada. Arrancar
           // aquí dejaba la película sonando encima de la pantalla siguiente.
           if (!vigente()) return;
@@ -401,6 +430,7 @@ export class Reproductor {
         },
         (e) => {
           preparado = true;
+          if (vigente()) this.preparando = false;
           if (!vigente()) return;
           this.fallo = 'prepare: ' + motivo(e);
           try { this.nativo?.stop(); this.nativo?.close(); } catch {}
