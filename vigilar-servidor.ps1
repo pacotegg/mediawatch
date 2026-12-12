@@ -44,6 +44,16 @@
      escucha, las conexiones por estado (CloseWait acumulado = el sintoma de index.ts), memoria e hilos de cada
      node.exe (un CLI aparte con la base bloqueada se veria aqui) y cuantos ffmpeg hay.
 
+  10. (12/12/2026) **Ni el vigilante ni el servidor pueden colgar de Claude.** Si una sesion de Claude relanza el
+     vigilante desde su terminal, queda dentro de la app de Claude, y al actualizarse la app Windows cierra todo lo
+     suyo: el 12/12 a las 16:08 se llevo por delante vigilante y servidor en plena pelicula. Ahora, si arranca con
+     claude.exe entre sus antecesores, suelta el candado, pide a la tarea programada que lo lance y se sale. Y si el
+     servidor que encuentra cuelga de Claude, lo relanza en cuanto nadie este viendo nada.
+  11. (12/12/2026) **Prioridad.** La tarea programada arranca con prioridad 7 (por debajo de lo normal) y se heredaba:
+     el servidor corria por debajo de los encodes, y con dos en marcha se congelo 20 s. Ahora se le pone Alta.
+  12. (12/12/2026) **Foto del equipo cada minuto** (server\scripts\foto-sistema.ps1 -> data\sistema-AAAA-MM-DD.log, 14 dias):
+     CPU, memoria, discos y los procesos que mas gastan, con su prioridad.
+
   Se puede cargar con `. .\vigilar-servidor.ps1` (punto delante) para probar las
   funciones sin que arranque el bucle ni coja el candado.
 #>
@@ -160,6 +170,56 @@ function Diagnostico([string]$momento) {
   }
 }
 
+# Nombres de los procesos de los que cuelga $id, de padre en padre (hasta 12 niveles).
+function Get-Antecesores([int]$id) {
+  $nombres = @()
+  for ($i = 0; $i -lt 12 -and $id -gt 0; $i++) {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+    if (-not $p) { break }
+    $padre = [int]$p.ParentProcessId
+    if ($i -gt 0) { $nombres += [string]$p.Name }
+    if ($padre -eq $id) { break }
+    $id = $padre
+  }
+  return $nombres
+}
+
+function Test-DentroDeClaude([int]$id) {
+  return [bool](Get-Antecesores $id | Where-Object { $_ -ieq 'claude.exe' })
+}
+
+# Alguien ve algo si `actividad.timestamp` (ver server/src/media/ocupado.ts) es de hace menos de 10 min.
+function Test-AlguienViendo {
+  try {
+    $ms = [double](Get-Content -LiteralPath (Join-Path $Logs 'actividad.timestamp') -Raw -ErrorAction Stop).Trim()
+    $hace = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $ms
+    return ($hace -lt 600000)
+  } catch { return $true }  # sin dato, se supone que si: mejor no cortar a nadie
+}
+
+$script:avisoPrioridad = ''
+function Ajustar-Prioridad {
+  $q = Get-PidEscucha
+  if ($q -eq 0) { return }
+  try {
+    $p = Get-Process -Id $q -ErrorAction Stop
+    if ($p.PriorityClass -ne 'High') {
+      $antes = [string]$p.PriorityClass
+      $p.PriorityClass = 'High'
+      Apuntar ('prioridad del servidor ' + $q + ': ' + $antes + ' -> High')
+    }
+    $script:avisoPrioridad = ''
+  } catch {
+    $m = 'no pude subir la prioridad del servidor ' + $q + ': ' + $_.Exception.Message
+    if ($m -ne $script:avisoPrioridad) { Apuntar $m; $script:avisoPrioridad = $m }
+  }
+}
+
+$fotoSistema = Join-Path $Raiz 'scripts\foto-sistema.ps1'
+function Foto-Sistema {
+  try { & $fotoSistema -Datos $Logs -Motivo 'minuto' } catch { Apuntar ('foto del sistema fallo: ' + $_.Exception.Message) }
+}
+
 function Get-Pausa([int]$seguidos) {
   if ($seguidos -ge 8) { return 300 }
   if ($seguidos -ge 5) { return 60 }
@@ -216,6 +276,19 @@ if ($MyInvocation.InvocationName -ne '.') {
   $candado = New-Object System.Threading.Mutex($false, 'Local\TvWatchVigilante')
   if (-not $candado.WaitOne(0)) { exit 0 }
 
+  if (Test-DentroDeClaude $PID) {
+    # Lanzado desde una terminal de Claude: al actualizarse la app nos mataria. Que lo lance la tarea programada.
+    $candado.ReleaseMutex()
+    $candado.Dispose()
+    try {
+      Start-ScheduledTask -TaskName 'MediaWatch vigilante' -ErrorAction Stop
+      Apuntar 'arrancado desde Claude: paso el relevo a la tarea programada'
+    } catch {
+      Apuntar ('arrancado desde Claude y no pude pasar el relevo a la tarea: ' + $_.Exception.Message)
+    }
+    exit 0
+  }
+
   if (-not (Test-Path $node)) {
     Apuntar "no existe $node; sin eso no hay servidor"
     exit 1
@@ -226,10 +299,27 @@ if ($MyInvocation.InvocationName -ne '.') {
   $seguidos = 0   # arranques fallidos seguidos
   $fallos = 0     # comprobaciones seguidas sin respuesta con el servidor vivo
   $muertes = @()  # cuando se mato por cuelgue (ultima hora)
+  $vueltas = 0
 
   while ($true) {
     # El mutex tiene que seguir referenciado o .NET lo recoge y suelta el candado.
     [void]$candado.GetType()
+
+    # Cada minuto (4 vueltas de 15 s): foto del equipo, prioridad y que el servidor no cuelgue de Claude.
+    if ($vueltas % 4 -eq 0) {
+      Foto-Sistema
+      Ajustar-Prioridad
+      $q = Get-PidEscucha
+      if ($q -ne 0 -and (Test-DentroDeClaude $q)) {
+        if (Test-AlguienViendo) {
+          if ($vueltas % 60 -eq 0) { Apuntar ('el servidor ' + $q + ' cuelga de Claude; lo relanzo cuando nadie este viendo nada') }
+        } else {
+          Apuntar ('el servidor ' + $q + ' cuelga de Claude y nadie ve nada: lo relanzo fuera')
+          Matar-Servidor
+        }
+      }
+    }
+    $vueltas++
 
     if (-not (Test-ServidorVivo)) {
       $fallos = 0
@@ -237,6 +327,7 @@ if ($MyInvocation.InvocationName -ne '.') {
       try {
         $res = Iniciar-Servidor
         if ($res -like 'ok:*') {
+          Ajustar-Prioridad
           Apuntar ('levantado: contesta /api/salud a los ' + $res.Substring(3) + ' s')
           $seguidos = 0
         } else {

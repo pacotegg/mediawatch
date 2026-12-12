@@ -6,7 +6,9 @@
  * con el inspector, le pide una pausa y apunta la pila en `data/latido.log` (una vez por atasco). Una llamada nativa que espera
  * (un `node:sqlite` esperando un bloqueo) no se interrumpe: la pausa salta al volver a JS, que es justo la línea que esperó.
  */
-import { appendFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { Session } from 'node:inspector';
 import { workerData } from 'node:worker_threads';
@@ -17,11 +19,30 @@ const registro = join(dir, 'latido.log');
 const apuntar = (t: string) => { try { appendFileSync(registro, `${new Date().toISOString()}  ${t}\n`); } catch { /* nada que hacer */ } };
 
 let apuntado = false;
+
+/*
+ * Y qué pasaba en el resto del equipo en ese momento (12/12/2026: congelado 20 s con dos encodes y sin un dato de CPU ni de
+ * prioridades). Lo hace `foto-sistema.ps1` en un proceso aparte, a lo sumo una vez por minuto, con tope de 20 s.
+ */
+const PWSH = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+const FOTO = fileURLToPath(new URL('../scripts/foto-sistema.ps1', import.meta.url));
+let ultimaFoto = 0;
+function fotoDelSistema() {
+  if (process.platform !== 'win32' || Date.now() - ultimaFoto < 60_000 || !existsSync(PWSH)) return;
+  ultimaFoto = Date.now();
+  try {
+    const p = spawn(PWSH, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', FOTO, '-Datos', dir, '-Motivo', 'atasco'], { windowsHide: true, stdio: 'ignore', timeout: 20_000 });
+    p.on('error', (e) => apuntar(`[pila] no se pudo sacar la foto del sistema: ${e.message}`));
+  } catch (e) {
+    apuntar(`[pila] no se pudo sacar la foto del sistema: ${(e as Error).message}`);
+  }
+}
 setInterval(() => {
   const parado = Date.now() - marca[0];
   if (parado < 1500) { apuntado = false; return; }
   if (apuntado) return;
   apuntado = true;
+  fotoDelSistema();
   const s = new Session();
   try {
     s.connectToMainThread();

@@ -428,6 +428,14 @@ app.addHook('onResponse', async (req) => {
   }, PERIODO).unref();
 }
 
+/*
+ * La base, como mucho 3 s de espera en el hilo principal (db.ts pone 10 s para los scripts y los hilos de fondo).
+ * `node:sqlite` espera bloqueando: el 11/12/2026 un script aparte con la base cogida dejó el servidor parado 10 s por
+ * consulta, `/api/salud` no contestaba en 5 s y el vigilante lo mató 17 veces en tres horas. Con 3 s, una escritura que
+ * no consigue la base falla (y queda en server.err) en vez de congelar a todos los que están viendo algo.
+ */
+db.exec('PRAGMA busy_timeout = 3000;');
+
 // Hilo vigia: si el principal se queda mas de 1,5 s sin latir, apunta su pila en latido.log (ver vigia-bucle.ts).
 {
   const compartido = new SharedArrayBuffer(8);

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { prioridadDeReproduccion } from './prioridad.ts';
 import type { Readable } from 'node:stream';
 import { config } from '../config.ts';
 import type { MediaInfo } from './probe.ts';
@@ -348,6 +349,7 @@ export const sessions = new Map<string, Session>();
 export function startStream(opts: StreamOptions & { fileId: number; userId: number; title: string; sesion?: string | null }): Session {
   const args = buildFfmpegArgs(opts);
   const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  prioridadDeReproduccion(proc);
   const id = `${opts.fileId}-${Date.now().toString(36)}`;
 
   let stderr = '';

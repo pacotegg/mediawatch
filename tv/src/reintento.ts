@@ -13,3 +13,15 @@ export function posicionDeReintento(destinoSalto: number | null, tiempoActual: n
   if (destinoSalto !== null) return Math.max(0, destinoSalto);
   return Math.max(0, tiempoActual, ultimaBuena);
 }
+
+/**
+ * ¿Hay que pasar a «convertido» para reintentar? Solo si el fallo es del fichero (AVPlay no lo entiende), no de la red.
+ *
+ * El 12/12/2026 el servidor se congeló 20 s, AVPlay dio PLAYER_ERROR_CONNECTION_FAILED y la tele se pasó a convertido el
+ * resto de la película, con el fichero perfecto. Un corte de conexión se reintenta igual que estaba las dos primeras
+ * veces; si sigue fallando, entonces sí se prueba el modo compatibilidad.
+ */
+export function pasarAConvertir(mensaje: string, intento: number): boolean {
+  const deRed = /CONNECTION|NETWORK|TIMEOUT|timed out|Failed to fetch|aborted|ECONN|socket/i.test(mensaje);
+  return !deRed || intento > 2;
+}

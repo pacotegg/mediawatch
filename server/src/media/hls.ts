@@ -22,6 +22,7 @@
  *    el salto; ver `troceado()` para por qué no vale pedirlos por tiempo.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { prioridadDeReproduccion } from './prioridad.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../config.ts';
@@ -353,6 +354,7 @@ function arrancar(p: PeticionSegmento, desde: number): Sesion {
   mkdirSync(dir, { recursive: true });
 
   const proc = spawn(config.ffmpeg, argumentos(p, desde, dir), { stdio: ['ignore', 'ignore', 'pipe'] });
+  prioridadDeReproduccion(proc);
   const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo };
 
   let errores = '';

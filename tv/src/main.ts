@@ -29,7 +29,7 @@ import { abrirApp, cargarAppsInstaladas, idDeApp } from './plataformas.ts';
 import { apuntar } from './registro.ts';
 import { itemDeLaVistaPrevia, publicarVistaPrevia } from './vista-previa.ts';
 import { quitarEsquema, urlServidor } from './servidor-url.ts';
-import { posicionDeReintento } from './reintento.ts';
+import { pasarAConvertir, posicionDeReintento } from './reintento.ts';
 import { etiquetaNR } from './edad.ts';
 import { colocarFilas } from './logos.ts';
 
@@ -101,7 +101,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.15';
+const VERSION_APP = '3.68.16';
 
 function versionTizen(): string {
   try {
@@ -5234,21 +5234,21 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       alPulsar(manejarTeclas);
     };
 
-    const reintentarYa = () => {
+    const reintentarYa = (convertirAhora = true) => {
       quitarCapaError();
       cargando.style.display = 'block';
       cargando.textContent = 'Cargando…';
       // Si falló en crudo, reintentar por tubería (ffmpeg convierte el audio):
       // AVPlay puede rechazar ficheros con cabeceras AAC no estándar (44.1 kHz,
       // codec_private inflado) que ffmpeg lee sin problema.
-      if (!convertir) {
+      if (!convertir && convertirAhora) {
         convertir = true;
         seleccion.convertir = true;
       }
       abrirFlujo(donde);
     };
 
-    const mostrarPanelError = (motivoError: string, intento: number, maxIntentos: number, sEspera: number) => {
+    const mostrarPanelError = (motivoError: string, intento: number, maxIntentos: number, sEspera: number, aConvertir = true) => {
       if (!capaError) {
         capaError = document.createElement('div');
         capaError.className = 'capa';
@@ -5263,7 +5263,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
         const txtMotivo = capaError.querySelector<HTMLElement>('[data-motivo]');
         if (txtMotivo) txtMotivo.textContent = motivoError;
         const btnReintentar = capaError.querySelector<HTMLElement>('[data-reintentar]');
-        if (btnReintentar) btnReintentar.addEventListener('click', reintentarYa);
+        if (btnReintentar) btnReintentar.addEventListener('click', () => reintentarYa());
         const btnSalir = capaError.querySelector<HTMLElement>('[data-salir]');
         if (btnSalir) btnSalir.addEventListener('click', () => { quitarCapaError(); salir(); });
 
@@ -5292,7 +5292,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       }
       const txt = capaError.querySelector<HTMLElement>('[data-estado]');
       if (intento <= maxIntentos) {
-        if (txt) txt.textContent = `Reintentando en modo compatibilidad (${intento}/${maxIntentos}) en ${sEspera} s…`;
+        if (txt) txt.textContent = `Reintentando${aConvertir ? ' en modo compatibilidad' : ''} (${intento}/${maxIntentos}) en ${sEspera} s…`;
       } else {
         if (txt) txt.textContent = 'No se pudo reproducir tras 4 intentos. Elige una opción:';
       }
@@ -5303,9 +5303,12 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       ultimoReintento = Date.now();
       const pausas = [3000, 8000, 15000, 22000];
       const espera = pausas[reintentos - 1] || 10000;
-      mostrarPanelError(mensaje, reintentos, 4, Math.round(espera / 1000));
+      // Un corte de red se reintenta en el mismo modo; solo un fallo del fichero (o la red que no vuelve) pasa a convertido.
+      const aConvertir = pasarAConvertir(mensaje, reintentos);
+      apuntar('reintento ' + reintentos + (aConvertir ? ' en modo compatibilidad' : ' en el mismo modo') + ': ' + mensaje);
+      mostrarPanelError(mensaje, reintentos, 4, Math.round(espera / 1000), aConvertir);
       window.clearTimeout(temporizadorReintento);
-      temporizadorReintento = window.setTimeout(reintentarYa, espera);
+      temporizadorReintento = window.setTimeout(() => reintentarYa(aConvertir), espera);
       return;
     }
     mostrarPanelError(mensaje, 5, 4, 0);

@@ -1,4 +1,5 @@
 import { comenzar, nombreCliente } from '../media/historial.ts';
+import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -626,6 +627,7 @@ export default async function playRoutes(app: FastifyInstance) {
        */
       let cerrado = false;
       const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      prioridadDeReproduccion(proc);
       proc.stderr.on('data', (d) => { if (!cerrado) console.error('[remux-audio]', String(d).trim()); });
       /*
  * Un `spawn` que no arranca —ffmpeg movido, bloqueado por el antivirus, disco
@@ -678,6 +680,7 @@ export default async function playRoutes(app: FastifyInstance) {
        */
       let cerrado = false;
       const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      prioridadDeReproduccion(proc);
       proc.stdout.on('data', () => marcarActividad());
       proc.stderr.on('data', (d) => { if (!cerrado) console.error('[copia-pista]', String(d).trim()); });
       proc.on('error', (e) => console.error('[copia-pista] no arrancó ffmpeg:', e.message));
@@ -737,6 +740,7 @@ export default async function playRoutes(app: FastifyInstance) {
        */
       let cerrado = false;
       const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      prioridadDeReproduccion(proc);
       proc.stdout.on('data', () => marcarActividad());
       proc.stderr.on('data', (d) => { if (!cerrado) console.error('[copia-desde]', String(d).trim()); });
       proc.on('error', (e) => console.error('[copia-desde] no arrancó ffmpeg:', e.message));
@@ -1494,6 +1498,7 @@ export default async function playRoutes(app: FastifyInstance) {
       ];
       let cerrado = false;
       const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      prioridadDeReproduccion(proc);
       proc.stdout.on('data', () => marcarActividad());
       proc.stderr.on('data', (d) => { if (!cerrado) console.error('[extra-corte]', String(d).trim()); });
       proc.on('error', (e) => console.error('[extra-corte] no arrancó ffmpeg:', e.message));
