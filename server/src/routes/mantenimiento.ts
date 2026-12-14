@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process';
-import { appendFileSync, readdirSync, statfsSync, statSync } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { appendFileSync, createWriteStream, readdirSync, statfsSync, statSync } from 'node:fs';
+import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { DATA_DIR } from '../config.ts';
 import { db } from '../db.ts';
@@ -227,4 +228,64 @@ export default async function mantenimientoRoutes(app: FastifyInstance) {
     if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador' });
     return reinicio.cancelar();
   });
+
+  /*
+   * Capítulos de internet para las películas que no tienen o los tienen sin nombre (14/12/2026). Lanza
+   * `cli/capitulos.ts enriquecer --todos` como proceso APARTE: mide cada película y pregunta a ChapterDB y
+   * Chapter-Database, y dentro del servidor eso le quitaría el hilo a la reproducción. Solo escribe en la base
+   * (`item_chapters`); nunca toca los ficheros de la biblioteca. Registro en data/capitulos-lote.log.
+   */
+  app.get('/api/mantenimiento/capitulos', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'No autorizado' });
+    const texto = await readFile(REGISTRO_CAPITULOS, 'utf8').catch(() => '');
+    const lineas = texto.split(/\r?\n/).filter((l) => l.trim());
+    const guardadas = lineas.filter((l) => l.includes('✓ Guardados')).length;
+    const revisadas = lineas.filter((l) => /^\[\d+\//.test(l)).length;
+    const conCapitulos = (db.prepare('SELECT COUNT(DISTINCT item_id) n FROM item_chapters').get() as { n: number }).n;
+    return {
+      enCurso: Boolean(loteCapitulos.proceso),
+      inicio: loteCapitulos.inicio,
+      fin: loteCapitulos.fin,
+      codigo: loteCapitulos.codigo,
+      revisadas,
+      guardadas,
+      conCapitulos,
+      ultima: lineas.at(-1) ?? '',
+    };
+  });
+
+  app.post('/api/mantenimiento/capitulos', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador puede buscar capítulos' });
+    if (loteCapitulos.proceso) return reply.code(409).send({ error: 'Ya hay una búsqueda de capítulos en marcha' });
+    const registro = createWriteStream(REGISTRO_CAPITULOS, { flags: 'w' });
+    const hijo = spawn(process.execPath, [fileURLToPath(new URL('../cli/capitulos.ts', import.meta.url)), 'enriquecer', '--todos'], {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      windowsHide: true,
+      // Tope: 1.900 películas a ~1-3 s cada una caben de sobra en 6 h.
+      timeout: 6 * 3600_000,
+    });
+    loteCapitulos = { proceso: hijo, inicio: Date.now(), fin: null, codigo: null };
+    hijo.stdout.pipe(registro, { end: false });
+    hijo.stderr.pipe(registro, { end: false });
+    hijo.on('error', (e) => { registro.write(`\nNo se pudo lanzar: ${e.message}\n`); });
+    hijo.on('close', (codigo) => {
+      loteCapitulos = { proceso: null, inicio: loteCapitulos.inicio, fin: Date.now(), codigo };
+      registro.end();
+    });
+    return { lanzado: true };
+  });
+
+  app.post('/api/mantenimiento/capitulos/parar', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador' });
+    loteCapitulos.proceso?.kill();
+    return { parando: Boolean(loteCapitulos.proceso) };
+  });
 }
+
+const REGISTRO_CAPITULOS = join(DATA_DIR, 'capitulos-lote.log');
+let loteCapitulos: { proceso: ChildProcess | null; inicio: number | null; fin: number | null; codigo: number | null } = {
+  proceso: null,
+  inicio: null,
+  fin: null,
+  codigo: null,
+};

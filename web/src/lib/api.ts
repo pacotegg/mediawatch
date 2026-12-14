@@ -670,6 +670,12 @@ export const api = {
     }>('/api/trickplay/estado'),
   trickplayLote: (todo: boolean) => post<{ started: boolean; total: number }>('/api/trickplay/lote', { todo }),
   trickplayParar: () => post<{ parando: boolean }>('/api/trickplay/parar', {}),
+  capitulosEstado: () =>
+    request<{ enCurso: boolean; inicio: number | null; fin: number | null; codigo: number | null; revisadas: number; guardadas: number; conCapitulos: number; ultima: string }>(
+      '/api/mantenimiento/capitulos',
+    ),
+  capitulosLanzar: () => post<{ lanzado: boolean }>('/api/mantenimiento/capitulos', {}),
+  capitulosParar: () => post<{ parando: boolean }>('/api/mantenimiento/capitulos/parar', {}),
 
   subtitlesAvailable: () => request<{ available: boolean; script: string }>('/api/subtitles/available'),
   subtitlesJob: () => request<SubtitleJob>('/api/subtitles/job'),

@@ -19,6 +19,7 @@ export type ProbeStream = {
   disposition?: Record<string, number>;
   color_transfer?: string;
   color_primaries?: string;
+  side_data_list?: { side_data_type?: string }[];
   profile?: string;
   avg_frame_rate?: string;
   r_frame_rate?: string;
@@ -32,7 +33,7 @@ export type MediaInfo = {
   container: string;
   /** Marcas del contenedor; la mayoria de MKV de la biblioteca las traen. */
   chapters: Capitulo[];
-  video: { codec: string; width: number; height: number; hdr?: string; profile?: string; fps: number; dar?: string; sar?: string } | null;
+  video: { codec: string; width: number; height: number; hdr?: string; hdrBd?: string | null; profile?: string; fps: number; dar?: string; sar?: string } | null;
   audio: { index: number; streamIndex: number; codec: string; language?: string; channels?: number; title?: string; default: boolean; profile?: string; atmos: boolean }[];
   subs: { index: number; streamIndex: number; codec: string; language?: string; title?: string; forced: boolean; textual: boolean }[];
 };
@@ -52,6 +53,19 @@ function fotogramasPorSegundo(s: ProbeStream): number {
 }
 
 const TEXT_SUB_CODECS = new Set(['subrip', 'srt', 'ass', 'ssa', 'mov_text', 'webvtt', 'text']);
+
+/*
+ * La marca HDR que se guarda en la base (14/12/2026), con el vocabulario del .nfo (HDR10, HDR10PLUS, DOLBYVISION) que
+ * usan las etiquetas. Manda lo medido: antes se guardaba `COALESCE(medido, lo_que_hubiera)` y una marca equivocada del
+ * .nfo no se borraba nunca (17 SDR marcados HDR, entre ellos Indiana Jones, y 162 Dolby Vision marcados solo HDR10).
+ * HDR10+ no se ve sin leer fotogramas: si ya estaba marcado y el vídeo es PQ, se respeta (`anterior`).
+ */
+export function etiquetaHdrBd(s: ProbeStream, anterior: string | null = null): string | null {
+  if ((s.side_data_list || []).some((d) => /DOVI/i.test(d.side_data_type || '')) || s.profile?.includes('Dolby')) return 'DOLBYVISION';
+  if (s.color_transfer === 'smpte2084') return anterior === 'HDR10PLUS' ? 'HDR10PLUS' : 'HDR10';
+  if (s.color_transfer === 'arib-std-b67') return 'HLG';
+  return null;
+}
 
 function hdrOf(s: ProbeStream): string | undefined {
   const t = s.color_transfer;
@@ -173,6 +187,7 @@ export async function probeFile(path: string): Promise<MediaInfo> {
           width: v.width ?? 0,
           height: v.height ?? 0,
           hdr: hdrOf(v),
+          hdrBd: etiquetaHdrBd(v),
           profile: v.profile,
           fps: fotogramasPorSegundo(v),
           dar: v.display_aspect_ratio,
@@ -200,8 +215,8 @@ export function mediaInfo(fileId: number): Promise<MediaInfo & { path: string }>
 }
 
 async function medirFichero(fileId: number): Promise<MediaInfo & { path: string }> {
-  const file = db.prepare('SELECT id, path, probed, duration FROM media_files WHERE id = ?').get(fileId) as
-    | { id: number; path: string; probed: number; duration: number | null }
+  const file = db.prepare('SELECT id, path, probed, duration, hdr FROM media_files WHERE id = ?').get(fileId) as
+    | { id: number; path: string; probed: number; duration: number | null; hdr: string | null }
     | undefined;
   if (!file) throw new Error(`Fichero ${fileId} no encontrado`);
 
@@ -241,8 +256,10 @@ async function medirFichero(fileId: number): Promise<MediaInfo & { path: string 
   // lo ya medido en vez de borrar codec/ancho/alto buenos.
   // Sin pista de video no se da por medido: con probed = 1 nadie volvia a mirarlo y el titulo se
   // quedaba sin resolucion ni codec (102 clips de Monologos, 13/10/2026).
-  db.prepare(`UPDATE media_files SET probed = CASE WHEN ? = 1 OR video_codec IS NOT NULL THEN 1 ELSE probed END, duration = ?, video_codec = COALESCE(?, video_codec), width = COALESCE(?, width), height = COALESCE(?, height), hdr = COALESCE(?, hdr) WHERE id = ?`)
-    .run(info.video ? 1 : 0, info.duration || file.duration || null, info.video?.codec ?? null, info.video?.width ?? null, info.video?.height ?? null, info.video?.hdr ?? null, fileId);
+  // La marca HDR: con vídeo medido manda lo medido, también para quitarla (ver etiquetaHdrBd); sin vídeo, se conserva.
+  const hdrBd = info.video ? (info.video.hdrBd === 'HDR10' && file.hdr === 'HDR10PLUS' ? 'HDR10PLUS' : info.video.hdrBd ?? null) : null;
+  db.prepare(`UPDATE media_files SET probed = CASE WHEN ? = 1 OR video_codec IS NOT NULL THEN 1 ELSE probed END, duration = ?, video_codec = COALESCE(?, video_codec), width = COALESCE(?, width), height = COALESCE(?, height), hdr = CASE WHEN ? = 1 THEN ? ELSE hdr END WHERE id = ?`)
+    .run(info.video ? 1 : 0, info.duration || file.duration || null, info.video?.codec ?? null, info.video?.width ?? null, info.video?.height ?? null, info.video ? 1 : 0, hdrBd, fileId);
 
   db.prepare('DELETE FROM audio_tracks WHERE file_id = ?').run(fileId);
   const insA = db.prepare('INSERT INTO audio_tracks (file_id, idx, codec, language, channels, title) VALUES (?,?,?,?,?,?)');

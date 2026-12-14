@@ -1123,6 +1123,56 @@ function MantenimientoPanel() {
   );
 }
 
+function CapitulosPanel() {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState('');
+  const { data: e } = useQuery({
+    queryKey: ['capitulos-lote'],
+    queryFn: api.capitulosEstado,
+    refetchInterval: (q) => (q.state.data?.enCurso ? 5000 : false),
+  });
+  const refrescar = () => queryClient.invalidateQueries({ queryKey: ['capitulos-lote'] });
+  const lanzar = useMutation({
+    mutationFn: api.capitulosLanzar,
+    onSuccess: () => { setError(''); void refrescar(); },
+    onError: (err: Error) => setError(err.message),
+  });
+  const parar = useMutation({ mutationFn: api.capitulosParar, onSuccess: () => void refrescar() });
+
+  return (
+    <Panel
+      title="Capítulos de internet"
+      subtitle="Busca en ChapterDB y Chapter-Database los capítulos de las películas que no tienen o que los tienen sin nombre («Capítulo 1»…). Solo se aceptan si casan con la duración de tu copia, y se guardan en la base: los ficheros no se tocan."
+    >
+      <div className="text-[13px]">
+        <span className="text-mist-600">Películas con capítulos de internet: </span>
+        {e ? e.conCapitulos : '—'}
+      </div>
+      {e?.enCurso && (
+        <p className="text-[12.5px] text-mist-400">
+          Buscando… {e.revisadas} revisadas, {e.guardadas} con capítulos nuevos. {e.ultima}
+        </p>
+      )}
+      {!e?.enCurso && e?.fin && (
+        <p className="text-[12px] text-mist-600">
+          Última búsqueda terminada el {new Date(e.fin).toLocaleString('es-ES')}: {e.revisadas} revisadas, {e.guardadas} con capítulos nuevos
+          {e.codigo ? ` (terminó con error ${e.codigo}; detalle en data/capitulos-lote.log)` : ''}.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2 pt-1">
+        {e?.enCurso ? (
+          <Button variant="ghost" onClick={() => parar.mutate()} disabled={parar.isPending}>Parar</Button>
+        ) : (
+          <Button variant="ghost" onClick={() => lanzar.mutate()} disabled={lanzar.isPending}>
+            Buscar capítulos que faltan
+          </Button>
+        )}
+      </div>
+      {error && <p className="text-[12.5px] text-red-400">{error}</p>}
+    </Panel>
+  );
+}
+
 function MiniaturasPanel() {
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
@@ -1301,6 +1351,7 @@ function ServerTab() {
       <MantenimientoPanel />
 
       <MiniaturasPanel />
+      <CapitulosPanel />
 
       {message && <p className="text-center text-sm text-mist-400">{message}</p>}
     </div>
