@@ -1,5 +1,6 @@
 import { comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
+import { entradaQsv } from '../media/decodificador.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -591,7 +592,8 @@ export default async function playRoutes(app: FastifyInstance) {
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
         ...(start > 0 ? ['-ss', String(start)] : []),
-        ...(av1Recodificar && config.hwaccel === 'qsv' ? ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'] : []),
+        // La entrada tiene que casar con el filtro que pone `videoArgs` (AV1: D3D11VA + hwmap; ver media/decodificador.ts).
+        ...(av1Recodificar && config.hwaccel === 'qsv' ? entradaQsv(info.video?.codec).antes : []),
         '-i', row.path,
         '-map', '0:v:0', '-map', `0:${audioIndex}`,
         // Los subtítulos de un MP4 (`mov_text`, o de mapa de bits) ni se copian ni se convierten a Matroska

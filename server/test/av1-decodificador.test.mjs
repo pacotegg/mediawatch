@@ -28,6 +28,19 @@ const trozos = (codec) => argumentos({ fileId: 1, path: 'x.mkv', info: conCodec(
 const vf = (a) => a[a.indexOf('-vf') + 1];
 const antesDeEntrada = (a) => a.slice(0, a.indexOf('-i'));
 
+/*
+ * La entrada y el filtro van juntos: c06fd83 cambió el filtro de `videoArgs` y dejó la tubería de play.ts (la que usa la
+ * tele para AV1) con `-hwaccel qsv` escrito a mano, que no casa con `hwmap`. Quien recodifica con QSV pide la entrada
+ * a `entradaQsv`, nunca la escribe.
+ */
+test('play.ts, hls.ts y transcode.ts no escriben a mano la entrada QSV', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const f of ['../src/routes/play.ts', '../src/media/hls.ts', '../src/media/transcode.ts']) {
+    const fuente = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(!fuente.includes("'-hwaccel', 'qsv'"), `${f} escribe '-hwaccel', 'qsv' a mano`);
+  }
+});
+
 for (const [nombre, args] of [['flujo directo', directo], ['HLS', trozos]]) {
   test(`${nombre}: AV1 entra por D3D11VA con fotogramas de reserva y pasa a QSV con hwmap`, () => {
     const a = args('av1');
