@@ -113,6 +113,8 @@ test('registro de clientes: la carpeta de un usuario tiene tope de ficheros', as
     cuerpo: { plataforma: 'android', aparato: 'real', version: '3.62', dispositivo: 'prueba', lineas: ['una linea'] },
   });
   assert.equal(res.status, 200);
+  // Desde el 14/12/2026 la poda va en segundo plano (no bloquea la respuesta): se le da un momento.
+  for (let i = 0; i < 30 && readdirSync(carpeta).length > 60; i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(readdirSync(carpeta).length <= 60, `quedan ${readdirSync(carpeta).length} ficheros`);
   assert.ok(readdirSync(carpeta).some((f) => f.startsWith('android-real-')), 'el fichero recien escrito sobrevive');
 });

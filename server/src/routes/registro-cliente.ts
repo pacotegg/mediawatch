@@ -15,7 +15,7 @@
  *   caracteres de control (si no, un cliente podría falsificar líneas) y se
  *   acota todo. No se espera ni se guarda ningún token.
  */
-import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { appendFile, mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { DATA_DIR } from '../config.ts';
@@ -37,6 +37,15 @@ const MAX_FICHEROS = 60;
 const MAX_POR_MINUTO = 20;
 const ventanas = new Map<number, { desde: number; n: number }>();
 
+/*
+ * 14/12/2026: todo esto era síncrono y la poda recorría la carpeta en CADA envío. Con C: al 100 % por una recodificación,
+ * eso paró el hilo principal 6,5 s (latido.log, 13/12 15:07Z) y con él cualquier vídeo en curso. Ahora nada espera al
+ * disco y la poda va como mucho una vez cada 10 minutos por carpeta (un envío pesa 64 KiB como mucho y hay 20 por
+ * minuto: lo que puede crecer entre dos podas está acotado).
+ */
+const CADA_PODA = 10 * 60_000;
+const ultimaPoda = new Map<string, number>();
+
 function limpiar(texto: unknown, largo: number): string {
   return String(texto ?? '')
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
@@ -49,30 +58,30 @@ function segmento(texto: string, largo: number): string {
 }
 
 /** Retira lo viejo y, si el usuario se pasa de tamaño, lo más antiguo. */
-function podar(carpeta: string) {
+async function podar(carpeta: string) {
   const ahora = Date.now();
   let ficheros: { ruta: string; mtime: number; size: number }[] = [];
   try {
-    ficheros = readdirSync(carpeta)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => {
-        const ruta = join(carpeta, f);
-        const s = statSync(ruta);
-        return { ruta, mtime: s.mtimeMs, size: s.size };
-      });
+    for (const f of (await readdir(carpeta)).filter((n) => n.endsWith('.log'))) {
+      const ruta = join(carpeta, f);
+      try {
+        const s = await stat(ruta);
+        ficheros.push({ ruta, mtime: s.mtimeMs, size: s.size });
+      } catch { /* se fue mientras tanto */ }
+    }
   } catch {
     return;
   }
   for (const f of ficheros) {
     if (ahora - f.mtime > DIAS * 86_400_000) {
-      try { unlinkSync(f.ruta); } catch { /* ya no estaba */ }
+      try { await unlink(f.ruta); } catch { /* ya no estaba */ }
     }
   }
   ficheros = ficheros.filter((f) => ahora - f.mtime <= DIAS * 86_400_000).sort((a, b) => a.mtime - b.mtime);
   let total = ficheros.reduce((s, f) => s + f.size, 0);
   while ((total > MAX_USUARIO || ficheros.length > MAX_FICHEROS) && ficheros.length > 1) {
     const viejo = ficheros.shift()!;
-    try { unlinkSync(viejo.ruta); } catch { /* ya no estaba */ }
+    try { await unlink(viejo.ruta); } catch { /* ya no estaba */ }
     total -= viejo.size;
   }
 }
@@ -103,15 +112,18 @@ export default async function registroClienteRoutes(app: FastifyInstance) {
     const fichero = join(carpeta, `${plataforma}-${aparato}-${dia}.log`);
 
     try {
-      mkdirSync(carpeta, { recursive: true });
+      await mkdir(carpeta, { recursive: true });
       let actual = 0;
-      try { actual = statSync(fichero).size; } catch { /* aún no existe */ }
+      try { actual = (await stat(fichero)).size; } catch { /* aún no existe */ }
       if (actual >= MAX_FICHERO) return { ok: true, guardadas: 0, truncado: true };
 
       const salida = [`# ${new Date(ahora).toISOString()} recibido · ${plataforma} ${version} · ${dispositivo}`];
       for (const l of lineas) salida.push(limpiar(l, MAX_LINEA));
-      appendFileSync(fichero, salida.join('\n') + '\n', 'utf8');
-      podar(carpeta);
+      await appendFile(fichero, salida.join('\n') + '\n', 'utf8');
+      if (ahora - (ultimaPoda.get(carpeta) ?? 0) >= CADA_PODA) {
+        ultimaPoda.set(carpeta, ahora);
+        void podar(carpeta).catch(() => { /* la poda nunca tumba un envío */ });
+      }
     } catch (err) {
       console.error('[cliente-log] no se pudo guardar:', (err as Error).message);
       return reply.code(500).send({ error: 'No se pudo guardar' });

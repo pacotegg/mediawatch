@@ -23,6 +23,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
+import { entradaQsv } from './decodificador.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../config.ts';
@@ -234,7 +235,7 @@ function clave(p: PeticionSegmento) {
   return [p.fileId, p.calidad.nombre, p.audioStreamIndex, a.mode, a.downmixStereo, a.normalize, p.audioDelayMs ?? 0, p.surround ? 's' : '', p.dispositivo ?? ''].join('|');
 }
 
-function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
+export function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
   const qsv = config.hwaccel === 'qsv';
   const { gop, duracion: paso } = troceado(p.info);
   const alto = Math.min(p.calidad.alto, p.info.video?.height ?? p.calidad.alto);
@@ -247,11 +248,12 @@ function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
    * casaban con lo anunciado (Chromecast HD «receptor parado por error», 20/11/2026).
    */
   const isHevc = false;
+  const entrada = entradaQsv(p.info.video?.codec);
   let video: string[];
   if (qsv) {
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     video = [
-      '-vf', `vpp_qsv=w=${ancho}:h=${alto}${p.info.video?.hdr && config.tonemap ? ':tonemap=1' : ''}${isHevc ? '' : ':format=nv12'}`,
+      '-vf', `${entrada.filtro}vpp_qsv=w=${ancho}:h=${alto}${p.info.video?.hdr && config.tonemap ? ':tonemap=1' : ''}${isHevc ? '' : ':format=nv12'}`,
       '-c:v', encoder,
       '-preset', 'veryfast',
       '-b:v', bitrate,
@@ -323,7 +325,7 @@ function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
     ...(desde > 0 ? ['-ss', (desde * paso).toFixed(6)] : []),
-    ...(qsv ? ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'] : []),
+    ...(qsv ? entrada.antes : []),
     '-i', p.path,
     '-map', '0:v:0', '-map', `0:${p.audioStreamIndex}`,
     '-sn', '-dn', '-map_chapters', '-1',

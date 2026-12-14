@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
+import { entradaQsv } from './decodificador.ts';
 import type { Readable } from 'node:stream';
 import { config } from '../config.ts';
 import type { MediaInfo } from './probe.ts';
@@ -165,7 +166,7 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
     }
     if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
     vpp.push('format=nv12');
-    filters.push(`vpp_qsv=${vpp.join(':')}`);
+    filters.push(`${entradaQsv(info.video?.codec).filtro}vpp_qsv=${vpp.join(':')}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     return [
@@ -300,7 +301,7 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
   const { plan, info, startSeconds, audioStreamIndex } = opts;
   const hwDecode =
     plan.videoAction === 'encode' && config.hwaccel === 'qsv'
-      ? ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv']
+      ? entradaQsv(info.video?.codec).antes
       : [];
 
   const seek = startSeconds > 0 ? ['-ss', String(startSeconds)] : [];
