@@ -54,6 +54,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import casa.tvwatch.datos.Ajustes
+import casa.tvwatch.datos.Capacidades
 import android.net.Uri
 import casa.tvwatch.tele.NavegacionTele
 import casa.tvwatch.tele.Tele
@@ -132,6 +133,7 @@ class Principal : AppCompatActivity() {
     super.onCreate(estado)
     enableEdgeToEdge()
     Ajustes.iniciar(this)
+    Capacidades.iniciar(this)
     Registro.iniciar(this)
     /*
      * Chromecast se inicializa aquí, en onCreate, y no cuando se pinta el

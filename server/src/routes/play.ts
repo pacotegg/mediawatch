@@ -40,6 +40,7 @@ function caps(req: FastifyRequest): ClientCaps {
     av1: q.av1 === '1',
     maxHeightAv1: Number(q.maxHeightAv1 ?? 0) || 0,
     maxKbps: Number(q.maxKbps ?? 0) || 0,
+    hdr10: q.hdr10 === '1',
   };
 }
 

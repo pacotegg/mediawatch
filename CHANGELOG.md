@@ -12,6 +12,10 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.5 — 14/12/2026
+
+- En un móvil o tablet con pantalla HDR, una película HDR que haya que convertir (por ejemplo, con la calidad limitada fuera de casa) conserva el HDR en vez de verse con los colores apagados.
+
 ## 4.4 — 11/12/2026
 
 - Cambiar el idioma del audio ya no reinicia la película: se queda en el mismo punto.

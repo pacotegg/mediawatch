@@ -32,6 +32,12 @@ export type ClientCaps = {
    * justo lo que se quiere con datos del móvil.
    */
   maxKbps?: number;
+  /*
+   * HDR10 (14/12/2026): el aparato descodifica HEVC Main 10 Y su pantalla muestra HDR10. Solo entonces una conversión
+   * conserva el HDR (10 bits, sin pasar a SDR); sin ello los colores saldrían lavados. Medido en la Arc con un 4K
+   * HDR10 real a 1080p: 5,7-6,0x tiempo real frente a 4,8-4,9x pasándolo a SDR, con los metadatos HDR intactos.
+   */
+  hdr10?: boolean;
 };
 
 export type PlaybackPlan = {
@@ -48,6 +54,8 @@ export type PlaybackPlan = {
    * otra vez HEVC (ERROR_CODE_DECODING_FAILED).
    */
   outputCodec: 'h264' | 'hevc';
+  /** La recodificación conserva el HDR10 (HEVC Main 10, sin tonemap). Solo con `caps.hdr10` y salida HEVC. */
+  hdr10?: boolean;
 };
 
 /** 1088 (lo que dicen muchos decodificadores) y similares se quedan en la altura estándar de debajo. */
@@ -122,6 +130,7 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
   const topeHevc = alturaReal(caps.maxHeightHevc || caps.maxHeight);
   const outputCodec: 'h264' | 'hevc' =
     config.transcodeCodec === 'hevc' && caps.hevc && (!topeHevc || targetHeight <= topeHevc) ? 'hevc' : 'h264';
+  const hdr10 = videoAction === 'encode' && outputCodec === 'hevc' && Boolean(caps.hdr10) && video?.hdr === 'HDR10';
 
   if (containerOk && videoAction === 'copy' && audioAction === 'copy') {
     return { mode: 'direct', videoAction, audioAction, reasons: ['compatible tal cual'], targetHeight: video?.height ?? 0, maxKbps: 0, outputCodec };
@@ -134,6 +143,7 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
     targetHeight,
     maxKbps: videoAction === 'encode' ? maxKbps : 0,
     outputCodec,
+    hdr10,
   };
 }
 
@@ -157,15 +167,20 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
   const needsScale = plan.targetHeight > 0 && info.video && info.video.height > plan.targetHeight;
 
   if (qsv) {
-    // Siempre 8 bits (nv12): h264_qsv no acepta otra cosa, y un HEVC Main10 no lo decodifican muchos aparatos que
-    // dicen «HEVC sí» (y tras el tonemap a SDR los 10 bits no aportan).
+    // 8 bits (nv12) salvo `plan.hdr10`: h264_qsv no acepta otra cosa, y un HEVC Main10 no lo decodifican muchos
+    // aparatos que dicen «HEVC sí» (y tras el tonemap a SDR los 10 bits no aportan). Con `hdr10` el aparato ha dicho
+    // que lee Main 10 y que su pantalla es HDR: 10 bits (p010) y sin tonemap; los metadatos HDR pasan solos.
     const vpp: string[] = [];
     if (needsScale && info.video) {
       const width = Math.round((info.video.width * plan.targetHeight) / info.video.height / 2) * 2;
       vpp.push(`w=${width}`, `h=${plan.targetHeight}`);
     }
-    if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
-    vpp.push('format=nv12');
+    if (plan.hdr10) {
+      vpp.push('format=p010');
+    } else {
+      if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
+      vpp.push('format=nv12');
+    }
     filters.push(`${entradaQsv(info.video?.codec).filtro}vpp_qsv=${vpp.join(':')}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
@@ -176,7 +191,7 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
       ...(plan.maxKbps ? ['-b:v', `${plan.maxKbps}k`] : ['-global_quality', String(config.transcodeQuality)]),
       ...topeDeTasa(plan),
       '-look_ahead', '0',
-      ...(isHevc ? [] : ['-profile:v', 'high']),
+      ...(isHevc ? (plan.hdr10 ? ['-profile:v', 'main10'] : []) : ['-profile:v', 'high']),
       '-g', '120',
     ];
   }

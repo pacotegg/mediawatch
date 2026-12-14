@@ -1,7 +1,10 @@
 package casa.tvwatch.datos
 
+import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.view.Display
 import androidx.media3.common.MimeTypes
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 
@@ -116,6 +119,25 @@ object Capacidades {
    */
   val hevcDiezBits: Boolean by lazy { perfilDeVideo("video/hevc", PERFILES_HEVC_10) }
 
+  /*
+   * ¿Muestra HDR10 la pantalla? (14/12/2026). Si además lee HEVC de 10 bits, el servidor puede recodificar
+   * conservando el HDR (10 bits, sin pasarlo a SDR) en vez de aplanarlo. Si no se puede preguntar, se supone que no:
+   * un HDR en una pantalla que no lo muestra sale con los colores lavados.
+   */
+  private var pantallaHdr10 = false
+
+  fun iniciar(c: Context) {
+    pantallaHdr10 = try {
+      val pantalla = (c.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
+      @Suppress("DEPRECATION")
+      pantalla?.hdrCapabilities?.supportedHdrTypes?.contains(Display.HdrCapabilities.HDR_TYPE_HDR10) == true
+    } catch (e: Exception) {
+      false
+    }
+  }
+
+  val hdr10: Boolean get() = pantallaHdr10 && hevcDiezBits
+
   /** Main10 y Main10HDR10, con sus números por si la constante no existe. */
   private val PERFILES_HEVC_10 = setOf(
     MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
@@ -229,6 +251,8 @@ object Capacidades {
       if (techoAv1 > 0) append("&maxHeightAv1=").append(techoAv1)
     }
     if (calidad.kbps > 0) append("&maxKbps=").append(calidad.kbps)
+    // Si toca recodificar, que conserve el HDR10. Con `sinHevc` no: va en H.264, que no lo lleva.
+    if (hdr10 && hevc && !sinHevc) append("&hdr10=1")
   }
 
   val consulta: String get() = consulta(false)
@@ -237,5 +261,6 @@ object Capacidades {
   val resumen: String
     get() = soportados.sorted().joinToString(", ") +
       "  · H.264 hasta " + alturaMaxima + "p, HEVC hasta " + alturaMaximaHevc + "p" +
-      (if (av1) ", AV1 hasta " + alturaMaximaAv1 + "p" else ", sin AV1")
+      (if (av1) ", AV1 hasta " + alturaMaximaAv1 + "p" else ", sin AV1") +
+      (if (hdr10) ", pantalla HDR10" else ", sin HDR10")
 }

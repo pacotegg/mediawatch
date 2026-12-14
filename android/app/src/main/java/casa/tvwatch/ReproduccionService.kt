@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import casa.tvwatch.datos.Ajustes
+import casa.tvwatch.datos.Capacidades
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.MoreExecutors
 import java.util.concurrent.Executors
@@ -44,6 +45,7 @@ class ReproduccionService : MediaSessionService() {
   override fun onCreate() {
     super.onCreate()
     Ajustes.iniciar(this)
+    Capacidades.iniciar(this)
 
     /*
      * La sesión va en la cabecera de cada petición, también en las de las
