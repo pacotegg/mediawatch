@@ -102,7 +102,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.17';
+const VERSION_APP = '3.68.18';
 
 function versionTizen(): string {
   try {
@@ -6732,6 +6732,9 @@ function pantallaAjustes(pestanaInicial?: string) {
         '<p class="dato" data-estado-notas>…</p>' +
         '<button class="boton" data-nav data-notas>' + tr('Rellenar notas que faltan (OMDb)', 'Fill missing ratings (OMDb)') + '</button>' +
         '<button class="boton" data-nav data-parar-notas>' + tr('Parar notas', 'Stop ratings') + '</button>' +
+        '<p class="dato" data-estado-capitulos>…</p>' +
+        '<button class="boton" data-nav data-capitulos>' + tr('Buscar capítulos de películas en internet', 'Find movie chapters online') + '</button>' +
+        '<button class="boton" data-nav data-parar-capitulos>' + tr('Parar capítulos', 'Stop chapters') + '</button>' +
         '<button class="boton" data-nav data-identificar-extras>' + tr('Identificar extras', 'Identify extras') + '</button>',
       ) +
       '</div>'
@@ -6920,6 +6923,37 @@ function pantallaAjustes(pestanaInicial?: string) {
   if (bPararNotas) bPararNotas.addEventListener('click', () => {
     api.pararOmdb()
       .then((r) => { aviso(r.parando ? 'Parando…' : 'No había nada en marcha'); mirarNotas(); })
+      .catch(() => aviso('No se pudo parar'));
+  });
+
+  const estadoCapitulos = marco.querySelector<HTMLElement>('[data-estado-capitulos]');
+  const mirarCapitulos = () => {
+    if (!estadoCapitulos || !estadoCapitulos.parentElement) return;
+    api
+      .capitulosEstado()
+      .then((r) => {
+        if (!estadoCapitulos.parentElement) return;
+        estadoCapitulos.textContent = r.enCurso
+          ? 'Buscando capítulos · ' + r.revisadas + ' revisadas · ' + r.guardadas + ' nuevas'
+          : (r.fin ? 'Última búsqueda: ' + r.guardadas + ' nuevas de ' + r.revisadas + ' revisadas' + (r.codigo ? ' · terminó con error' : '') + ' · ' : '') +
+            r.conCapitulos + ' películas con capítulos de internet';
+        if (r.enCurso) window.setTimeout(mirarCapitulos, 5000);
+      })
+      .catch(() => {
+        if (estadoCapitulos.parentElement) estadoCapitulos.textContent = 'No se pudo consultar';
+      });
+  };
+  mirarCapitulos();
+  const bCapitulos = marco.querySelector<HTMLElement>('[data-capitulos]');
+  if (bCapitulos) bCapitulos.addEventListener('click', () => {
+    api.capitulosLanzar()
+      .then(() => { aviso('Buscando capítulos…'); mirarCapitulos(); })
+      .catch((e) => aviso((e as Error).message || 'No se pudo lanzar'));
+  });
+  const bPararCapitulos = marco.querySelector<HTMLElement>('[data-parar-capitulos]');
+  if (bPararCapitulos) bPararCapitulos.addEventListener('click', () => {
+    api.capitulosParar()
+      .then((r) => { aviso(r.parando ? 'Parando…' : 'No había nada en marcha'); mirarCapitulos(); })
       .catch(() => aviso('No se pudo parar'));
   });
 

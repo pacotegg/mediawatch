@@ -420,6 +420,12 @@ export const api = {
     pedir<{ lote: { running: boolean; total: number; hechas: number; fallos: number; actual: string } }>('/api/trickplay/estado'),
   notasOmdb: () => pedir<{ started: boolean; total: number }>('/api/omdb/rellenar', { method: 'POST', body: '{}' }),
   pararOmdb: () => pedir<{ parando: boolean }>('/api/omdb/parar', { method: 'POST', body: '{}' }),
+  capitulosLanzar: () => pedir<{ lanzado: boolean }>('/api/mantenimiento/capitulos', { method: 'POST', body: '{}' }),
+  capitulosParar: () => pedir<{ parando: boolean }>('/api/mantenimiento/capitulos/parar', { method: 'POST', body: '{}' }),
+  capitulosEstado: () =>
+    pedir<{ enCurso: boolean; fin: number | null; codigo: number | null; revisadas: number; guardadas: number; conCapitulos: number }>(
+      '/api/mantenimiento/capitulos',
+    ),
   estadoOmdb: () =>
     pedir<{ lote: { running: boolean; total: number; hechos: number; anadidas: number; sinDatos: number; actual: string; error: string | null }; configurada: boolean }>(
       '/api/omdb/estado',
