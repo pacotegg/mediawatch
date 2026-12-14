@@ -684,14 +684,27 @@ export function perfilReproduccion(): string {
  * a HEVC, que es lo seguro. NO VERIFICADO en la QN93A ni en la tele de 2024: que el motor web lo diga no garantiza
  * que AVPlay lo reproduzca.
  */
+/**
+ * Segundo en el que empezará de verdad un AV1 pedido desde `t`: su fotograma clave anterior (el servidor lo corta
+ * ahí). Si no contesta, `t` tal cual: el servidor cortará igual en el clave y solo el reloj irá unos segundos movido.
+ */
+export async function claveAv1(fileId: number, t: number): Promise<number> {
+  try {
+    const r = await pedir<{ t: number }>('/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000, undefined, 6000, false);
+    return typeof r.t === 'number' && r.t >= 0 && r.t <= t + 1 ? r.t : t;
+  } catch {
+    return t;
+  }
+}
+
 let av1EnLaTele: boolean | null = null;
 export function teleLeeAv1(): boolean {
-  // 11/12/2026, medido en la QN93A: el motor web dice que sí pero AVPlay se queda en IDLE (pantalla negra, Dune 2021).
-  // Hasta que AVPlay demuestre leer AV1, se pide siempre la recodificacion a HEVC.
-  if (av1EnLaTele === null) {
-    av1EnLaTele = false;
-    return false;
-  }
+  /*
+   * 14/12/2026, medido con AVPlay en la QN93A: AV1 1080p de 8 bits (MKV y MP4) y 4K HDR10 de 10 bits preparan en
+   * menos de 0,5 s y reproducen. Lo que colgó Dune el 11/12 no era el códec: era el corte del servidor con tiempos
+   * negativos (ver server/src/media/claves.ts). Desde ahora el servidor corta un AV1 en su fotograma clave y la app
+   * pide antes cuál es (`claveAv1`). Si alguno no prepara, el reintento pasa a convertir como siempre.
+   */
   if (av1EnLaTele === null) {
     try {
       av1EnLaTele = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="av01.0.13M.10"');
@@ -727,7 +740,8 @@ export function urlReproduccion(
     (compat ? '&compat=1' : '') +
     // Solo tiene sentido con audio convertido: ahi el flujo va por tuberia y no
     // admite saltos, asi que para moverse hay que volver a pedirlo ya cortado.
-    (desdeSegundos > 0 ? '&t=' + Math.floor(desdeSegundos) : '') +
+    // Con milésimas: el fotograma clave de un AV1 cae en 10,218 s y cortar en 10 lo dejaría con tiempos negativos.
+    (desdeSegundos > 0 ? '&t=' + Math.round(desdeSegundos * 1000) / 1000 : '') +
     (t ? '&token=' + encodeURIComponent(t) : '')
   );
 }

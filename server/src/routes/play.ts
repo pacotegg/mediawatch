@@ -1,6 +1,7 @@
 import { comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
+import { claveAnterior } from '../media/claves.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -490,6 +491,20 @@ export default async function playRoutes(app: FastifyInstance) {
     };
   });
 
+  /*
+   * Dónde empezará de verdad un AV1 copiado si se pide desde `t` (14/12/2026): en su fotograma clave anterior (ver
+   * media/claves.ts). La tele lo pregunta antes de reabrir para poner ahí su reloj. Con otros códecs, `t` tal cual.
+   */
+  app.get('/api/play/:fileId/clave', async (req, reply) => {
+    const fileId = Number((req.params as { fileId: string }).fileId);
+    const row = fileRow(fileId);
+    if (!row) return reply.code(404).send({ error: 'Fichero no encontrado' });
+    if (!permitidoParaUsuario(row, currentUser(req))) return reply.code(403).send({ error: 'Contenido no disponible para este perfil' });
+    const t = Math.max(0, Number((req.query as Record<string, string | undefined>).t ?? 0)) || 0;
+    const info = await mediaInfo(fileId);
+    return { t: info.video?.codec === 'av1' ? await claveAnterior(row.path, t) : t };
+  });
+
   app.get('/api/play/:fileId/stream', async (req, reply) => {
     const fileId = Number((req.params as { fileId: string }).fileId);
     const q = req.query as Record<string, string | undefined>;
@@ -568,6 +583,8 @@ export default async function playRoutes(app: FastifyInstance) {
      */
     const av1Recodificar = raw && !!perfil && info.video?.codec === 'av1' && !caps(req).av1;
     const audioIntacto = !(incompatible || modoAudio !== 'normal' || normalizar || forzarRemux || rellenarInicio);
+    // Un AV1 que va copiado se corta EN su fotograma clave: con tiempos negativos AVPlay se cuelga (media/claves.ts).
+    const corte = raw && start > 0 && info.video?.codec === 'av1' && !av1Recodificar ? await claveAnterior(row.path, start) : start;
 
     if (raw && pistaElegida && (!audioIntacto || av1Recodificar)) {
       const salida = salidaDeAudio(perfil);
@@ -591,7 +608,7 @@ export default async function playRoutes(app: FastifyInstance) {
       const planAv1: PlaybackPlan = { ...plan, videoAction: 'encode', targetHeight: info.video?.height ?? 0, maxKbps: 0, outputCodec: 'hevc' };
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
-        ...(start > 0 ? ['-ss', String(start)] : []),
+        ...(corte > 0 ? ['-ss', String(corte)] : []),
         // La entrada tiene que casar con el filtro que pone `videoArgs` (AV1: D3D11VA + hwmap; ver media/decodificador.ts).
         ...(av1Recodificar && config.hwaccel === 'qsv' ? entradaQsv(info.video?.codec).antes : []),
         '-i', row.path,
@@ -660,7 +677,7 @@ export default async function playRoutes(app: FastifyInstance) {
     if (pistaNoPrimera && audioDelayMs === 0) {
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
-        ...(start > 0 ? ['-ss', String(start)] : []),
+        ...(corte > 0 ? ['-ss', String(corte)] : []),
         '-i', row.path,
         '-map', '0:v:0', '-map', `0:${audioIndex}`, ...mapaSubtitulos(info.container),
         '-c', 'copy',
@@ -720,7 +737,7 @@ export default async function playRoutes(app: FastifyInstance) {
     if (raw && start > 0 && audioDelayMs === 0) {
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
-        '-ss', String(start),
+        '-ss', String(corte),
         '-i', row.path,
         '-map', '0:v:0', '-map', '0:a?', ...mapaSubtitulos(info.container),
         '-c', 'copy',

@@ -11,6 +11,7 @@ import {
   idioma,
   plataformaTV,
   urlReproduccion,
+  claveAv1,
   urlExtra,
   type Extra,
   type Ficha,
@@ -101,7 +102,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.16';
+const VERSION_APP = '3.68.17';
 
 function versionTizen(): string {
   try {
@@ -5024,10 +5025,29 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
 
   /* ------------------------------------------------------------- el flujo */
 
+  /*
+   * AV1 copiado (14/12/2026): el servidor lo corta en su fotograma clave anterior (con tiempos negativos AVPlay se
+   * cuelga), así que primero se pregunta cuál es y se abre desde ahí, con el reloj puesto en ese segundo. Solo cuando
+   * se reabre cortado; desde el principio o convertido no hace falta. `pedidoClave` descarta respuestas viejas si se
+   * pulsa otra vez mientras tanto.
+   */
+  let pedidoClave = 0;
   const abrirFlujo = (desdeSegundos: number) => {
+    const mio = ++pedidoClave;
+    const esAv1 = Boolean(infoServidor && infoServidor.video && infoServidor.video.codec === 'av1');
+    if (esAv1 && !convertir && saltaReabriendo() && desdeSegundos > 1) {
+      cargando.style.display = 'block';
+      void claveAv1(fileId, desdeSegundos).then((clave) => {
+        if (mio === pedidoClave) abrirFlujoEn(clave, clave);
+      });
+      return;
+    }
+    abrirFlujoEn(desdeSegundos, saltaReabriendo() && desdeSegundos > 1 ? Math.floor(desdeSegundos) : 0);
+  };
+
+  const abrirFlujoEn = (desdeSegundos: number, desfase: number) => {
     // El servidor recorta con `-ss` y copia las pistas: el flujo empieza en ese
     // segundo y su reloj interno vuelve a cero, de ahí el desfase.
-    const desfase = saltaReabriendo() && desdeSegundos > 1 ? Math.floor(desdeSegundos) : 0;
     apuntar('abre fichero ' + fileId + ' desde ' + Math.round(desdeSegundos) + ' s' + (convertir ? ' convertido' : porTuberia() ? ' por tuberia' : ' directo') + (audioOrdinal ? ' audio ' + audioOrdinal : '') + (modoAudio !== 'normal' ? ' ' + modoAudio : '') + ' · tecla hace ' + Math.round((Date.now() - ultimaTecla) / 1000) + ' s · iba por ' + Math.round(reproductor.tiempo()) + ' s ' + reproductor.estado());
     reproductor.cerrar();
     lienzo.innerHTML = '';
