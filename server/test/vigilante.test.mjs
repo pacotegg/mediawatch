@@ -54,9 +54,9 @@ after(async () => {
 
 test('de qué título es cada aviso', () => {
   const r = 'E:\\Peliculas';
-  assert.equal(carpetaDelTitulo(r, 'Peli (2026)\\Peli (2026).mkv'), resolve('E:\\Peliculas\\Peli (2026)'), 'la carpeta del título, no el fichero');
-  assert.equal(carpetaDelTitulo(r, 'Serie\\Temporada 1\\cap.mkv'), resolve('E:\\Peliculas\\Serie'), 'de primer nivel aunque el vídeo esté hondo');
-  assert.equal(carpetaDelTitulo(r, 'Suelta (2020).mkv'), resolve('E:\\Peliculas\\Suelta (2020).mkv'), 'un vídeo suelto en la raíz es un título por sí mismo');
+  assert.equal(carpetaDelTitulo(r, 'Peli (2026)\\Peli (2026).mkv'), resolve(join(r, 'Peli (2026)')), 'la carpeta del título, no el fichero');
+  assert.equal(carpetaDelTitulo(r, 'Serie\\Temporada 1\\cap.mkv'), resolve(join(r, 'Serie')), 'de primer nivel aunque el vídeo esté hondo');
+  assert.equal(carpetaDelTitulo(r, 'Suelta (2020).mkv'), resolve(join(r, 'Suelta (2020).mkv')), 'un vídeo suelto en la raíz es un título por sí mismo');
   assert.equal(carpetaDelTitulo(r, 'Peli (2026)\\Peli (2026).srt'), null, 'los subtítulos no disparan nada');
   assert.equal(carpetaDelTitulo(r, 'Peli (2026)\\extras\\escena.mkv'), null, 'SKIP_DIRS: los extras tienen su propia vía');
   assert.equal(carpetaDelTitulo(r, '_entrando\\a medias.mkv'), null, 'las carpetas que empiezan por _ las ignora también el escáner');

@@ -84,7 +84,8 @@ test('aplicar renombra, conserva el id del fichero y el escaneo no duplica el ti
 });
 
 test('video suelto en la raiz: se crea su carpeta y solo se mueven SUS ficheros', () => {
-  const { id } = item('Suelta');
+  // Por su ruta: «Suelta.2020.Parte2» tambien se titula «Suelta», y cual entra antes depende del orden del disco.
+  const { id } = db.prepare('SELECT item_id AS id FROM media_files WHERE path = ?').get(join(pelis, 'Suelta.2020.mkv'));
   db.prepare("UPDATE items SET title = 'La Suelta', year = 2020 WHERE id = ?").run(id);
   medir(id, 1280, 720, 'aac');
   const plan = planOrganizar(id);

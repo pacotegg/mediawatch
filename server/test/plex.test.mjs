@@ -1,7 +1,15 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { procesarWebhookPlex } from '../src/media/plex.ts';
-import { db } from '../src/db.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Datos temporales: sin esto la prueba abria la base real del equipo (aqui pasaba y en el CI no).
+const datos = mkdtempSync(join(tmpdir(), 'mediawatch-plex-'));
+process.env.MEDIAWATCH_DATA_DIR = datos;
+const { procesarWebhookPlex } = await import('../src/media/plex.ts');
+const { db } = await import('../src/db.ts');
+after(() => { try { db.close(); } catch { /* ya cerrada */ } rmSync(datos, { recursive: true, force: true }); });
 
 test('webhook de Plex: ignora eventos que no son de parada o scrobble', () => {
   const r1 = procesarWebhookPlex({ event: 'media.play' });
@@ -23,8 +31,8 @@ test('webhook de Plex: ignora cuentas que no son el dueño principal', () => {
 });
 
 test('webhook de Plex: ignora aperturas de menos de 60 segundos', () => {
-  const f = db.prepare('SELECT path FROM media_files LIMIT 1').get();
-  assert.ok(f?.path);
+  const f = { path: join(datos, 'peli.mkv') };
+  db.prepare('INSERT INTO media_files (path) VALUES (?)').run(f.path);
   const r = procesarWebhookPlex({
     event: 'media.stop',
     Account: { id: 1 },
