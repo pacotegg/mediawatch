@@ -36,7 +36,12 @@ before(async () => {
   cookie = `cineteca_session=${(await r.json()).token}`;
   await fetch(U + '/api/scan', { method: 'POST', headers: { cookie } });
   for (let i = 0; i < 150; i++) { await new Promise((r) => setTimeout(r, 300)); if ((await get('/api/items')).includes('Pelicula Visible')) break; }
-  await fetch(U + '/api/scan', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ruta: entrada }) });
+  // La pelicula se ve antes de que acabe el primer escaneo, y con uno en marcha el servidor ignora el siguiente: se repite hasta que lo acepte.
+  for (let i = 0; i < 150; i++) {
+    const e = await fetch(U + '/api/scan', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ruta: entrada }) });
+    if ((await e.json()).started) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   const db = new DatabaseSync(join(datos, 'tvwatch.db'), { readOnly: true });
   for (let i = 0; i < 150; i++) { await new Promise((r) => setTimeout(r, 300)); idEntrada = db.prepare("SELECT id FROM items WHERE title LIKE 'ZZSecreto%'").get()?.id; if (idEntrada) break; }
   db.close();
