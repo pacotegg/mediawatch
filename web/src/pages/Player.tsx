@@ -3,10 +3,11 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type HlsInstancia from 'hls.js';
-import { api, enRedLocal, hlsUrl, img, streamUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
+import { api, enRedLocal, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
 import { escritorio } from '../lib/escritorio.ts';
 import { clock, languageName } from '../lib/format.ts';
 import { subtitleCss, usePreferences } from '../lib/preferences.tsx';
+import { PintorPgs } from '../lib/pgs.ts';
 import { applyCues, parseVtt, type Cue } from '../lib/vtt.ts';
 import { volver } from '../lib/volver.ts';
 import { ChapterTray } from '../components/ChapterTray.tsx';
@@ -253,6 +254,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   const hideTimer = useRef<number>(0);
   const cuesRef = useRef<Cue[]>([]);
   const trackRef = useRef<TextTrack | null>(null);
+  const lienzoPgsRef = useRef<HTMLCanvasElement>(null);
 
   const { prefs, update } = usePreferences();
   // El puente con mpv. Fuera de la ventana de vídeo no existe y todo va por el `<video>` de siempre.
@@ -896,6 +898,11 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     };
   }, [duration, episodeId, isTimeshift, itemId, offset, conMpv, guardarPunto]);
 
+  const esPgs = info?.subtitles.find((s) => s.id === subtitle)?.codec === 'hdmv_pgs_subtitle';
+  // Lo que hay que sumar al reloj del `<video>` para tener el segundo de la película, con el retardo del usuario.
+  const desfasePgsRef = useRef(0);
+  desfasePgsRef.current = (isTimeshift ? offset : 0) - subDelayMs / 1000;
+
   // Subtitle cues are fetched once, then re-applied whenever the timeline shifts.
   useEffect(() => {
     if (mpv) { void mpv.video('subtitulo', subtitle ?? 'off'); return; }
@@ -906,6 +913,27 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       cuesRef.current = [];
       if (trackRef.current) trackRef.current.mode = 'hidden';
       return;
+    }
+
+    /*
+     * PGS: se pinta la imagen original encima del vídeo, sin OCR. Salvo en el iPhone, cuya pantalla completa es el
+     * reproductor del sistema y solo enseña las pistas de texto del propio `<video>`: ahí sigue el texto por OCR.
+     */
+    const soloPantallaDelSistema = !document.documentElement.requestFullscreen && 'webkitEnterFullscreen' in video;
+    if (esPgs && lienzoPgsRef.current && !soloPantallaDelSistema) {
+      cuesRef.current = [];
+      if (trackRef.current) trackRef.current.mode = 'hidden';
+      const pintor = new PintorPgs(
+        lienzoPgsRef.current,
+        () => (video.readyState > 0 ? desfasePgsRef.current + video.currentTime : null),
+        async (ventana) => {
+          const r = await fetch(subtitlePgsUrl(fileId, subtitle, ventana), { signal: AbortSignal.timeout(60_000) });
+          if (!r.ok) throw new Error(`subtítulo ${r.status}`);
+          return r.arrayBuffer();
+        },
+        () => setSyncNote('No se pudieron cargar los subtítulos; se reintenta'),
+      );
+      return () => pintor.cerrar();
     }
 
     let cancelled = false;
@@ -923,7 +951,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     return () => {
       cancelled = true;
     };
-  }, [fileId, subtitle, mpv]);
+  }, [fileId, subtitle, esPgs, mpv]);
 
   useEffect(() => {
     if (mpv) { void mpv.video('subDelay', subDelayMs); return; }
@@ -1250,6 +1278,8 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
             }
           }}
         />
+        {/* Plano de los PGS: 16:9 centrado, como en el disco, aunque el vídeo venga sin las bandas negras. */}
+        <canvas ref={lienzoPgsRef} className="pointer-events-none absolute inset-0 h-full w-full object-contain" width={1920} height={1080} />
         {enModoWatchNext && (
           <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity">
             <span className="glass-strong rounded-full px-4 py-2 text-xs font-semibold text-white">⤢ Maximizar créditos</span>

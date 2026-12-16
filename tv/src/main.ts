@@ -32,6 +32,8 @@ import { quitarEsquema, urlServidor } from './servidor-url.ts';
 import { pasarAConvertir, posicionDeReintento } from './reintento.ts';
 import { etiquetaNR } from './edad.ts';
 import { colocarFilas } from './logos.ts';
+// El formato es el mismo en los dos clientes: un solo descodificador.
+import { PintorPgs } from '../../web/src/lib/pgs.ts';
 
 const marco = document.getElementById('app') as HTMLElement;
 
@@ -4607,6 +4609,8 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   marco.innerHTML =
     '<div class="reproductor">' +
     '<div class="lienzo-video" data-video></div>' +
+    // Los PGS van en su sitio exacto (el que les dio el disco), por debajo de los controles.
+    '<canvas class="pgs-tv" data-pgs width="1920" height="1080"></canvas>' +
     '<div class="osd" data-osd>' +
     // El disco va dentro del OSD, justo encima del título: aparece y se va con
     // los controles, y en pausa se queda con ellos. Quieto: girando distraía
@@ -4677,12 +4681,32 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   let textoSubExtActual = '';
   /** Sube con cada pista elegida: una descarga que llega tarde de la pista ANTERIOR no pinta encima de la nueva. */
   let pedidoSub = 0;
+  let pintorPgs: PintorPgs | null = null;
+  const quitarPgs = () => {
+    if (pintorPgs) pintorPgs.cerrar();
+    pintorPgs = null;
+  };
   const cargarSubExterno = (trackId: string) => {
     cuesExternos = [];
     textoSubExtActual = '';
     capaSubs.innerHTML = '';
+    quitarPgs();
     reproductor.elegirSubtitulo(-1);
     const pedido = ++pedidoSub;
+    const pista = infoServidor ? infoServidor.subtitles.filter((s) => s.id === trackId)[0] : undefined;
+    if (pista && pista.codec === 'hdmv_pgs_subtitle') {
+      // La imagen original, sin OCR. `reproductor.tiempo()` y no el reloj de AVPlay, que vuelve a cero en cada salto.
+      pintorPgs = new PintorPgs(
+        marco.querySelector<HTMLCanvasElement>('[data-pgs]')!,
+        () => {
+          const estado = reproductor.estado();
+          return estado === 'PLAYING' || estado === 'PAUSED' ? reproductor.tiempo() - retardoSubs / 1000 : null;
+        },
+        (ventana) => api.subtituloPgs(fileId, trackId, ventana),
+        () => avisoRapido('No se pudieron cargar los subtítulos; se reintenta'),
+      );
+      return;
+    }
     let intentos = 0;
     const pedir = () => {
       api.subtituloVtt(fileId, trackId)
@@ -5251,7 +5275,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     }
     mostrarPanelError(mensaje, 5, 4, 0);
   }
-  /** Pinta la frase de un subtítulo que dibuja la app (PGS por OCR, externo) para ese segundo de la película. */
+  /** Pinta la frase de un subtítulo de texto que dibuja la app (externo) para ese segundo de la película. */
   const pintarSubExt = (segundos: number) => {
     if (cuesExternos.length === 0) return;
     const seg = segundos + (retardoSubs / 1000);
@@ -5472,7 +5496,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
    * Se apaga solo al cerrar el reproductor, salga por donde salga.
    */
   const relojSubs = window.setInterval(() => {
-    if (cerrado) { window.clearInterval(relojSubs); return; }
+    if (cerrado) { window.clearInterval(relojSubs); quitarPgs(); return; }
     if (cuesExternos.length > 0 && reproductor.reproduciendo()) pintarSubExt(reproductor.tiempo());
   }, 100);
 
@@ -5883,6 +5907,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     capaSubs.innerHTML = '';
     if (n === -1) {
       pedidoSub++;
+      quitarPgs();
       cuesExternos = [];
       textoSubExtActual = '';
       reproductor.elegirSubtitulo(-1);
@@ -5906,6 +5931,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
         avisoRapido('Subtítulo PGS puesto');
       } else {
         pedidoSub++;
+        quitarPgs();
         cuesExternos = [];
         textoSubExtActual = '';
         if (reproductor.elegirSubtitulo(n)) {

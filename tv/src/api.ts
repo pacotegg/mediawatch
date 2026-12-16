@@ -503,6 +503,19 @@ export const api = {
       if (reloj) window.clearTimeout(reloj);
     }
   },
+  /** Una ventana de la pista PGS original (imagen, sin OCR). La pinta `PintorPgs`. */
+  subtituloPgs: async (fileId: number, trackId: string, ventana: number) => {
+    const t = token();
+    const ctrl = new AbortController();
+    const reloj = window.setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const res = await fetch(servidor() + '/api/play/' + fileId + '/subtitle/' + trackId + '.sup?v=' + ventana + (t ? '&token=' + t : ''), { signal: ctrl.signal });
+      if (!res.ok) throw new Error('No se pudo descargar el subtítulo');
+      return await res.arrayBuffer();
+    } finally {
+      window.clearTimeout(reloj);
+    }
+  },
   guardarOffsetSubtitulo: (fileId: number, trackId: string, offsetMs: number) =>
     pedir<{ ok: true; offsetMs: number }>('/api/play/' + fileId + '/offsets/' + trackId, {
       method: 'POST',
