@@ -8,6 +8,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlink
 import { readFile, stat as statAsync, writeFile } from 'node:fs/promises';
 import { parsearRango } from '../media/rango.ts';
 import { ocrSupAVtt, srtToVtt } from '../media/pgs-ocr.ts';
+import { ventanaPgs } from '../media/pgs-original.ts';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config, DATA_DIR } from '../config.ts';
@@ -964,6 +965,23 @@ export default async function playRoutes(app: FastifyInstance) {
     // Los diálogos de un título que el perfil no puede ver tampoco: sin esto salían (y se extraían, o se pasaban por
     // OCR, gastando disco) por el número del fichero.
     if (!permitidoParaUsuario(fileRow(Number(fileId)), currentUser(req))) return reply.code(403).send('');
+    // La pista PGS original, por ventanas de tiempo (`?v=0`, `?v=1`…), para pintarla como imagen.
+    const original = /^embedded-(\d+)\.sup$/.exec(trackId);
+    if (original) {
+      const v = Number((req.query as { v?: string }).v ?? 0);
+      if (!Number.isInteger(v) || v < 0 || v > 10_000) return reply.code(400).send('');
+      const fila = fileRow(Number(fileId));
+      if (!fila) return reply.code(404).send('');
+      const pista = (await mediaInfo(Number(fileId))).subs.find((s) => s.streamIndex === Number(original[1]));
+      if (pista?.codec !== 'hdmv_pgs_subtitle') return reply.code(404).send('');
+      try {
+        const datos = await ventanaPgs(fila.path, pista.streamIndex, v, (parar) => reply.raw.on('close', parar));
+        return reply.header('Content-Type', 'application/octet-stream').header('Cache-Control', 'private, max-age=3600').send(datos);
+      } catch (err) {
+        if (!reply.raw.destroyed) console.error('[subtitulos-pgs] no se pudo sacar la ventana:', (err as Error).message);
+        return reply.code(502).send('');
+      }
+    }
     const id = trackId.replace(/\.vtt$/, '');
     // `desde`: el vídeo va por tubería cortado en ese segundo, y los tiempos
     // tienen que ir restados para que cuadren. Sin él, tal cual.

@@ -2160,6 +2160,15 @@ body.rend-rapido .lamina img {
 /* `--subir` lo pone el reproductor con la preferencia del usuario. Tiene que
    entrar en las DOS alturas: la normal y la de mas abajo, cuando los controles
    estan a la vista y el subtitulo se aparta de ellos. */
+/* Plano de los PGS: 1920x1080 sobre la pantalla entera, como en el disco. */
+.pgs-tv {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+}
+
 .subtitulos-tv {
   position: absolute;
   left: 0;

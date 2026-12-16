@@ -142,7 +142,7 @@ export type PlayInfo = {
   savedAudio?: string | null;
   savedSubtitle?: string | null;
   audio: { id: number; codec: string; language: string | null; channels: number | null; title: string | null; default: boolean }[];
-  subtitles: { id: string; language: string | null; title: string | null; forced: boolean; source: 'embedded' | 'external' }[];
+  subtitles: { id: string; language: string | null; title: string | null; forced: boolean; codec: string; source: 'embedded' | 'external' }[];
   /** Cabecera y créditos; en una película salen de los capítulos del fichero. */
   skip?: SkipRange[];
   chapters?: { title: string; start: number; end: number }[];
@@ -1102,7 +1102,8 @@ export function streamUrl(
   opts: { t?: number; audio?: number; maxHeight?: number; downmix?: boolean; normalize?: boolean; audioMode?: string; audioDelayMs?: number } = {},
 ): string {
   const params = new URLSearchParams(capsQuery());
-  if (opts.t) params.set('t', String(Math.floor(opts.t)));
+  // Con decimales, como la tele: quitárselos adelantaba los subtítulos hasta 1 s después de cada salto.
+  if (opts.t) params.set('t', String(Math.round(opts.t * 1000) / 1000));
   if (opts.audio !== undefined) params.set('audio', String(opts.audio));
   if (opts.maxHeight) params.set('maxHeight', String(opts.maxHeight));
   if (opts.downmix === false) params.set('downmix', '0');
@@ -1134,6 +1135,8 @@ export const subtitleSync = {
 };
 
 export const subtitleUrl = (fileId: number, trackId: string) => `/api/play/${fileId}/subtitle/${trackId}.vtt`;
+/** Una ventana de la pista PGS original (imagen, sin OCR); la pinta `PintorPgs`. */
+export const subtitlePgsUrl = (fileId: number, trackId: string, ventana: number) => `/api/play/${fileId}/subtitle/${trackId}.sup?v=${ventana}`;
 
 export const extraUrl = (id: number) => `/api/extras/${id}/stream`;
 export const extraThumb = (id: number) => `/api/extras/${id}/thumb`;
