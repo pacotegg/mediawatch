@@ -121,6 +121,7 @@ import casa.tvwatch.datos.Api
 import casa.tvwatch.datos.Cache
 import casa.tvwatch.datos.Capacidades
 import casa.tvwatch.datos.Episodio
+import casa.tvwatch.datos.extraDe
 import casa.tvwatch.datos.Ficha
 import casa.tvwatch.datos.InfoReproduccion
 import casa.tvwatch.datos.EleccionDePistas
@@ -256,14 +257,16 @@ private fun Reproduciendo(
   /** Y el de antes, para el botón de «anterior» de los controles. */
   var anterior by remember(fileId) { mutableStateOf<Episodio?>(null) }
   /** Si el título tiene disco (la carátula redonda), para enseñarlo en la pausa. */
-  var tieneDisco by remember(itemId) { mutableStateOf(Cache.fichaGuardada(itemId)?.tieneDisco == 1) }
+  var tieneDisco by remember(itemId) { mutableStateOf(fileId > 0 && Cache.fichaGuardada(itemId)?.tieneDisco == 1) }
   /** La película que va detrás en la saga (vienen por orden de estreno). No arranca sola: se ofrece. */
   var saga by remember(fileId) { mutableStateOf<Ficha?>(null) }
   var finDeSaga by remember(fileId) { mutableStateOf(false) }
   LaunchedEffect(fileId) {
     try {
       val ficha = Cache.fichaGuardada(itemId) ?: withContext(Dispatchers.IO) { Api.ficha(itemId) }.also { Cache.guardarFicha(it) }
-      tieneDisco = ficha.tieneDisco == 1
+      // Un extra no tiene disco, saga ni episodio siguiente.
+      tieneDisco = ficha.tieneDisco == 1 && fileId > 0
+      if (fileId < 0) return@LaunchedEffect
       if (episodioId == null) {
         val lista = ficha.coleccionItems
         val n = lista.indexOfFirst { it.id == itemId }
@@ -601,7 +604,9 @@ private fun Reproduciendo(
           val f = grupo.getTrackFormat(idx)
           val forzado = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0
           val mat = i.subtitles.firstOrNull { s ->
-            val langMatch = s.language?.take(2)?.equals(f.language?.take(2), ignoreCase = true) == true
+            // ExoPlayer dice «es» y el servidor «spa»: solo con las dos primeras letras, el español se guardaba como «off».
+            val langMatch = Pistas.mismoIdioma(s.language, f.language) ||
+              s.language?.take(2)?.equals(f.language?.take(2), ignoreCase = true) == true
             langMatch && s.forced == forzado
           }
           if (mat != null) return mat.id
@@ -627,7 +632,7 @@ private fun Reproduciendo(
             // el catch se la tragaba y el progreso NUNCA llegaba al servidor (desde el 11/10, c013f0d).
             val sub = subtituloPuesto()
             withContext(Dispatchers.IO) {
-              Api.guardarProgreso(itemId, episodioId, enSegundos, info?.duration ?: duracionConocida, audio = pistaAudio?.toString(), subtitulo = sub)
+              Api.guardarProgreso(itemId, episodioId, enSegundos, info?.duration ?: duracionConocida, audio = pistaAudio?.toString(), subtitulo = sub, extraId = extraDe(fileId))
             }
           } catch (e: Exception) { /* ya se reintentará al siguiente */ }
         }
@@ -673,7 +678,7 @@ private fun Reproduciendo(
         try {
           val sub = subtituloPuesto()
           withContext(Dispatchers.IO) {
-            Api.guardarProgreso(itemId, episodioId, enSegundos, total, audio = pistaAudio?.toString(), subtitulo = sub)
+            Api.guardarProgreso(itemId, episodioId, enSegundos, total, audio = pistaAudio?.toString(), subtitulo = sub, extraId = extraDe(fileId))
           }
         } catch (e: Exception) { /* da igual: se sale igualmente */ }
         alSalirActual()
@@ -682,6 +687,10 @@ private fun Reproduciendo(
       alSalirActual()
     }
   }
+
+  // Al acabar un extra se vuelve a la ficha. Aquí y no en el oyente: aquel se queda con el `salir` de la primera pasada.
+  var finDeExtra by remember(fileId) { mutableStateOf(false) }
+  LaunchedEffect(finDeExtra) { if (finDeExtra) salir() }
 
   /*
    * Darle al icono de Cast con la película ya en marcha en el móvil conectaba con la tele y
@@ -916,6 +925,7 @@ private fun Reproduciendo(
         val esEste = reproductor.currentMediaItem?.localConfiguration?.uri?.toString()?.contains("/play/$fileId/") == true
         if (estado == Player.STATE_ENDED && esEste && siguiente != null && cuentaAtras == null) cuentaAtras = 5
         if (estado == Player.STATE_ENDED && esEste && saga != null) finDeSaga = true
+        if (estado == Player.STATE_ENDED && esEste && fileId < 0) finDeExtra = true
       }
       override fun onIsPlayingChanged(isPlaying: Boolean) { enMarcha = isPlaying }
       /*
@@ -1437,6 +1447,7 @@ private fun Reproduciendo(
         },
         posicionActualSeg = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0,
         esSerie = episodioId != null,
+        esExtra = fileId < 0,
         alMarcarTramo = { tipo ->
           val donde = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0
           val tiempoTxt = tiempo(donde)
@@ -1811,6 +1822,7 @@ private fun MenuDePistas(
   posicionActualSeg: Double = 0.0,
   esSerie: Boolean = false,
   alMarcarTramo: (String) -> Unit = {},
+  esExtra: Boolean = false,
   alCerrar: () -> Unit,
 ) {
   // En la tele el foco entra por la pista que suena; sin él, el mando no llega al menú.
@@ -1911,7 +1923,7 @@ private fun MenuDePistas(
       }
       Spacer(Modifier.height(4.dp))
       // Buscar y bajar subtítulos gasta el cupo diario de OpenSubtitles: solo el administrador.
-      if (Ajustes.esAdmin) {
+      if (Ajustes.esAdmin && !esExtra) {
         Text(
           "     🔍 Buscar subtítulos en internet…",
           color = Realce,
@@ -2103,7 +2115,7 @@ private fun MenuDePistas(
       val creditosCompletos = skips.any { it.kind == "credits" && it.confidence >= 100 }
       val todoAl100 = if (esSerie) (introCompleta && creditosCompletos) else creditosCompletos
 
-      if (Ajustes.esAdmin && !todoAl100) {
+      if (Ajustes.esAdmin && !todoAl100 && !esExtra) {
         Spacer(Modifier.height(14.dp))
         Text("Marcar tramos (Administrador)", color = Texto, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))

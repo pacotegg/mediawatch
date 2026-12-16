@@ -20,16 +20,16 @@ const SALTO_MAXIMO = 90;
 
 const ahora = () => new Date().toISOString();
 
-type Clave = { userId: number; itemId: number; episodeId?: number | null; sesion?: string | null };
+type Clave = { userId: number; itemId: number; episodeId?: number | null; extraId?: number | null; sesion?: string | null };
 
-function sesionAbierta({ userId, itemId, episodeId }: Clave, margenMs: number) {
+function sesionAbierta({ userId, itemId, episodeId, extraId }: Clave, margenMs: number) {
   const fila = db
     .prepare(
       `SELECT id, position, updated_at FROM playbacks
-        WHERE user_id = ? AND item_id = ? AND episode_id IS ?
+        WHERE user_id = ? AND item_id = ? AND episode_id IS ? AND extra_id IS ?
         ORDER BY id DESC LIMIT 1`,
     )
-    .get(userId, itemId, episodeId ?? null) as { id: number; position: number; updated_at: string } | undefined;
+    .get(userId, itemId, episodeId ?? null, extraId ?? null) as { id: number; position: number; updated_at: string } | undefined;
 
   if (!fila) return null;
   return Date.now() - Date.parse(fila.updated_at) <= margenMs ? fila : null;
@@ -51,10 +51,10 @@ export function comenzar(
   const t = ahora();
   const res = db
     .prepare(
-      `INSERT INTO playbacks (user_id, item_id, episode_id, file_id, started_at, updated_at, position, seconds, duration, modo, cliente, finished, sesion)
-       VALUES (?,?,?,?,?,?,0,0,?,?,?,0,?)`,
+      `INSERT INTO playbacks (user_id, item_id, episode_id, file_id, started_at, updated_at, position, seconds, duration, modo, cliente, finished, sesion, extra_id)
+       VALUES (?,?,?,?,?,?,0,0,?,?,?,0,?,?)`,
     )
-    .run(datos.userId, datos.itemId, datos.episodeId ?? null, datos.fileId, t, t, datos.duracion ?? null, datos.modo ?? null, datos.cliente ?? null, datos.sesion ?? null);
+    .run(datos.userId, datos.itemId, datos.episodeId ?? null, datos.fileId, t, t, datos.duracion ?? null, datos.modo ?? null, datos.cliente ?? null, datos.sesion ?? null, datos.extraId ?? null);
   return Number(res.lastInsertRowid);
 }
 

@@ -63,6 +63,9 @@ export type Extra = {
   size: number | null;
   /** «Temporada 3» cuando los extras vienen repartidos por temporada. */
   grupo: string | null;
+  /** Por dónde lo dejó este perfil, y si ya lo acabó. */
+  position: number;
+  watched: number;
 };
 
 export type ExtraTmdb = {
@@ -378,6 +381,9 @@ export const api = {
   playInfo: (fileId: number) => request<PlayInfo>(`/api/play/${fileId}/info?${capsQuery()}`),
   saveProgress: (body: { itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
     post<{ ok: true }>('/api/progress', body),
+  /** El punto de un extra va aparte: en `/api/progress` movería el de su película. */
+  saveProgressExtra: (id: number, body: { position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
+    post<{ ok: true }>(`/api/extras/${id}/progress`, body),
   setWatched: (itemId: number, watched: boolean, episodeId?: number | null) =>
     post<{ ok: true }>(`/api/items/${itemId}/watched`, { watched, episodeId }),
   favorite: (itemId: number, favorite: boolean) => post<{ ok: true }>(`/api/items/${itemId}/favorite`, { favorite }),
@@ -1135,5 +1141,4 @@ export const subtitleSync = {
 
 export const subtitleUrl = (fileId: number, trackId: string) => `/api/play/${fileId}/subtitle/${trackId}.vtt`;
 
-export const extraUrl = (id: number) => `/api/extras/${id}/stream`;
 export const extraThumb = (id: number) => `/api/extras/${id}/thumb`;

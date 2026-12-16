@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type HlsInstancia from 'hls.js';
 import { api, enRedLocal, hlsUrl, img, streamUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
 import { escritorio } from '../lib/escritorio.ts';
@@ -191,7 +191,8 @@ export default function Player() {
   const lanzado = useRef(false);
   const [fallo, setFallo] = useState<string | null>(null);
   const enVentanaDeVideo = params.get('escritorio') === '1';
-  const aEscritorio = Boolean(escritorio()) && !enVentanaDeVideo && params.get('web') !== '1' && itemId > 0 && fallo === null;
+  // Los extras (número negativo), dentro de la propia ventana: el mpv de las versiones instaladas guardaría el punto en la película.
+  const aEscritorio = Boolean(escritorio()) && !enVentanaDeVideo && params.get('web') !== '1' && fileId > 0 && itemId > 0 && fallo === null;
   const { data: info, error: errorInfo } = useQuery<PlayInfo>({ queryKey: ['play', fileId], queryFn: () => api.playInfo(fileId), staleTime: Infinity, enabled: aEscritorio, retry: reintentarInfo });
   // Sin esto, un fallo al pedir la información dejaba «Abriendo el vídeo…» para siempre.
   // Solo en el cliente de escritorio: la consulta es la misma que la del reproductor y su error llegaba aquí también.
@@ -234,6 +235,18 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   const fileId = Number(fileIdParam);
   const itemId = Number(params.get('item'));
   const episodeId = params.get('ep') ? Number(params.get('ep')) : null;
+  const extraId = fileId < 0 ? -fileId : null;
+
+  const queryClient = useQueryClient();
+  /** Guarda por dónde va: el de un extra es suyo y no toca el de la película. */
+  const guardarPunto = useCallback((cuerpo: Parameters<typeof api.saveProgress>[0]) => {
+    if (extraId === null) return api.saveProgress(cuerpo);
+    return api.saveProgressExtra(extraId, cuerpo).then((r) => {
+      // La ficha enseña por dónde va cada extra, y el último guardado llega con ella ya abierta.
+      void queryClient.invalidateQueries({ queryKey: ['extras', itemId] });
+      return r;
+    });
+  }, [extraId, itemId, queryClient]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -436,7 +449,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   // La película que va detrás en la saga (vienen por orden de estreno). No arranca sola: se ofrece. Con mpv no, que
   // cambiar de título dentro de su ventana solo está hecho para episodios.
   const trasEsta = (() => {
-    if (conMpv || episodeId || ficha?.kind !== 'movie') return null;
+    if (conMpv || episodeId || extraId !== null || ficha?.kind !== 'movie') return null;
     const lista = ficha.collectionItems ?? [];
     const index = lista.findIndex((x) => x.id === ficha.id);
     return index >= 0 ? (lista[index + 1] ?? null) : null;
@@ -458,6 +471,8 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   // no hay que recargar la fuente como con la tubería transcodificada.
   const isTimeshift = conMpv ? false : usaHls ? false : info ? info.plan.mode !== 'direct' : true;
   const virtual = (isTimeshift ? offset : 0) + current;
+  const virtualRef = useRef(0);
+  virtualRef.current = virtual;
   const duration = info?.duration ?? 0;
   const finishTime = (() => {
     if (!duration || duration <= virtual) return null;
@@ -858,9 +873,11 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     if (!itemId || conMpv) return;
     const save = () => {
       if (marcadoVistoRef.current || !videoDeEsteFicheroRef.current) return;
-      const position = (isTimeshift ? offset : 0) + (videoRef.current?.currentTime ?? 0);
+      // Al salir, React ya ha soltado el <video>: con 0 se guardaba solo `offset`, el punto del último salto, y se perdía lo visto.
+      const video = videoRef.current;
+      const position = video ? (isTimeshift ? offset : 0) + video.currentTime : virtualRef.current;
       if (position > 5) {
-        api.saveProgress({
+        guardarPunto({
           itemId,
           episodeId,
           position,
@@ -877,7 +894,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       window.removeEventListener('beforeunload', save);
       save();
     };
-  }, [duration, episodeId, isTimeshift, itemId, offset, conMpv]);
+  }, [duration, episodeId, isTimeshift, itemId, offset, conMpv, guardarPunto]);
 
   // Subtitle cues are fetched once, then re-applied whenever the timeline shifts.
   useEffect(() => {
@@ -996,7 +1013,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     if (!nextEpisode?.file_id) return;
     marcadoVistoRef.current = true;
     if (itemId) {
-      api.saveProgress({
+      guardarPunto({
         itemId, episodeId, position: duration, duration, watched: true,
         audio: audioTrackRef.current, subtitle: subtitleRef.current ?? 'off',
       }).catch(() => undefined);
@@ -1011,7 +1028,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     if (!saga || !fichero) return;
     marcadoVistoRef.current = true;
     if (itemId) {
-      api.saveProgress({
+      guardarPunto({
         itemId, position: duration, duration, watched: true,
         audio: audioTrackRef.current, subtitle: subtitleRef.current ?? 'off',
       }).catch(() => undefined);
@@ -1213,7 +1230,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
           onTimeUpdate={(e) => !scrubbing && setCurrent(e.currentTarget.currentTime)}
           onEnded={() => {
             if (itemId) {
-              api.saveProgress({
+              guardarPunto({
                 itemId,
                 episodeId,
                 position: duration,
@@ -1338,7 +1355,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 } else if (activeSkip.kind === 'credits' && !escenaFinal) {
                   marcadoVistoRef.current = true;
                   if (itemId) {
-                    api.saveProgress({
+                    guardarPunto({
                       itemId,
                       episodeId,
                       position: duration,
@@ -1700,7 +1717,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                           </button>
                         </div>
 
-                        {yo?.is_admin === 1 && (
+                        {yo?.is_admin === 1 && extraId === null && (
                           <button
                             onClick={autoSync}
                             disabled={syncing}
@@ -1718,7 +1735,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                       </div>
                     )}
 
-                    {subsDisp?.available && yo?.is_admin === 1 && (
+                    {subsDisp?.available && yo?.is_admin === 1 && extraId === null && (
                       <div className="mt-2 border-t border-white/8 pt-2">
                         <button
                           onClick={buscarSubtitulos}

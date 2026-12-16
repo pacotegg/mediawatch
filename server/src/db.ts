@@ -343,6 +343,20 @@ CREATE TABLE IF NOT EXISTS extras (
 );
 CREATE INDEX IF NOT EXISTS idx_extras_item ON extras(item_id);
 
+-- Por dónde va cada perfil en cada extra, y con qué pistas. Aparte de progress a propósito: ahí un extra cambiaría
+-- el punto de su película o la marcaría como vista.
+CREATE TABLE IF NOT EXISTS extras_progreso (
+  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  extra_id       INTEGER NOT NULL REFERENCES extras(id) ON DELETE CASCADE,
+  position       REAL NOT NULL DEFAULT 0,
+  duration       REAL,
+  watched        INTEGER NOT NULL DEFAULT 0,
+  audio_track    TEXT,
+  subtitle_track TEXT,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (user_id, extra_id)
+);
+
 CREATE TABLE IF NOT EXISTS preferences (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   data    TEXT NOT NULL
@@ -494,6 +508,8 @@ anadirColumna('sessions', 'last_seen', 'TEXT');
 // Qué aparato (ocho caracteres del token) hizo cada visionado: para la
 // pestaña de actividad, que enseña quién ve qué y desde dónde.
 anadirColumna('playbacks', 'sesion', 'TEXT');
+// El visionado es de un extra del título, no del título: cuenta para el límite diario pero no para el historial.
+anadirColumna('playbacks', 'extra_id', 'INTEGER');
 anadirColumna('sessions', 'device', 'TEXT');
 // 1 = la columna token guarda la huella SHA-256 del token, no el token (ver hashToken en auth.ts).
 anadirColumna('sessions', 'cifrado', 'INTEGER');

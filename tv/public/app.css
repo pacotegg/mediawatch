@@ -3523,12 +3523,6 @@ body.rend-medio .tarjeta.enfocado .lamina {
   margin-top: 40px;
 }
 
-/* El extra se ve a pantalla completa, con su nombre arriba unos segundos.
-   En Tizen, AVPlay reproduce por hardware debajo de la capa web; el fondo DEBE ser transparente. */
-.capa-extra {
-  background: transparent;
-}
-
 /* El tráiler (main.ts, verTrailer): la página del servidor a pantalla completa. */
 .capa-trailer {
   position: fixed;
@@ -3539,103 +3533,6 @@ body.rend-medio .tarjeta.enfocado .lamina {
   z-index: 90;
   border: 0;
   background: #000;
-}
-
-/* La ficha sigue montada debajo (para volver a ella): se esconde entera
-   mientras suena el extra, o el vídeo queda detrás de todo. */
-body.viendo-extra .marco,
-body.viendo-extra .marco * {
-  visibility: hidden !important;
-}
-
-.extra-cabecera {
-  position: absolute;
-  top: 60px;
-  left: 90px;
-  right: 90px;
-  z-index: 2;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
-}
-
-.extra-cabecera h3 {
-  margin: 0;
-  font-size: 34px;
-  font-weight: 600;
-}
-
-.extra-cabecera p {
-  margin: 6px 0 0;
-  font-size: 22px;
-  color: var(--tenue);
-}
-
-/*
- * Controles del extra (28/10/2026): el título arriba y la barra abajo, a la vista al empezar, al pulsar y en pausa; se
- * van a los 5 s. Solo se anima opacity, y la barra avanza con scaleX.
- */
-.extra-cabecera,
-.extra-osd {
-  opacity: 0;
-  transition: opacity 0.3s;
-}
-
-.capa-extra.con-controles .extra-cabecera,
-.capa-extra.con-controles .extra-osd {
-  opacity: 1;
-}
-
-.extra-osd {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  padding: 90px 90px 50px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
-}
-
-.extra-osd-fila {
-  display: flex;
-  align-items: center;
-}
-
-.extra-estado {
-  width: 40px;
-  font-size: 28px;
-}
-
-.extra-tiempo {
-  min-width: 90px;
-  font-size: 22px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.extra-barra {
-  position: relative;
-  flex: 1;
-  height: 6px;
-  margin: 0 18px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.25);
-  overflow: hidden;
-}
-
-.extra-barra i {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--acento);
-  transform: scaleX(0);
-  transform-origin: left center;
-}
-
-.extra-ayuda {
-  margin-top: 14px;
-  font-size: 18px;
-  color: var(--tenue);
 }
 
 /* ------------------------------------------------ plataformas (Movistar+, Prime, Apple TV+) */

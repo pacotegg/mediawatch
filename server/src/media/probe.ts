@@ -215,7 +215,10 @@ export function mediaInfo(fileId: number): Promise<MediaInfo & { path: string }>
 }
 
 async function medirFichero(fileId: number): Promise<MediaInfo & { path: string }> {
-  const file = db.prepare('SELECT id, path, probed, duration, hdr FROM media_files WHERE id = ?').get(fileId) as
+  // En negativo es un extra (ver `fileRow`): se mide igual, pero vive en otra tabla.
+  const file = (fileId < 0
+    ? db.prepare('SELECT id, path, 0 AS probed, duration, NULL AS hdr FROM extras WHERE id = ?').get(-fileId)
+    : db.prepare('SELECT id, path, probed, duration, hdr FROM media_files WHERE id = ?').get(fileId)) as
     | { id: number; path: string; probed: number; duration: number | null; hdr: string | null }
     | undefined;
   if (!file) throw new Error(`Fichero ${fileId} no encontrado`);
@@ -249,6 +252,11 @@ async function medirFichero(fileId: number): Promise<MediaInfo & { path: string 
     cache.set(fileId, { info, marca: st.size + ':' + Math.round(st.mtimeMs) });
   } catch {
     cache.set(fileId, { info, marca: '' });
+  }
+
+  if (fileId < 0) {
+    if (info.duration) db.prepare('UPDATE extras SET duration = ? WHERE id = ?').run(info.duration, -fileId);
+    return { ...info, path: file.path };
   }
 
   // Si ffprobe no encuentra pista de vídeo en esta pasada (fichero a medio

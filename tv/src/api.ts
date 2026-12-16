@@ -443,6 +443,9 @@ export const api = {
     }>('/api/skip/peliculas'),
   progreso: (cuerpo: { itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
     pedir<{ ok: true }>('/api/progress', { method: 'POST', body: JSON.stringify(cuerpo) }),
+  /** El punto de un extra va aparte: en `/api/progress` movería el de su película. */
+  progresoExtra: (id: number, cuerpo: { position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
+    pedir<{ ok: true }>('/api/extras/' + id + '/progress', { method: 'POST', body: JSON.stringify(cuerpo) }),
 
   /** ¿Ha escrito algo alguien desde el móvil? Se entrega una sola vez. */
   mando: () =>
@@ -550,6 +553,9 @@ export type Extra = {
   size: number | null;
   /** «Temporada 3» cuando el disco los trae repartidos por temporada. */
   grupo: string | null;
+  /** Por dónde lo dejó este perfil, y si ya lo acabó. */
+  position: number;
+  watched: number;
 };
 
 export type Plataforma = { clave: string; id: number; nombre: string; mia?: boolean };
@@ -629,11 +635,6 @@ export const imagen = {
   extra: (id: number) => conToken(servidor() + '/api/extras/' + id + '/thumb'),
   qr: (contenido: string) => servidor() + '/api/qr.svg?d=' + encodeURIComponent(contenido),
 };
-
-/** AVPlay abre una URL pelada: el token tiene que ir dentro. */
-/** `desde`: el extra ya cortado en ese segundo (la tele no sabe buscar dentro de un MKV por HTTP). */
-export const urlExtra = (id: number, desde = 0) =>
-  conToken(servidor() + '/api/extras/' + id + '/stream' + (desde > 0 ? '?t=' + Math.floor(desde) : ''));
 
 /*
  * Las pistas traen dos estándares de códigos a la vez (`chi`/`zho`, `fre`/`fra`, `cze`/`ces`…). Chrome 76

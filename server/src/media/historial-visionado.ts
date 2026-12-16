@@ -49,7 +49,7 @@ const BASE = `
   FROM playbacks p
   JOIN items i ON i.id = p.item_id
   LEFT JOIN episodes e ON e.id = p.episode_id
-  WHERE p.user_id = ? AND p.seconds > 0
+  WHERE p.user_id = ? AND p.seconds > 0 AND p.extra_id IS NULL
 `;
 
 function filas(userId: number): FilaCruda[] {

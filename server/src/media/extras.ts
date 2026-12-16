@@ -58,6 +58,9 @@ export type Extra = {
   tipo: string;
   duration: number | null;
   size: number | null;
+  /** Por dónde lo dejó este perfil, y si ya lo acabó. */
+  position: number;
+  watched: number;
   /** «Temporada 3» cuando los extras vienen repartidos por temporada. */
   grupo: string | null;
 };
@@ -200,10 +203,27 @@ export function indexarExtras(itemId: number, carpeta: string, tituloItem: strin
   return encontrados.length;
 }
 
-export function extrasDe(itemId: number): Extra[] {
+export function extrasDe(itemId: number, userId: number | null = null): Extra[] {
   return db
-    .prepare('SELECT id, titulo, tipo, duration, size, grupo FROM extras WHERE item_id = ? ORDER BY tipo, grupo, titulo')
-    .all(itemId) as Extra[];
+    .prepare(`SELECT x.id, x.titulo, x.tipo, COALESCE(x.duration, p.duration) AS duration, x.size, x.grupo,
+                     COALESCE(p.position, 0) AS position, COALESCE(p.watched, 0) AS watched
+              FROM extras x LEFT JOIN extras_progreso p ON p.extra_id = x.id AND p.user_id = ?
+              WHERE x.item_id = ? ORDER BY x.tipo, x.grupo, x.titulo`)
+    .all(userId, itemId) as Extra[];
+}
+
+export function guardarProgresoExtra(
+  userId: number,
+  extraId: number,
+  d: { position: number; duration: number | null; watched: boolean; audio?: string | null; subtitle?: string | null },
+) {
+  db.prepare(`INSERT INTO extras_progreso (user_id, extra_id, position, duration, watched, audio_track, subtitle_track, updated_at)
+              VALUES (?,?,?,?,?,?,?,?)
+              ON CONFLICT(user_id, extra_id) DO UPDATE SET
+                position = excluded.position, duration = COALESCE(excluded.duration, duration), watched = excluded.watched,
+                audio_track = COALESCE(excluded.audio_track, audio_track),
+                subtitle_track = COALESCE(excluded.subtitle_track, subtitle_track), updated_at = excluded.updated_at`)
+    .run(userId, extraId, d.position, d.duration, d.watched ? 1 : 0, d.audio ?? null, d.subtitle ?? null, new Date().toISOString());
 }
 
 export function extraPorId(id: number): { id: number; item_id: number; path: string; titulo: string } | undefined {

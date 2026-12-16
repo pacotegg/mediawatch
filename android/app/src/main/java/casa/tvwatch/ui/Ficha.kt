@@ -148,7 +148,6 @@ fun PantallaFicha(
   var estaVista by remember(itemId) { mutableStateOf(false) }
   // Los extras se piden aparte para no retrasar la ficha, que es lo que se mira.
   var extras by remember(itemId) { mutableStateOf<List<Extra>>(emptyList()) }
-  var extraViendo by remember(itemId) { mutableStateOf<Extra?>(null) }
   var resenas by remember(itemId) { mutableStateOf<List<Resena>>(emptyList()) }
   /*
    * Dónde verlo fuera de casa. Solo informa y abre la app de la plataforma: van
@@ -791,13 +790,9 @@ fun PantallaFicha(
     if (extras.isNotEmpty()) {
       item {
         Spacer(Modifier.height(18.dp))
-        SeccionExtras(extras, alVerExtra = { extraViendo = it })
+        SeccionExtras(extras, alVerExtra = { alReproducir(it.fileId, null, it.punto) })
       }
     }
-  }
-
-  extraViendo?.let { extra ->
-    ReproductorDeExtra(extra) { extraViendo = null }
   }
 
   // Elegir pista de audio o subtítulos para esta película (la ficha de la tele hace lo mismo).

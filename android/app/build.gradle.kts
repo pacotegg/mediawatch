@@ -24,8 +24,8 @@ android {
      * `versionCode` sube siempre en uno: es lo que Android mira para instalar
      * encima. El nombre se ve al pie del menú lateral.
      */
-    versionCode = 108
-    versionName = "4.5"
+    versionCode = 109
+    versionName = "4.6"
   }
 
   buildFeatures { compose = true }

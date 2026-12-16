@@ -12,7 +12,6 @@ import {
   plataformaTV,
   urlReproduccion,
   claveAv1,
-  urlExtra,
   type Extra,
   type Ficha,
   type InfoReproduccion,
@@ -102,7 +101,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.18';
+const VERSION_APP = '3.68.19';
 
 function versionTizen(): string {
   try {
@@ -2405,8 +2404,9 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
     });
   });
 
+  const volverAqui = () => void pantallaFicha(ficha.id, vengoDe, focoInicialId);
   const abrir = (fileId: number, episodeId: number | null, desde: number) =>
-    pantallaReproductor(ficha, fileId, episodeId, desde, () => void pantallaFicha(ficha.id, vengoDe, focoInicialId));
+    pantallaReproductor(ficha, fileId, episodeId, desde, volverAqui);
 
   const bRep = marco.querySelector<HTMLElement>('[data-reproducir]');
   if (bRep && fichero) bRep.addEventListener('click', () => abrir(fichero.id, null, reanudar));
@@ -2481,7 +2481,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
             aviso('Este título no tiene material extra');
             return;
           }
-          menuExtras(ficha, losExtras, () => {
+          menuExtras(ficha, losExtras, volverAqui, () => {
             indexar();
             enfocar(bExtras);
           });
@@ -2870,12 +2870,14 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
           extras
             .map((e) => {
               const dur = e.duration ? minutos(e.duration) : '';
+              const pct = e.duration ? Math.min(100, (puntoExtra(e) / e.duration) * 100) : 0;
               return (
                 '<div class="tarjeta-extra" data-nav data-extra="' + e.id + '">' +
                 '<div class="extra-foto">' +
                 '<img data-src="' + imagen.extra(e.id) + '" alt="">' +
                 '<span class="badge-tipo">' + esc(e.tipo) + '</span>' +
                 (dur ? '<span class="badge-dur">' + esc(dur) + '</span>' : '') +
+                (pct > 1 ? '<div class="progreso"><i style="width:' + pct.toFixed(0) + '%"></i></div>' : '') +
                 '</div>' +
                 '<div class="nombre">' + esc(e.titulo) + '</div>' +
                 (e.grupo ? '<div class="sub">' + esc(e.grupo) + '</div>' : '') +
@@ -2889,15 +2891,15 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
           const elExtra = extras.find((x) => x.id === idExtra);
           if (elExtra) {
             el.addEventListener('click', () => {
-              verExtra(ficha, elExtra, () => {
-                indexar();
-                enfocar(el);
-              });
+              verExtra(ficha, elExtra, volverAqui);
             });
           }
         });
         indexar();
         observarImagenes();
+        const visto = extraAlVolver ? hueco.querySelector<HTMLElement>('[data-extra="' + extraAlVolver + '"]') : null;
+        extraAlVolver = 0;
+        if (visto) enfocar(visto);
       })
       .catch(() => undefined);
   }
@@ -3822,7 +3824,7 @@ function dialogoEdicionColeccionista(ficha: Ficha, elOrigen?: HTMLElement | null
 
 const EXTRAS_DIRECTO = 10;
 
-function menuExtras(ficha: Ficha, extras: Extra[], alCerrar: () => void) {
+function menuExtras(ficha: Ficha, extras: Extra[], volverAFicha: () => void, alCerrar: () => void) {
   const teclasAntes = manejadorActual();
   const focoAntes = actual();
   const seccionDe = (e: Extra) => (e.grupo ? e.tipo + ' · ' + e.grupo : e.tipo);
@@ -3850,7 +3852,7 @@ function menuExtras(ficha: Ficha, extras: Extra[], alCerrar: () => void) {
       '<div class="extras-lista">' +
       lista
         .map((e) => '<button class="linea">' + esc(e.titulo) +
-          (e.duration ? '<span class="nota-linea">' + minutos(e.duration) + '</span>' : '') + '</button>')
+          (e.duration ? '<span class="nota-linea">' + (puntoExtra(e) ? reloj(puntoExtra(e)) + ' de ' : '') + minutos(e.duration) + '</span>' : '') + '</button>')
         .join('') +
       '</div></div></div>';
     marco.appendChild(capa);
@@ -3885,7 +3887,8 @@ function menuExtras(ficha: Ficha, extras: Extra[], alCerrar: () => void) {
       const e = lista[n];
       if (!e) return;
       cerrar();
-      verExtra(ficha, e, cerrarTodo);
+      cerrarTodo();
+      verExtra(ficha, e, volverAFicha);
     };
 
     lineas.forEach((b, n) => {
@@ -4343,119 +4346,29 @@ function menuSeleccionarArte(ficha: Ficha, alTerminar: () => void) {
   }, () => menuEditarMetadatos(ficha, alTerminar));
 }
 
+/** Punto desde el que seguir un extra; 0 si no se empezó, se acabó o apenas se vio. */
+function puntoExtra(e: Extra): number {
+  return !e.watched && e.position > 5 ? e.position : 0;
+}
+
+/** Extra al que devolver el foco cuando la ficha se vuelva a montar. */
+let extraAlVolver = 0;
+
 /**
- * Un extra se ve y ya: ni progreso, ni pistas, ni reanudar. Es un video corto
- * que acompanya a la pelicula, no la pelicula.
+ * Un extra se ve con el reproductor de siempre (16/12/2026): pistas, subtítulos y reanudar. Para el servidor es un
+ * fichero más, con su número en negativo.
  */
-function verExtra(ficha: Ficha, extra: Extra, alSalir: () => void) {
-  const teclasAntes = manejadorActual();
-  alPulsar(null);
-  // `viendo-extra` esconde la ficha: el vídeo va por debajo de la página y,
-  // a diferencia del reproductor, aquí la ficha sigue montada para volver a
-  // ella; sin esto el extra se veía detrás de todo.
-  document.body.classList.add('viendo', 'viendo-extra');
-
-  const capa = document.createElement('div');
-  capa.className = 'capa capa-extra';
-  capa.innerHTML =
-    '<div class="extra-cabecera"><h3>' + esc(extra.titulo) + '</h3>' +
-    '<p>' + esc(ficha.title) + ' · ' + esc(extra.tipo) + '</p></div>' +
-    '<div class="extra-video"></div>' +
-    // Controles (28/10/2026): antes no había ni barra ni forma de avanzar o retroceder.
-    '<div class="extra-osd">' +
-    '<div class="extra-osd-fila"><span class="extra-estado" data-estado>▶</span>' +
-    '<span class="extra-tiempo" data-t>0:00</span>' +
-    '<div class="extra-barra"><i data-p></i></div>' +
-    '<span class="extra-tiempo" data-d>' + (extra.duration ? reloj(extra.duration) : '') + '</span></div>' +
-    '<div class="extra-ayuda">◀ ▶ ' + ajustes().saltoCorto + ' s · OK pausa · Atrás salir</div>' +
-    '</div>';
-  marco.appendChild(capa);
-  const hueco = capa.querySelector<HTMLElement>('.extra-video')!;
-  const elT = capa.querySelector<HTMLElement>('[data-t]')!;
-  const elD = capa.querySelector<HTMLElement>('[data-d]')!;
-  const elP = capa.querySelector<HTMLElement>('[data-p]')!;
-  const elEstado = capa.querySelector<HTMLElement>('[data-estado]')!;
-
-  let cerrado = false;
-  let ocultar = 0;
-  /** Destino de los saltos seguidos: se suman y se busca una sola vez, 0,4 s después de la última pulsación. */
-  let destino: number | null = null;
-  let buscar = 0;
-  const pintarTiempo = (t: number, d: number) => {
-    elT.textContent = reloj(t);
-    if (d > 0) {
-      elD.textContent = reloj(d);
-      // scaleX y no width: en la tele, cambiar el ancho recalcula el diseño en cada aviso del reloj.
-      elP.style.transform = 'scaleX(' + Math.max(0, Math.min(1, t / d)).toFixed(4) + ')';
-    }
+function verExtra(ficha: Ficha, extra: Extra, volverAFicha: () => void) {
+  const abrir = (desde: number) => {
+    extraAlVolver = extra.id;
+    pantallaReproductor(ficha, -extra.id, null, desde, volverAFicha, false, extra);
   };
-  /** Controles a la vista; se van a los 5 s salvo en pausa, como en las películas. */
-  const mostrar = () => {
-    capa.classList.add('con-controles');
-    window.clearTimeout(ocultar);
-    const enPausa = reproductor.estado() === 'PAUSED';
-    elEstado.textContent = enPausa ? '❚❚' : '▶';
-    if (!enPausa) ocultar = window.setTimeout(() => capa.classList.remove('con-controles'), 5000);
-  };
-  const saltar = (segundos: number) => {
-    const d = reproductor.duracion();
-    const base = destino !== null ? destino : reproductor.tiempo();
-    destino = Math.max(0, d > 0 ? Math.min(d - 2, base + segundos) : base + segundos);
-    pintarTiempo(destino, d);
-    mostrar();
-    window.clearTimeout(buscar);
-    buscar = window.setTimeout(() => {
-      if (cerrado || destino === null) return;
-      /*
-       * Se vuelve a pedir el extra ya cortado, como el salto de las películas: AVPlay no sabe buscar en un MKV por
-       * HTTP y `seekTo` dejaba el extra clavado (29/10/2026). En el navegador sí se busca dentro.
-       */
-      if (reproductor.usaNativo) {
-        const d = reproductor.duracion() || extra.duration || 0;
-        reproductor.cerrar();
-        reproductor.abrir(urlExtra(extra.id, destino), hueco, destino, d, undefined, Math.floor(destino));
-      } else {
-        reproductor.irA(destino);
-      }
-      destino = null;
-    }, 400);
-  };
-  const reproductor = new Reproductor({
-    onTiempo: (t, d) => { if (destino === null) pintarTiempo(t, d); },
-    onBuffer: () => {},
-    onFin: () => salir(),
-    onError: (mensaje) => { apuntar('error de reproduccion (extra): ' + mensaje); avisoRapido('No se pudo reproducir: ' + mensaje); salir(); },
-  });
-
-  const salir = () => {
-    if (cerrado) return;
-    cerrado = true;
-    window.clearTimeout(ocultar);
-    window.clearTimeout(buscar);
-    try { reproductor.cerrar(); } catch (e) { /* ya estaba cerrado */ }
-    if (capa.parentElement) capa.parentElement.removeChild(capa);
-    document.body.classList.remove('viendo', 'viendo-extra');
-    alPulsar(teclasAntes);
-    alSalir();
-  };
-
-  reproductor.abrir(urlExtra(extra.id), hueco, 0, extra.duration || 0);
-  mostrar();
-
-  alPulsar((tecla) => {
-    const aj = ajustes();
-    if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.PARAR) { salir(); return true; }
-    if (tecla === TECLA.ENTRAR || tecla === TECLA.PLAY_PAUSA) reproductor.alternarPausa();
-    else if (tecla === TECLA.PAUSA) reproductor.pausar();
-    else if (tecla === TECLA.REPRODUCIR) reproductor.reproducir();
-    else if (tecla === TECLA.DERECHA) { saltar(aj.saltoCorto); return true; }
-    else if (tecla === TECLA.IZQUIERDA) { saltar(-aj.saltoCorto); return true; }
-    else if (tecla === TECLA.AVANZAR) { saltar(aj.saltoLargo); return true; }
-    else if (tecla === TECLA.RETROCEDER) { saltar(-aj.saltoLargo); return true; }
-    // Cualquier otra tecla (arriba, abajo, info…) solo enseña los controles.
-    mostrar();
-    return true;
-  });
+  const punto = puntoExtra(extra);
+  if (!punto) { abrir(0); return; }
+  menuLista(extra.titulo, [
+    { valor: 1, texto: 'Seguir desde ' + reloj(punto) },
+    { valor: 0, texto: 'Ver desde el principio' },
+  ], 1, (v) => abrir(v ? punto : 0));
 }
 
 function menuLista(
@@ -4677,7 +4590,7 @@ function mostrarAvisoEdad(ficha: Ficha, cont: HTMLElement) {
 }
 
 /** `encadenado`: llega del episodio anterior (cuenta atrás o «Siguiente episodio»); es lo que activa el modo maratón. */
-function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | null, desde: number, alVolver?: (() => void) | null, encadenado = false) {
+function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | null, desde: number, alVolver?: (() => void) | null, encadenado = false, extra: Extra | null = null) {
   pararTemaMusical();
   window.clearInterval(temporizadorHeroe);
   alPulsar(null);
@@ -4687,9 +4600,9 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
 
   const aj = ajustes();
   const fichero = ficha.files.filter((f) => f.id === fileId)[0];
-  let duracionFichero = (fichero && fichero.duration) || 0;
+  let duracionFichero = (fichero && fichero.duration) || (extra && extra.duration) || 0;
   const ep = episodeId !== null && ficha.episodes ? ficha.episodes.filter((e) => e.id === episodeId)[0] : undefined;
-  const cabeceraEp = ep ? 'T' + ep.season + 'E' + ep.episode + (ep.title ? ' · ' + ep.title : '') : '';
+  const cabeceraEp = extra ? extra.titulo : ep ? 'T' + ep.season + 'E' + ep.episode + (ep.title ? ' · ' + ep.title : '') : '';
 
   marco.innerHTML =
     '<div class="reproductor">' +
@@ -4698,7 +4611,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     // El disco va dentro del OSD, justo encima del título: aparece y se va con
     // los controles, y en pausa se queda con ellos. Quieto: girando distraía
     // y arriba a la derecha tapaba la pantalla de información.
-    (ficha.has_discart ? '<img class="disco" alt="" src="' + imagen.disco(ficha.id, 600) + '">' : '') +
+    (ficha.has_discart && !extra ? '<img class="disco" alt="" src="' + imagen.disco(ficha.id, 600) + '">' : '') +
     '<div class="osd-titulo">' + esc(ficha.title) + '</div>' +
     (cabeceraEp ? '<div class="osd-episodio">' + esc(cabeceraEp) + '</div>' : '') +
     '<div class="previa" data-previa><i data-previa-foto></i><span data-previa-hora>0:00</span></div>' +
@@ -4749,7 +4662,8 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   let ocultarEn = 0;
   let ultimoGuardado = 0;
   // Última posición que el reproductor dio por buena: si AVPlay pierde la conexión su reloj cae a 0.
-  let ultimaPosBuena = 0;
+  // Empieza en el punto pedido: si falla antes de arrancar, el reintento sigue ahí y no en 0 (que luego pisaba lo guardado).
+  let ultimaPosBuena = desde;
   let ultimaMuestraPos = 0;
   let destinoSalto: number | null = null;
   let temporizadorSalto = 0;
@@ -4806,7 +4720,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   // La película que va detrás en la saga (el servidor ya las manda por orden de estreno). Se pide al empezar para que
   // esté lista en los créditos. No arranca sola: son dos horas y se ofrece.
   let saga: { ficha: Ficha; fileId: number; desde: number } | null = null;
-  if (!ep && ficha.kind === 'movie') {
+  if (!ep && !extra && ficha.kind === 'movie') {
     const lista = ficha.collectionItems || [];
     for (let n = 0; n < lista.length - 1; n++) {
       if (lista[n].id !== ficha.id) continue;
@@ -4862,6 +4776,10 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   };
 
   const total = () => reproductor.duracion() || duracionFichero;
+
+  /** Guarda por dónde va: el de un extra es suyo y no toca el de la película. */
+  const guardarPunto = (cuerpo: Parameters<typeof api.progreso>[0]) =>
+    extra ? api.progresoExtra(extra.id, cuerpo) : api.progreso(cuerpo);
 
   const pintarTiempos = (segundos: number) => {
     const t = total();
@@ -4925,7 +4843,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     const introCompleta = skips.some((s) => s.kind === 'intro' && s.confidence >= 100);
     const creditosCompletos = skips.some((s) => s.kind === 'credits' && s.confidence >= 100);
     const todoAl100 = esSerie ? (introCompleta && creditosCompletos) : creditosCompletos;
-    if (soyAdmin && !todoAl100) lista.push({ accion: 'marcar', icono: 'marcar', texto: tr('Marcar tramo', 'Set markers') });
+    if (soyAdmin && !todoAl100 && !extra) lista.push({ accion: 'marcar', icono: 'marcar', texto: tr('Marcar tramo', 'Set markers') });
     const txtDormir = minutosApagado > 0 ? tr('Dormir: ' + minutosApagado + ' min', 'Sleep: ' + minutosApagado + ' min') : tr('Temporizador', 'Sleep timer');
     lista.push({ accion: 'dormir', icono: 'dormir', texto: txtDormir });
     lista.push({ accion: 'info', icono: 'info', texto: tr('Información', 'Info') });
@@ -5375,7 +5293,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       if (Date.now() - ultimoGuardado > 15000 && segundos > 5) {
         ultimoGuardado = Date.now();
         const trSub = subOrdinal >= 0 ? infoServidor?.subtitles.filter((s) => s.source === 'embedded')[subOrdinal] : subOrdinal <= -10 ? infoServidor?.subtitles.filter((s) => s.source === 'external')[-(subOrdinal + 10)] : null;
-        void api.progreso({
+        void guardarPunto({
           itemId: ficha.id, episodeId, position: segundos, duration: t || undefined,
           audio: audioId, subtitle: subOrdinal === -1 ? 'off' : trSub ? trSub.id : 'off'
         }).catch(() => undefined);
@@ -5587,7 +5505,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       let navegado = false;
       const irUnaVez = () => { if (!navegado) { navegado = true; navegar(); } };
       window.setTimeout(irUnaVez, 3000);
-      api.progreso({
+      guardarPunto({
         itemId: ficha.id, episodeId, position: t, duration: total() || undefined,
         audio: audioId, subtitle: subOrdinal === -1 ? 'off' : trSub ? trSub.id : 'off'
       }).then(irUnaVez, irUnaVez);
@@ -5619,7 +5537,9 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     marcadoVisto = true;
     portadaGuardada = null;
     const durTerminar = total() || duracionFichero;
-    if (episodeId !== null) {
+    if (extra) {
+      void guardarPunto({ itemId: ficha.id, position: durTerminar, duration: durTerminar, watched: true }).catch(() => undefined);
+    } else if (episodeId !== null) {
       const p = ficha.progress.filter((x) => x.episode_id === episodeId)[0];
       if (p) { p.watched = 1; p.position = durTerminar; }
       else ficha.progress.push({ episode_id: episodeId, position: durTerminar, duration: durTerminar, watched: 1 });
@@ -5840,7 +5760,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     seleccion.audio = n;
     seleccion.audioId = audioId;
     seleccion.convertir = necesitaConvertir;
-    if (ficha.kind === 'show') recordarSerie(ficha.id, 'audio', inf, n);
+    if (ficha.kind === 'show' && !extra) recordarSerie(ficha.id, 'audio', inf, n);
 
     // Volver a la primera pista es el fichero en crudo; cualquier otra, o una
     // que hay que convertir, es otro flujo del servidor (ver `porTuberia`).
@@ -5875,7 +5795,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
         texto: 'Externo (SRT): ' + (ext.title ? ext.title : idioma(ext.language) + (ext.forced ? ' (forzados)' : '')),
       });
     });
-    if (soyAdmin) {
+    if (soyAdmin && !extra) {
       opciones.push({
         valor: -5,
         texto: '🔍 Buscar subtítulos en internet…',
@@ -5959,7 +5879,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     subOrdinal = n;
     seleccion.fileId = fileId;
     seleccion.subtitulo = n;
-    if (ficha.kind === 'show' && infoServidor) recordarSerie(ficha.id, 'subs', infoServidor, n);
+    if (ficha.kind === 'show' && !extra && infoServidor) recordarSerie(ficha.id, 'subs', infoServidor, n);
     capaSubs.innerHTML = '';
     if (n === -1) {
       pedidoSub++;
@@ -6514,7 +6434,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
         const guardadas = pistasGuardadas(info);
         if (guardadas.audio !== null) audioOrdinal = guardadas.audio;
         if (guardadas.subtitulo !== null) subOrdinal = guardadas.subtitulo;
-        const deLaSerie = seleccionSerie && seleccionSerie.itemId === ficha.id ? resolverSerie(info, seleccionSerie) : null;
+        const deLaSerie = !extra && seleccionSerie && seleccionSerie.itemId === ficha.id ? resolverSerie(info, seleccionSerie) : null;
         if (deLaSerie && info.savedAudio == null) {
           audioOrdinal = deLaSerie.audio;
           subOrdinal = deLaSerie.subtitulo;

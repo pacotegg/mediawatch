@@ -12,6 +12,13 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.6 — 16/12/2026
+
+- Los extras se ven en el mismo reproductor que las películas: con sus pistas de audio y subtítulos, calidad y Chromecast.
+- Cada extra recuerda por dónde lo dejaste y sigue desde ahí en cualquier aparato. La ficha enseña una barra en los que tienes a medias.
+- Los extras que el aparato no sabe leer se convierten en vez de dar error.
+- Los subtítulos en español se recuerdan: al salir se guardaba «sin subtítulos» aunque los llevaras puestos.
+
 ## 4.5 — 14/12/2026
 
 - En un móvil o tablet con pantalla HDR, una película HDR que haya que convertir (por ejemplo, con la calidad limitada fuera de casa) conserva el HDR en vez de verse con los colores apagados.

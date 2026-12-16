@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, extraThumb, extraUrl, type Extra, type ExtraTmdb } from '../lib/api.ts';
+import { api, extraThumb, type Extra, type ExtraTmdb } from '../lib/api.ts';
 
 const duracion = (s: number | null) => {
   if (!s) return '';
@@ -9,32 +10,10 @@ const duracion = (s: number | null) => {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 };
 
-const nombreSeccion = (e: Extra) => (e.grupo ? `${e.tipo} · ${e.grupo}` : e.tipo);
+/** Punto desde el que seguir; 0 si no se empezó, se acabó o apenas se vio. */
+const puntoExtra = (e: Extra) => (!e.watched && e.position > 5 ? e.position : 0);
 
-function Reproductor({ extra, onClose }: { extra: Extra; onClose: () => void }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-100 grid place-items-center bg-black/90 p-4"
-      onClick={onClose}
-    >
-      <div className="w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-2 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h3 className="truncate text-[15px] font-medium">{extra.titulo}</h3>
-            <p className="text-[12px] text-mist-500">{extra.tipo}{extra.grupo ? ` · ${extra.grupo}` : ''}</p>
-          </div>
-          <button onClick={onClose} className="shrink-0 rounded-full bg-white/10 px-4 py-1.5 text-[12px] font-medium hover:bg-white/20 transition">
-            Cerrar
-          </button>
-        </div>
-        <video src={extraUrl(extra.id)} controls autoPlay className="max-h-[80vh] w-full rounded-2xl bg-black shadow-2xl" />
-      </div>
-    </motion.div>
-  );
-}
+const nombreSeccion = (e: Extra) => (e.grupo ? `${e.tipo} · ${e.grupo}` : e.tipo);
 
 function ModalTmdb({
   itemId,
@@ -295,7 +274,9 @@ function ModalEditarExtra({
 export default function Extras({ itemId, isAdmin }: { itemId: number; isAdmin?: boolean }) {
   const queryClient = useQueryClient();
   const [filtro, setFiltro] = useState<string | null>(null);
-  const [viendo, setViendo] = useState<Extra | null>(null);
+  const navigate = useNavigate();
+  // Un extra se ve con el reproductor de siempre: para el servidor es un fichero con su número en negativo.
+  const ver = (e: Extra) => navigate(`/ver/-${e.id}?item=${itemId}&t=${Math.floor(puntoExtra(e))}`);
   const [editando, setEditando] = useState<Extra | null>(null);
   const [buscandoTmdb, setBuscandoTmdb] = useState(false);
   const [identificando, setIdentificando] = useState(false);
@@ -417,7 +398,7 @@ export default function Extras({ itemId, isAdmin }: { itemId: number; isAdmin?: 
                 className="group relative w-60 shrink-0 text-left cursor-pointer"
               >
                 <div
-                  onClick={() => setViendo(e)}
+                  onClick={() => ver(e)}
                   className="relative aspect-video w-full overflow-hidden rounded-xl bg-ink-800 ring-1 ring-white/10 group-hover:ring-white/30 transition-transform duration-200 group-hover:scale-[1.02]"
                 >
                   <img
@@ -456,9 +437,14 @@ export default function Extras({ itemId, isAdmin }: { itemId: number; isAdmin?: 
                       {duracion(e.duration)}
                     </span>
                   ) : null}
+                  {e.duration && puntoExtra(e) > 0 ? (
+                    <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                      <div className="h-full bg-accent" style={{ width: `${Math.min(100, (puntoExtra(e) / e.duration) * 100)}%` }} />
+                    </div>
+                  ) : null}
                 </div>
                 <p
-                  onClick={() => setViendo(e)}
+                  onClick={() => ver(e)}
                   className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-snug text-mist-100 group-hover:text-accent"
                 >
                   {e.titulo}
@@ -471,7 +457,6 @@ export default function Extras({ itemId, isAdmin }: { itemId: number; isAdmin?: 
       )}
 
       <AnimatePresence>
-        {viendo && <Reproductor extra={viendo} onClose={() => setViendo(null)} />}
         {editando && (
           <ModalEditarExtra
             extra={editando}

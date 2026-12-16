@@ -293,7 +293,6 @@ object Api {
   /** Carátula de TMDb servida por el propio servidor, con el token puesto. */
   fun caratulaPlataforma(ruta: String, ancho: Int) =
     "${Servidor.baseCacheada()}/api/plataformas/caratula/w$ancho$ruta"
-  fun urlDeExtra(id: Int) = "${Servidor.baseCacheada()}/api/extras/$id/stream"
   fun urlDeTema(itemId: Int): String {
     val t = Ajustes.token
     val base = "${Servidor.baseCacheada()}/api/items/$itemId/theme"
@@ -569,6 +568,8 @@ object Api {
     vista: Boolean = false,
     audio: String? = null,
     subtitulo: String? = null,
+    /** Si lo que se ve es un extra: su punto va aparte, o movería el de la película. */
+    extraId: Int? = null,
   ) {
     val cuerpo = buildString {
       append("{\"itemId\":").append(itemId)
@@ -580,7 +581,7 @@ object Api {
       if (subtitulo != null) append(",\"subtitle\":\"").append(subtitulo.replace("\"", "\\\"")).append('"')
       append('}')
     }
-    texto("/api/progress", cuerpo)
+    texto(if (extraId != null) "/api/extras/$extraId/progress" else "/api/progress", cuerpo)
   }
 
   fun descargas(): List<Descarga> = pedir<RespuestaDescargas>("/api/descargas").descargas
@@ -842,7 +843,18 @@ data class Extra(
   val size: Long? = null,
   /** «Temporada 3» cuando el disco los trae repartidos por temporada. */
   val grupo: String? = null,
-)
+  /** Por dónde lo dejó este perfil, y si ya lo acabó. */
+  val position: Double = 0.0,
+  val watched: Int = 0,
+) {
+  /** Para el servidor, un extra es un fichero más con su número en negativo. */
+  val fileId: Int get() = -id
+  /** Punto desde el que seguir; 0 si no se empezó, se acabó o apenas se vio. */
+  val punto: Double get() = if (watched == 0 && position > 5) position else 0.0
+}
+
+/** El número de extra de un fichero negativo; nulo si es una película o un episodio. */
+fun extraDe(fileId: Int): Int? = if (fileId < 0) -fileId else null
 
 @Serializable
 data class RespuestaExtras(val extras: List<Extra> = emptyList())

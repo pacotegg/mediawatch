@@ -374,7 +374,7 @@ object Cast {
     }
     vigilante = nuevoVigilante
     cliente.registerCallback(nuevoVigilante)
-    apuntarProgreso(cliente, itemId, episodioId)
+    apuntarProgreso(cliente, fileId, itemId, episodioId)
     vigilarFinDeSesion(context.applicationContext)
     if (abrirControl) context.startActivity(Intent(context, ControlDeCast::class.java))
     }
@@ -432,7 +432,7 @@ object Cast {
         Registro.i("cast", "fin de la emisión: guardo ${pos / 1000} s")
         CoroutineScope(Dispatchers.IO).launch {
           try {
-            Api.guardarProgreso(e.itemId, e.episodioId, pos / 1000.0, dur / 1000.0, audio = e.audioId?.toString(), subtitulo = e.subtituloId ?: "off")
+            Api.guardarProgreso(e.itemId, e.episodioId, pos / 1000.0, dur / 1000.0, audio = e.audioId?.toString(), subtitulo = e.subtituloId ?: "off", extraId = casa.tvwatch.datos.extraDe(e.fileId))
           } catch (ex: Exception) { /* sin red no hay nada que hacer */ }
         }
       }
@@ -449,7 +449,7 @@ object Cast {
     oyenteSesion = o
   }
 
-  private fun apuntarProgreso(cliente: RemoteMediaClient, itemId: Int, episodioId: Int?) {
+  private fun apuntarProgreso(cliente: RemoteMediaClient, fileId: Int, itemId: Int, episodioId: Int?) {
     oyente?.let { cliente.removeProgressListener(it) }
     val nuevo = RemoteMediaClient.ProgressListener { posicionMs, duracionMs ->
       if (posicionMs > 5_000 && duracionMs > 0) ultimaPosicion = posicionMs to duracionMs
@@ -460,7 +460,7 @@ object Cast {
         emision = emision?.copy(subtituloId = subtitulo)
         CoroutineScope(Dispatchers.IO).launch {
           try {
-            Api.guardarProgreso(itemId, episodioId, posicionMs / 1000.0, duracionMs / 1000.0, audio = emision?.audioId?.toString(), subtitulo = subtitulo)
+            Api.guardarProgreso(itemId, episodioId, posicionMs / 1000.0, duracionMs / 1000.0, audio = emision?.audioId?.toString(), subtitulo = subtitulo, extraId = casa.tvwatch.datos.extraDe(fileId))
           } catch (e: Exception) { /* al siguiente */ }
         }
       }

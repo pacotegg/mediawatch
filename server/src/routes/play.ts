@@ -1,4 +1,5 @@
-import { comenzar, nombreCliente } from '../media/historial.ts';
+import { createHash } from 'node:crypto';
+import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
 import { claveAnterior } from '../media/claves.ts';
@@ -18,7 +19,7 @@ import { clearOffset, isMeasuring, measure, offsetFor, saveOffset } from '../med
 import { afinarPeliculas, deshacerAfinado, jobAfinado, pararAfinado, resumenAfinado } from '../media/creditos-afinado.ts';
 import { cobertura, generarLote, lote, pararLote, readManifest, sheetPath } from '../media/trickplay.ts';
 import { marcarActividad } from '../media/ocupado.ts';
-import { extraPorId, extrasDe, miniatura, extrasTmdb, descargarExtraTmdb, actualizarTipoExtra, actualizarExtra, identificarExtrasDeItem, identificarExtrasBiblioteca } from '../media/extras.ts';
+import { extraPorId, extrasDe, guardarProgresoExtra, miniatura, extrasTmdb, descargarExtraTmdb, actualizarTipoExtra, actualizarExtra, identificarExtrasDeItem, identificarExtrasBiblioteca } from '../media/extras.ts';
 import { detectForShow, detectarTodas, job, pararDeteccion, showsWithRanges, skipRangesFor } from '../media/intros.ts';
 import { creditosDeEpisodio } from '../media/creditos-episodio.ts';
 import { detectarPeliculas, jobPeliculas, pararPeliculas, resumenPeliculas, skipDePelicula } from '../media/creditos-detector.ts';
@@ -147,7 +148,20 @@ function anotarCrudoDesdeElPrincipio(req: FastifyRequest, reply: { raw: ServerRe
   reply.raw.on('close', () => console.log(`[crudo] fichero ${fileId} desde el principio cerrado tras ${Math.round((Date.now() - t0) / 1000)} s · ${reply.raw.writableFinished ? 'completo' : 'cortado'}`));
 }
 
-export function fileRow(fileId: number) {
+type FilaFichero = { id: number; path: string; item_id: number | null; episode_id: number | null; extra_id?: number; title: string; parent_id: number; mpaa?: string; library_id?: number };
+
+/**
+ * Un número negativo es un extra: `-7` es el extra 7. Así los extras pasan por las mismas rutas que las películas
+ * (pistas, subtítulos, conversión, HLS) sin meterlos en `media_files`, donde falsearían recuentos y lotes (ver db.ts).
+ */
+export function fileRow(fileId: number): FilaFichero | undefined {
+  if (fileId < 0) {
+    return db
+      .prepare(`SELECT -x.id AS id, x.path, NULL AS item_id, NULL AS episode_id, x.id AS extra_id, x.titulo AS title,
+                  x.item_id AS parent_id, i.mpaa, i.library_id
+                FROM extras x JOIN items i ON i.id = x.item_id WHERE x.id = ?`)
+      .get(-fileId) as FilaFichero | undefined;
+  }
   return db
     .prepare(`SELECT f.id, f.path, f.item_id, f.episode_id,
                 COALESCE(i.title, s.title) AS title, COALESCE(f.item_id, e.show_id) AS parent_id,
@@ -157,7 +171,7 @@ export function fileRow(fileId: number) {
               LEFT JOIN episodes e ON e.id = f.episode_id
               LEFT JOIN items s ON s.id = e.show_id
               WHERE f.id = ?`)
-    .get(fileId) as { id: number; path: string; item_id: number | null; episode_id: number | null; title: string; parent_id: number; mpaa?: string; library_id?: number } | undefined;
+    .get(fileId) as FilaFichero | undefined;
 }
 
 export function permitidoParaUsuario(row: ReturnType<typeof fileRow>, user: any): boolean {
@@ -402,7 +416,10 @@ export default async function playRoutes(app: FastifyInstance) {
       .all(fileId) as any[];
 
     // Pistas guardadas para este usuario y fichero (o serie)
-    const guardado = user && row
+    const guardado = user && row.extra_id
+      ? (db.prepare('SELECT audio_track, subtitle_track FROM extras_progreso WHERE user_id = ? AND extra_id = ?')
+          .get(user.id, row.extra_id) as { audio_track: string | null; subtitle_track: string | null } | undefined)
+      : user && row
       ? (db.prepare('SELECT audio_track, subtitle_track FROM progress WHERE user_id = ? AND item_id = ? AND episode_id IS ?')
           .get(user.id, row.parent_id, row.episode_id) as { audio_track: string | null; subtitle_track: string | null } | undefined)
       : null;
@@ -433,7 +450,8 @@ export default async function playRoutes(app: FastifyInstance) {
       // Si el episodio no tiene creditos en la base de datos, se prueban los capitulos del contenedor.
       // En una pelicula no hay huellas que comparar: los creditos salen de los
       // capitulos del propio fichero o del detector del texto que sube.
-      skip: row.episode_id
+      // Un extra no tiene nada que saltar.
+      skip: row.extra_id ? [] : row.episode_id
         ? (() => {
             const rangos = skipRangesFor(row.episode_id, (req.query as { resumen?: string }).resumen === '1');
             if (!rangos.some((r) => r.kind === 'credits')) {
@@ -545,6 +563,7 @@ export default async function playRoutes(app: FastifyInstance) {
         // En un episodio `item_id` viene vacío: el título es la serie.
         itemId: row.parent_id,
         episodeId: row.episode_id ?? null,
+        extraId: row.extra_id ?? null,
         fileId,
         duracion: info.duration ?? null,
         modo: raw ? 'raw' : plan.mode,
@@ -1005,12 +1024,14 @@ export default async function playRoutes(app: FastifyInstance) {
 
     if (id.startsWith('embedded-')) {
       const streamIndex = Number(id.slice(9));
-      const cachePath = join(SUBS_CACHE, `${fileId}-${streamIndex}.vtt`);
+      const extra = Number(fileId) < 0 ? fileRow(Number(fileId)) : undefined;
+      // SQLite reutiliza el número de un extra borrado: con la ruta en el nombre, el nuevo no hereda sus subtítulos.
+      const cachePath = join(SUBS_CACHE, `${extra ? 'extra-' + createHash('sha1').update(extra.path).digest('hex') : fileId}-${streamIndex}.vtt`);
       if (existsSync(cachePath)) {
         const vtt = readFileSync(cachePath, 'utf8');
         return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
       }
-      const file = db.prepare('SELECT path FROM media_files WHERE id = ?').get(Number(fileId)) as { path: string } | undefined;
+      const file = extra ?? fileRow(Number(fileId));
       if (!file) return reply.code(404).send('');
 
       const info = await mediaInfo(Number(fileId));
@@ -1088,6 +1109,7 @@ export default async function playRoutes(app: FastifyInstance) {
   app.post('/api/play/:fileId/offsets/:trackId', async (req, reply) => {
     if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador' });
     const { fileId, trackId } = req.params as { fileId: string; trackId: string };
+    if (Number(fileId) < 0) return reply.code(400).send({ error: 'En los extras no se guarda el desfase' });
     const { offsetMs } = req.body as { offsetMs: number };
     if (typeof offsetMs !== 'number' || !Number.isFinite(offsetMs) || Math.abs(offsetMs) > 60000) {
       return reply.code(400).send({ error: 'Desfase inválido' });
@@ -1102,6 +1124,7 @@ export default async function playRoutes(app: FastifyInstance) {
     const { fileId, trackId } = req.params as { fileId: string; trackId: string };
     const { audio } = req.body as { audio?: number };
     const id = Number(fileId);
+    if (id < 0) return reply.code(400).send({ error: 'En los extras no se guarda el desfase' });
 
     if (isMeasuring(id, trackId)) return reply.code(409).send({ error: 'Ya se está midiendo esta pista' });
 
@@ -1425,7 +1448,33 @@ export default async function playRoutes(app: FastifyInstance) {
 
   app.get('/api/items/:id/extras', async (req) => {
     const id = Number((req.params as { id: string }).id);
-    return { extras: itemPermitido(id, currentUser(req)) ? extrasDe(id) : [] };
+    const user = currentUser(req);
+    return { extras: itemPermitido(id, user) ? extrasDe(id, user?.id ?? null) : [] };
+  });
+
+  /** Por dónde va este perfil en un extra. Aparte de `/api/progress`, que movería el punto de la película. */
+  app.post('/api/extras/:id/progress', async (req, reply) => {
+    const user = requireUser(req);
+    const extra = extraPorId(Number((req.params as { id: string }).id));
+    if (!extra || !itemPermitido(extra.item_id, user)) return reply.code(404).send({ error: 'Extra no encontrado' });
+    const { position, duration, watched, audio, subtitle } = (req.body ?? {}) as {
+      position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null;
+    };
+    if (typeof position !== 'number' || !Number.isFinite(position) || position < 0) {
+      return reply.code(400).send({ error: 'Falta la posición, o no es un número válido' });
+    }
+    const duracion = typeof duration === 'number' && duration > 0 ? duration : null;
+    const visto = watched ?? Boolean(duracion && position > duracion * 0.9);
+    const anterior = db.prepare('SELECT position FROM extras_progreso WHERE user_id = ? AND extra_id = ?').get(user.id, extra.id) as { position: number } | undefined;
+    // En pausa se sigue informando con la misma posición: eso no es «alguien viendo algo» (ver /api/progress).
+    if (!anterior || watched || Math.abs(position - anterior.position) >= 1) marcarActividad();
+    guardarProgresoExtra(user.id, extra.id, {
+      position, duration: duracion, watched: visto,
+      audio: audio != null ? String(audio) : null,
+      subtitle: subtitle !== undefined ? subtitle ?? 'off' : null,
+    });
+    avanzar({ userId: user.id, itemId: extra.item_id, extraId: extra.id, position, duracion, vista: visto, sesion: sesionDe(req) });
+    return { ok: true };
   });
 
   app.get('/api/items/:id/extras/tmdb', async (req) => {
@@ -1485,9 +1534,8 @@ export default async function playRoutes(app: FastifyInstance) {
   });
 
   /*
-   * Los extras se sirven en crudo y nada mas: son cortos y ya vienen en un
-   * formato que los tres clientes leen. Ni remux, ni cambio de pista, ni
-   * modos de audio -toda esa maquinaria es para la pelicula-.
+   * El extra en crudo, para las aplicaciones sin actualizar. Desde el 16/12/2026 los clientes lo piden como un
+   * fichero más, `/api/play/-<id>/…` (ver `fileRow`).
    */
   app.get('/api/extras/:id/stream', async (req, reply) => {
     const extra = extraPorId(Number((req.params as { id: string }).id));
