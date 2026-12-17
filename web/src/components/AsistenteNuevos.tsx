@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Casilla, TextInput } from './Controls.tsx';
 import {
@@ -10,7 +10,7 @@ import {
   type EstadoEnvio,
 } from '../lib/api.ts';
 import SustituirVersion from './SustituirVersion.tsx';
-import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
+import { EN_MWSCRAPER, nuevoPedido } from '../lib/mwscraper.ts';
 import SelectorDeArte from './SelectorDeArte.tsx';
 
 /*
@@ -32,6 +32,29 @@ const CONFIANZA = {
 } as const;
 
 const pequena = (url: string | null) => (url ? url.replace('/original/', '/w342/') : null);
+
+/**
+ * Espera a que el servidor acabe una fase y devuelve los fallos de esos títulos. Sin tope de tiempo: un lote grande tarda minutos, y seguir con la
+ * fase siguiente a medias dejaba títulos enviados sin renombrar. Un corte de red suelto no cuenta como fallo.
+ */
+async function esperarFase(fase: 'aplicacion' | 'renombrado', ids: number[]): Promise<Map<number, string>> {
+  let cortes = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 800));
+    let est;
+    try { est = (await api.scraperNuevos())[fase]; cortes = 0; } catch (e) {
+      if (++cortes >= 15) throw e;
+      continue;
+    }
+    if (est.corriendo) continue;
+    const fallos = new Map<number, string>();
+    for (const id of ids) {
+      const r = est.resultados.find((x) => x.itemId === id);
+      if (!r?.ok) fallos.set(id, r?.error ?? 'el servidor no llegó a terminarlo');
+    }
+    return fallos;
+  }
+}
 
 type Eleccion = { tmdbId: number | null; incluir: boolean };
 
@@ -143,6 +166,7 @@ export default function AsistenteNuevos() {
   const [enviarDestino, setEnviarDestino] = useState(true);
   // En el móvil no caben junto al botón: se abren al pedirlos.
   const [verOpciones, setVerOpciones] = useState(false);
+  const [verFiltros, setVerFiltros] = useState(false);
 
   // Selección de ítems y propuestas
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
@@ -155,6 +179,9 @@ export default function AsistenteNuevos() {
     'inactivo' | 'identificando' | 'aplicando' | 'renombrando' | 'enviando' | 'exito' | 'error'
   >('inactivo');
   const [mensajeError, setMensajeError] = useState<string | null>(null);
+  // El fallo de búsqueda que ya no se enseña: el que se cerró, o el que venía de antes de abrir esta página. Nulo hasta saberlo.
+  const [errorVisto, setErrorVisto] = useState<string | null>(null);
+  const cajaError = useRef<HTMLDivElement>(null);
   // ¿El último proceso llegó a enviar a la biblioteca? «Escrapear aquí» y el proceso sin envío no mueven nada fuera de su carpeta.
   const [enviado, setEnviado] = useState(false);
   const [sustituida, setSustituida] = useState('');
@@ -194,6 +221,7 @@ export default function AsistenteNuevos() {
   const items = listaData?.items ?? [];
   const sinRegistrar = listaData?.sinRegistrar ?? [];
   const fuentes = listaData?.fuentes ?? [];
+  const entradas = fuentes.filter((f) => f.entrada);
   const filasBusqueda = estadoNuevos?.busqueda.resultados ?? [];
 
   // Al llegar resultados de búsqueda, marcar por defecto los que tengan coincidencia razonable
@@ -230,9 +258,8 @@ export default function AsistenteNuevos() {
       await api.scraperCambiarTipo(itemId, kind);
       await api.scraperNuevosBuscar([itemId], []);
     },
-    onSuccess: () => {
-      refrescarTodo();
-    },
+    onMutate: () => setErrorVisto(''),
+    onSettled: () => refrescarTodo(),
   });
 
   // Mutación para limpiar lote
@@ -250,10 +277,72 @@ export default function AsistenteNuevos() {
   // Búsqueda inicial para ítems que aún no tienen propuesta
   const buscarTMDbMutation = useMutation({
     mutationFn: (ids: number[]) => api.scraperNuevosBuscar(ids, []),
-    onSuccess: () => {
-      refrescarTodo();
-    },
+    onMutate: () => setErrorVisto(''),
+    onSettled: () => refrescarTodo(),
   });
+
+  // Analizar lo que acaba de llegar al disco: se escanea solo eso y se busca en TMDb.
+  const analizarMutation = useMutation({
+    mutationFn: (ruta: string) => api.scraperNuevosBuscar([], [ruta]),
+    onMutate: () => setErrorVisto(''),
+    onSettled: () => refrescarTodo(),
+  });
+  const ignorarMutation = useMutation({ mutationFn: (id: number) => api.scraperIgnorar(id), onSettled: () => refrescarTodo() });
+  const buscando = estadoNuevos?.busqueda.corriendo === true;
+
+  // Al acabar una búsqueda, la lista ha cambiado: lo que era «nuevo en disco» ya es un título con su propuesta.
+  const buscaba = useRef(false);
+  useEffect(() => {
+    if (buscaba.current && !buscando) refetchLista();
+    buscaba.current = buscando;
+  }, [buscando]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Un fallo se dice siempre: el de la orden (respuesta del servidor) y el de la búsqueda, que ocurre después y queda apuntado en su estado.
+  const pedidoFallido = [analizarMutation, buscarTMDbMutation, cambiarTipoMutation, ignorarMutation, limpiarMutation].find((m) => m.isError);
+  const errorBusqueda = !buscando && estadoNuevos?.busqueda.error ? estadoNuevos.busqueda.error : '';
+  const claveError = errorBusqueda && `${errorBusqueda}|${estadoNuevos?.busqueda.terminado ?? ''}`;
+  const fallo = mensajeError
+    ? { titulo: 'Error en el procesado', texto: mensajeError }
+    : pedidoFallido
+      ? { titulo: 'No se pudo hacer', texto: (pedidoFallido.error as Error).message }
+      : errorBusqueda && errorVisto !== null && claveError !== errorVisto
+        ? { titulo: 'No se pudo buscar', texto: errorBusqueda }
+        : null;
+  useEffect(() => {
+    if (estadoNuevos && errorVisto === null) setErrorVisto(buscando ? '' : claveError);
+  }, [estadoNuevos, errorVisto]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cerrarFallo = () => {
+    setMensajeError(null);
+    for (const m of [analizarMutation, buscarTMDbMutation, cambiarTipoMutation, ignorarMutation, limpiarMutation]) if (m.isError) m.reset();
+    setErrorVisto(claveError);
+  };
+  useEffect(() => { if (fallo) cajaError.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [fallo?.texto]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Se ha tocado el aviso de un título nuevo: se analiza si hace falta y se lleva la pantalla hasta él.
+  const [pedido, setPedido] = useState('');
+  const analizado = useRef('');
+  const llevado = useRef('');
+  useEffect(() => nuevoPedido.alLlegar((carpeta) => {
+    setFuente(''); setTextoFiltro(''); setFiltroTipo('todos');
+    analizado.current = '';
+    llevado.current = '';
+    setPedido(carpeta);
+    refrescarTodo();
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!pedido || !listaData || listaCargando || !estadoNuevos) return;
+    const nuevo = sinRegistrar.find((s) => s.carpeta === pedido);
+    if (nuevo && !buscando && analizado.current !== pedido) {
+      analizado.current = pedido;
+      analizarMutation.mutate(nuevo.ruta);
+    }
+    // Una vez al llegar y otra cuando ya es una ficha, no en cada refresco. Si ha fallado, lo que hay que ver es el motivo.
+    const paso = `${pedido}|${nuevo ? 'disco' : 'ficha'}`;
+    const caja = document.getElementById(`entrada-${pedido}`);
+    if (fallo || !caja || llevado.current === paso) return;
+    llevado.current = paso;
+    caja.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [pedido, listaData, listaCargando, buscando, estadoNuevos]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Filtrado de la cola según pestañas
   const itemsFiltrados = useMemo(() => {
@@ -292,6 +381,14 @@ export default function AsistenteNuevos() {
   const ejecutarPipeline = async () => {
     if (elegidosParaProcesar.length === 0) return;
     setMensajeError(null);
+    // Un título que falla en una fase no pasa a la siguiente (no se envía a medias), pero no frena a los demás.
+    let ids = elegidosParaProcesar.map((i) => i.id);
+    const problemas: string[] = [];
+    const apartar = (fallos: Map<number, string>) => {
+      for (const [id, error] of fallos) problemas.push(`${elegidosParaProcesar.find((i) => i.id === id)?.titulo ?? id}: ${error}`);
+      ids = ids.filter((id) => !fallos.has(id));
+      if (ids.length === 0) throw new Error(problemas.join('; '));
+    };
     try {
       // 1. Si hay propuestas seleccionadas, aplicarlas a la base de datos
       setFasePipeline('aplicando');
@@ -310,41 +407,32 @@ export default function AsistenteNuevos() {
 
       if (paraAplicar.length > 0) {
         await api.scraperNuevosAplicar(paraAplicar);
-        let esperas = 0;
-        while (esperas < 60) {
-          await new Promise((r) => setTimeout(r, 800));
-          const est = await api.scraperNuevos();
-          if (!est.aplicacion.corriendo) break;
-          esperas++;
-        }
+        apartar(await esperarFase('aplicacion', paraAplicar.map((p) => p.itemId)));
       }
 
       // 2. Si se solicitó organizar, generar NFO o copiar arte
       if (organizarNombres || escribirNfo || copiarArte) {
         setFasePipeline('renombrando');
-        const ids = elegidosParaProcesar.map((i) => i.id);
         await api.scraperLoteAplicar(ids, copiarArte, escribirNfo);
-        let esperas = 0;
-        while (esperas < 60) {
-          await new Promise((r) => setTimeout(r, 800));
-          const est = await api.scraperNuevos();
-          if (!est.renombrado.corriendo) break;
-          esperas++;
-        }
+        apartar(await esperarFase('renombrado', ids));
       }
 
       // 3. Enviar a biblioteca correspondiente solo si enviarDestino está activo
       if (enviarDestino) {
         setFasePipeline('enviando');
-        const ids = elegidosParaProcesar.map((i) => i.id);
         await api.scraperEnviar(ids, '', true, 'rapida');
+      } else if (problemas.length > 0) {
+        throw new Error(problemas.join('; '));
       } else {
         setEnviado(false); setFasePipeline('exito');
         refrescarTodo();
       }
+      // El envío sigue solo (tiene su barra); lo que se quedó por el camino se dice ya.
+      if (problemas.length > 0) setMensajeError(`No se han enviado: ${problemas.join('; ')}`);
     } catch (err) {
       setFasePipeline('error');
       setMensajeError((err as Error).message);
+      refrescarTodo();
     }
   };
 
@@ -354,23 +442,13 @@ export default function AsistenteNuevos() {
     try {
       setFasePipeline('aplicando');
       await api.scraperNuevosAplicar([{ itemId: it.id, tmdbId }]);
-      let esperas = 0;
-      while (esperas < 40) {
-        await new Promise((r) => setTimeout(r, 600));
-        const est = await api.scraperNuevos();
-        if (!est.aplicacion.corriendo) break;
-        esperas++;
-      }
+      const fallosDatos = await esperarFase('aplicacion', [it.id]);
+      if (fallosDatos.size > 0) throw new Error(`${it.titulo}: ${fallosDatos.get(it.id)}`);
       if (organizarNombres || escribirNfo || copiarArte) {
         setFasePipeline('renombrando');
         await api.scraperLoteAplicar([it.id], copiarArte, escribirNfo);
-        esperas = 0;
-        while (esperas < 40) {
-          await new Promise((r) => setTimeout(r, 600));
-          const est = await api.scraperNuevos();
-          if (!est.renombrado.corriendo) break;
-          esperas++;
-        }
+        const fallosNombre = await esperarFase('renombrado', [it.id]);
+        if (fallosNombre.size > 0) throw new Error(`${it.titulo}: ${fallosNombre.get(it.id)}`);
       }
       setEnviado(false); setFasePipeline('exito');
       refrescarTodo();
@@ -399,8 +477,8 @@ export default function AsistenteNuevos() {
   return (
     <div className="space-y-6 pb-32">
       {/* 1. Header moderno & Filtros de control */}
-      <section className="glass rounded-[var(--radius-panel)] p-5 sm:p-6 shadow-xl border border-white/8">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+      <section className={EN_MWSCRAPER ? '' : 'glass rounded-[var(--radius-panel)] p-5 sm:p-6 shadow-xl border border-white/8'}>
+        <div className={EN_MWSCRAPER ? 'hidden' : 'flex flex-wrap items-center justify-between gap-4 mb-4'}>
           <div>
             <div className="flex items-center gap-2.5">
               <span className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-accent text-ink-950 font-bold shadow-lg shadow-amber-500/20">
@@ -436,13 +514,13 @@ export default function AsistenteNuevos() {
         </div>
 
         {/* Barra de herramientas y filtros */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/6">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center justify-between gap-3 ${EN_MWSCRAPER ? '' : 'pt-3 border-t border-white/6'}`}>
+          <div className={`flex flex-wrap items-center gap-2 ${EN_MWSCRAPER ? 'w-full' : ''}`}>
             {/* Selector de fuente */}
-            <select
+            {(!EN_MWSCRAPER || verFiltros) && <select
               value={fuente}
               onChange={(e) => setFuente(e.target.value)}
-              className="rounded-full border border-white/10 bg-black/40 px-3.5 py-1.5 text-[12.5px] font-medium text-mist-200 outline-none transition focus:border-accent"
+              className={`rounded-full border border-white/10 bg-black/40 px-3.5 py-1.5 text-[12.5px] font-medium text-mist-200 outline-none transition focus:border-accent ${EN_MWSCRAPER ? 'order-1 w-full' : ''}`}
             >
               <option value="" className="bg-ink-900">Todas las fuentes</option>
               {fuentes.map((f) => (
@@ -450,7 +528,7 @@ export default function AsistenteNuevos() {
                   📁 {f.name} ({f.pendientes} pendientes)
                 </option>
               ))}
-            </select>
+            </select>}
 
             {/* Pestañas de tipo */}
             <div className="flex items-center gap-1 rounded-full bg-black/30 p-1 ring-1 ring-white/8 text-[12px]">
@@ -470,7 +548,7 @@ export default function AsistenteNuevos() {
                   filtroTipo === 'movie' ? 'bg-white/15 text-white shadow-sm' : 'text-mist-400 hover:text-white'
                 }`}
               >
-                🎬 Películas ({numPelis})
+                {EN_MWSCRAPER ? 'Pelis' : '🎬 Películas'} ({numPelis})
               </button>
               <button
                 type="button"
@@ -479,19 +557,30 @@ export default function AsistenteNuevos() {
                   filtroTipo === 'show' ? 'bg-white/15 text-white shadow-sm' : 'text-mist-400 hover:text-white'
                 }`}
               >
-                📺 Series ({numSeries})
+                {EN_MWSCRAPER ? '' : '📺 '}Series ({numSeries})
               </button>
             </div>
 
-            <TextInput
+            {EN_MWSCRAPER && (
+              <div className="ml-auto flex items-center">
+                <button type="button" onClick={() => setVerFiltros((v) => !v)} aria-expanded={verFiltros} aria-label="Filtros y selección" className={`grid h-11 w-10 place-items-center rounded-full ${verFiltros || fuente || textoFiltro ? 'text-accent' : 'text-mist-300'} active:bg-white/10`}>
+                  <svg viewBox="0 0 16 16" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 4h12M4.5 8h7M6.5 12h3" strokeLinecap="round" /></svg>
+                </button>
+                <button type="button" onClick={refrescarTodo} disabled={listaCargando} aria-label="Actualizar lista" className="grid h-11 w-10 place-items-center rounded-full text-mist-300 active:bg-white/10">
+                  <svg viewBox="0 0 16 16" className={`h-5 w-5 ${listaCargando ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </button>
+              </div>
+            )}
+
+            {(!EN_MWSCRAPER || verFiltros) && <TextInput
               value={textoFiltro}
               onChange={setTextoFiltro}
               placeholder="Filtrar por nombre…"
-              className="w-48 text-[12.5px]"
-            />
+              className={EN_MWSCRAPER ? 'order-2 w-full text-[13px]' : 'w-48 text-[12.5px]'}
+            />}
           </div>
 
-          <div className="flex items-center gap-3 text-[12px]">
+          <div className={`items-center gap-3 text-[12px] ${EN_MWSCRAPER && !verFiltros ? 'hidden' : 'flex'}`}>
             <button
               type="button"
               className="font-medium text-accent hover:underline"
@@ -524,6 +613,12 @@ export default function AsistenteNuevos() {
             >
               Desmarcar
             </button>
+            {EN_MWSCRAPER && filasBusqueda.length > 0 && (
+              <>
+                <span className="text-white/20">|</span>
+                <button type="button" className="text-mist-400" onClick={() => limpiarMutation.mutate()} disabled={limpiarMutation.isPending}>Limpiar lote</button>
+              </>
+            )}
           </div>
         </div>
       </section>
@@ -534,7 +629,7 @@ export default function AsistenteNuevos() {
       {fasePipeline === 'exito' && (
         <div className="rounded-2xl bg-emerald-500/15 p-4 ring-1 ring-emerald-500/30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-lg">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-lg">
               ✓
             </span>
             <div>
@@ -554,12 +649,12 @@ export default function AsistenteNuevos() {
         </div>
       )}
 
-      {mensajeError && (
-        <div className="rounded-2xl bg-rose-500/15 p-4 ring-1 ring-rose-500/30 flex items-center justify-between gap-4">
-          <div className="text-[13px] text-rose-200">
-            <b>Error en el procesado:</b> {mensajeError}
+      {fallo && (
+        <div ref={cajaError} role="alert" className="rounded-2xl bg-rose-500/15 p-4 ring-1 ring-rose-500/30 flex items-center justify-between gap-4">
+          <div className="min-w-0 break-words text-[13px] text-rose-200">
+            <b>{fallo.titulo}:</b> {fallo.texto}
           </div>
-          <Button variant="ghost" onClick={() => setMensajeError(null)}>
+          <Button variant="ghost" onClick={cerrarFallo}>
             Cerrar
           </Button>
         </div>
@@ -571,14 +666,15 @@ export default function AsistenteNuevos() {
         {sinRegistrarFiltrados.map((s) => (
           <div
             key={s.ruta}
-            className="rounded-2xl bg-white/4 p-4 ring-1 ring-white/8 flex items-center justify-between gap-4"
+            id={`entrada-${s.carpeta}`}
+            className={`rounded-2xl bg-white/4 ring-1 flex items-center justify-between ${EN_MWSCRAPER ? 'p-3 gap-3' : 'p-4 gap-4'} ${pedido === s.carpeta ? 'ring-accent/60' : 'ring-white/8'}`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/15 text-sky-300 font-bold">
+              <span className={`${EN_MWSCRAPER ? 'hidden' : 'grid'} h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/15 text-sky-300 font-bold`}>
                 ✨
               </span>
               <div className="min-w-0">
-                <div className="truncate font-semibold text-[14px] text-white">
+                <div className={`font-semibold text-[14px] text-white ${EN_MWSCRAPER ? 'line-clamp-2 break-all' : 'truncate'}`}>
                   {s.carpeta}
                 </div>
                 <div className="text-[11.5px] text-mist-500">
@@ -588,9 +684,10 @@ export default function AsistenteNuevos() {
             </div>
             <Button
               variant="primary"
-              onClick={() => api.scraperNuevosBuscar([], [s.ruta]).then(refrescarTodo)}
+              onClick={() => analizarMutation.mutate(s.ruta)}
+              disabled={buscando || analizarMutation.isPending}
             >
-              Analizar e identificar
+              {(buscando || analizarMutation.isPending) && analizarMutation.variables === s.ruta ? 'Analizando…' : EN_MWSCRAPER ? 'Analizar' : 'Analizar e identificar'}
             </Button>
           </div>
         ))}
@@ -611,19 +708,22 @@ export default function AsistenteNuevos() {
 
           // Destino resuelto
           const destino = destinosData?.find((d) => d.kind === it.kind)?.name ?? (it.kind === 'movie' ? 'Películas' : 'Series');
+          const conAnio = (titulo: string, anio: number | null | undefined) => `${titulo}${anio ? ` (${anio})` : ''}`;
+          const carpetaPrevista = actual ? conAnio(actual.title, actual.year) : it.escrapeado ? conAnio(it.titulo, it.anio) : it.carpeta;
 
           return (
             <div
               key={it.id}
-              className={`rounded-2xl p-4 transition-all duration-200 border ${
+              id={`entrada-${it.carpeta}`}
+              className={`rounded-2xl ${EN_MWSCRAPER ? 'p-3' : 'p-4'} transition-all duration-200 border ${
                 estaMarcado
                   ? 'bg-gradient-to-r from-white/[0.08] via-white/[0.04] to-transparent border-accent/40 shadow-lg'
                   : 'bg-white/[0.02] border-white/6 opacity-75 hover:opacity-100'
               }`}
             >
-              <div className="flex flex-col sm:flex-row items-start gap-4">
+              <div className={`flex items-start ${EN_MWSCRAPER ? 'flex-wrap gap-3' : 'flex-col sm:flex-row gap-4'}`}>
                 {/* Póster / Thumbnail */}
-                <div className="h-40 w-28 shrink-0 overflow-hidden rounded-xl bg-ink-900 ring-1 ring-white/12 shadow-md relative group">
+                <div className={`${EN_MWSCRAPER ? 'h-[7.5rem] w-20' : 'h-40 w-28'} shrink-0 overflow-hidden rounded-xl bg-ink-900 ring-1 ring-white/12 shadow-md relative group`}>
                   {actual?.posterUrl ? (
                     <img
                       src={pequena(actual.posterUrl)!}
@@ -675,7 +775,7 @@ export default function AsistenteNuevos() {
                     )}
 
                     {/* Destino biblioteca */}
-                    <span className="rounded-full bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/20 px-2 py-0.5 text-[10.5px] font-medium">
+                    <span className={`${EN_MWSCRAPER ? 'hidden' : ''} rounded-full bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/20 px-2 py-0.5 text-[10.5px] font-medium`}>
                       → {destino}
                     </span>
                   </div>
@@ -691,10 +791,10 @@ export default function AsistenteNuevos() {
                     <div className="text-[11.5px] font-mono text-mist-500 truncate" title={it.carpeta}>
                       Origen: {it.carpeta}
                     </div>
-                    <div className="text-[11.5px] font-mono text-emerald-400/90 truncate flex items-center gap-1.5" title={`Carpeta destino prevista: ${destino}\\${actual ? `${actual.title}${actual.year ? ` (${actual.year})` : ''}` : it.carpeta}`}>
-                      <span className="text-mist-400">📁 Carpeta destino:</span>
-                      <span className="font-semibold text-emerald-300">
-                        {destino}\{actual ? `${actual.title}${actual.year ? ` (${actual.year})` : ''}` : it.carpeta}
+                    <div className="text-[11.5px] font-mono text-emerald-400/90 truncate flex items-center gap-1.5" title={`Carpeta destino prevista: ${destino}\\${carpetaPrevista}`}>
+                      <span className="text-mist-400">{EN_MWSCRAPER ? '→' : '📁 Carpeta destino:'}</span>
+                      <span className="min-w-0 truncate font-semibold text-emerald-300">
+                        {destino}\{carpetaPrevista}
                       </span>
                     </div>
                   </div>
@@ -751,7 +851,7 @@ export default function AsistenteNuevos() {
                 </div>
 
                 {/* Columna Derecha: Casilla de selección y Acciones */}
-                <div className="flex flex-col items-end gap-3 shrink-0 self-start">
+                <div className={EN_MWSCRAPER ? 'flex w-full flex-wrap items-center gap-2 border-t border-white/6 pt-2' : 'flex flex-col items-end gap-3 shrink-0 self-start'}>
                   <label className="flex items-center gap-2 cursor-pointer p-1">
                     <span className="text-[12px] text-mist-400 font-medium">Incluir</span>
                     <Casilla
@@ -788,7 +888,7 @@ export default function AsistenteNuevos() {
                   <button
                     type="button"
                     title="Marca este título como catalogado para sacarlo de la lista de pendientes"
-                    onClick={() => api.scraperIgnorar(it.id).then(() => refrescarTodo())}
+                    onClick={() => ignorarMutation.mutate(it.id)}
                     className="rounded-full bg-white/6 px-3 py-1 text-[11.5px] font-medium text-mist-400 hover:text-white hover:bg-white/12 transition flex items-center gap-1"
                   >
                     <span>✓ Ya catalogado</span>
@@ -830,7 +930,9 @@ export default function AsistenteNuevos() {
             <span className="text-3xl">🎉</span>
             <h3 className="text-[16px] font-semibold text-white">Bandeja de entrada al día</h3>
             <p className="text-[12.5px] text-mist-400 max-w-md mx-auto">
-              No hay títulos pendientes en tus carpetas de entrada. Cuando descargues o añadas nuevo contenido en {fuente || 'C:\\Users\\HTPC\\Videos'}, aparecerá aquí automáticamente.
+              {entradas.length
+                ? <>No hay títulos pendientes en tus carpetas de entrada. Lo que llegue a <span className="break-all">{fuente || entradas.map((f) => f.ruta).join(' o ')}</span> aparecerá aquí.</>
+                : 'Todavía no hay ninguna carpeta de entrada: añade en «Fuentes» la carpeta donde dejas las descargas.'}
             </p>
           </div>
         )}
@@ -840,7 +942,7 @@ export default function AsistenteNuevos() {
       {items.length > 0 && (
         <aside
           aria-label="Panel de acciones del scraper"
-          className={`fixed ${EN_MWSCRAPER ? 'bottom-[4.5rem]' : 'bottom-6'} left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl p-4 transition-all`}
+          className={`fixed ${EN_MWSCRAPER ? 'bottom-[4.5rem]' : 'bottom-6'} left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl ${EN_MWSCRAPER ? 'px-3 py-2' : 'p-4'} transition-all`}
         >
           {fasePipeline !== 'inactivo' && fasePipeline !== 'exito' && fasePipeline !== 'error' ? (
             <div className="space-y-2">
@@ -876,12 +978,12 @@ export default function AsistenteNuevos() {
               </div>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className={`flex flex-wrap items-center justify-between ${EN_MWSCRAPER ? 'gap-x-2' : 'gap-4'}`}>
               {/* Resumen de selección */}
-              <div className="min-w-0">
+              <div className={`min-w-0 ${EN_MWSCRAPER ? 'flex-1' : ''}`}>
                 <div className="text-[14px] font-bold text-white flex items-center gap-2">
-                  <span>{elegidosParaProcesar.length} títulos seleccionados</span>
-                  <span className="text-[12px] font-normal text-mist-400">
+                  <span>{elegidosParaProcesar.length} {elegidosParaProcesar.length === 1 ? 'título' : 'títulos'}{EN_MWSCRAPER ? '' : elegidosParaProcesar.length === 1 ? ' seleccionado' : ' seleccionados'}</span>
+                  <span className={`text-[12px] font-normal text-mist-400 ${EN_MWSCRAPER ? 'hidden' : ''}`}>
                     ({elegidosParaProcesar.filter((i) => i.kind === 'movie').length} pelis,{' '}
                     {elegidosParaProcesar.filter((i) => i.kind === 'show').length} series)
                   </span>
@@ -890,12 +992,12 @@ export default function AsistenteNuevos() {
                   {enviarDestino ? (
                     <>
                       {(['movie', 'show'] as const).filter((k) => elegidosParaProcesar.some((i) => i.kind === k)).map((k) => (
-                        <span key={k} className="break-all">→ <b>{destinosData?.find((d) => d.kind === k)?.path ?? 'sin biblioteca de destino'}</b></span>
+                        <span key={k} className={EN_MWSCRAPER ? 'max-w-full truncate' : 'break-all'}>→ <b>{destinosData?.find((d) => d.kind === k)?.path ?? 'sin biblioteca de destino'}</b></span>
                       ))}
                     </>
                   ) : (
                     <span className="text-amber-300/90 font-medium">
-                      📍 Mantener en ubicación actual (sin mover a otro disco)
+                      {EN_MWSCRAPER ? 'Sin mover de carpeta' : '📍 Mantener en ubicación actual (sin mover a otro disco)'}
                     </span>
                   )}
                 </div>
@@ -903,9 +1005,9 @@ export default function AsistenteNuevos() {
 
               {/* Toggles de opciones rápidas */}
               <button onClick={() => setVerOpciones((v) => !v)} aria-expanded={verOpciones} className="md:hidden h-10 text-[12.5px] text-accent">
-                Opciones {verOpciones ? '▾' : '▸'}
+                Opciones {verOpciones ? '▾' : '▴'}
               </button>
-              <div className={`${verOpciones ? 'grid grid-cols-2 w-full' : 'hidden'} md:flex md:w-auto items-center gap-4 text-[12px] text-mist-300`}>
+              <div className={`${verOpciones ? `grid grid-cols-2 w-full ${EN_MWSCRAPER ? 'order-last py-2' : ''}` : 'hidden'} md:flex md:w-auto items-center gap-4 text-[12px] text-mist-300`}>
                 <label className="flex items-center gap-2 cursor-pointer hover:text-white">
                   <Casilla marcada={organizarNombres} onChange={setOrganizarNombres} />
                   <span>Renombrar tMM</span>
@@ -931,7 +1033,9 @@ export default function AsistenteNuevos() {
                   onClick={ejecutarPipeline}
                   disabled={elegidosParaProcesar.length === 0}
                 >
-                  {enviarDestino
+                  {EN_MWSCRAPER
+                    ? enviarDestino ? 'Procesar y enviar' : 'Guardar aquí'
+                    : enviarDestino
                     ? `⚡ Procesar y Enviar a la biblioteca (${elegidosParaProcesar.length})`
                     : `💾 Solo escrapear y guardar aquí (${elegidosParaProcesar.length})`}
                 </Button>

@@ -6,7 +6,7 @@ import EditorDatos from '../components/EditorDatos.tsx';
 import AsistenteNuevos from '../components/AsistenteNuevos.tsx';
 import EnviarTitulos from '../components/EnviarTitulos.tsx';
 import MezclaFuentes from '../components/MezclaFuentes.tsx';
-import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
+import { EN_MWSCRAPER, nuevoPedido } from '../lib/mwscraper.ts';
 import CabeceraMovil from '../components/CabeceraMovil.tsx';
 import AlDia from '../components/AlDia.tsx';
 import FuentesScraper from '../components/FuentesScraper.tsx';
@@ -1315,6 +1315,8 @@ export default function Scraper() {
       return false;
     };
   }, [modo, id]);
+
+  useEffect(() => nuevoPedido.antes(() => setModo('asistente')), []);
 
   if (yo && yo.is_admin !== 1) {
     return (

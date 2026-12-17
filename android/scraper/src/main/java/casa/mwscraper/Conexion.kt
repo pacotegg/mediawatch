@@ -58,19 +58,20 @@ object Conexion {
     }
   }
 
-  /** Las dos a la vez; la de casa gana si contesta pronto. Devuelve la elegida, o null si no se llega por ninguna. */
-  fun elegir(c: Context): String? {
+  /** La que se va a usar desde ahora, o null si no se llega por ninguna. */
+  fun elegir(c: Context): String? = mejor(c)?.also { base = it }
+
+  /** Las dos a la vez; la de casa gana si contesta pronto. */
+  fun mejor(c: Context): String? {
     val casa = casa(c)
     val fuera = fuera(c)
     val porCasa = hilos.submit(Callable { probar(c, casa) })
     val porFuera = hilos.submit(Callable { fuera != casa && probar(c, fuera, 8000) })
-    val elegida = when {
+    return when {
       runCatching { porCasa.get(4, TimeUnit.SECONDS) }.getOrDefault(false) -> casa
       runCatching { porFuera.get(10, TimeUnit.SECONDS) }.getOrDefault(false) -> fuera
-      else -> return null
+      else -> null
     }
-    base = elegida
-    return elegida
   }
 
   /** Apunta la sesión que tenga ahora el WebView (o que ya no la hay: se ha cerrado). */
@@ -110,6 +111,12 @@ object Conexion {
       }
     }
     throw ultimo
+  }
+
+  /** Lo mismo sin la app abierta: se busca por dónde se llega ahora, sin cambiar la dirección que esté usando la pantalla. */
+  fun pedirDeFondo(c: Context, ruta: String): String {
+    val sitio = mejor(c) ?: throw IOException("No se llega al servidor")
+    return leer(abrir(sitio + ruta, 8000).apply { setRequestProperty("Cookie", "$GALLETA=${sesion(c)}") })
   }
 
   fun abrir(url: String, espera: Int) = (URL(url).openConnection() as HttpURLConnection).apply {

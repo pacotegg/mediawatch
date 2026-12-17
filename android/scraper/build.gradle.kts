@@ -13,8 +13,8 @@ android {
     minSdk = 26
     targetSdk = 35
     // Cada APK entregado sube los dos y lleva su sección en CHANGELOG-MWSCRAPER.md.
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
   }
 
   buildFeatures { buildConfig = true }

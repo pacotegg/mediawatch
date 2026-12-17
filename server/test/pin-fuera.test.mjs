@@ -5,7 +5,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -33,9 +33,14 @@ const pedir = async (metodo, ruta, cuerpo, { fuera = false, ip = '203.0.113.7', 
 before(async () => {
   datos = mkdtempSync(join(tmpdir(), 'mediawatch-pinfuera-'));
   mkdirSync(join(datos, 'pelis'));
+  mkdirSync(join(datos, 'entrada', 'Recien Copiada (2024)'), { recursive: true });
+  const fd = openSync(join(datos, 'entrada', 'Recien Copiada (2024)', 'Recien Copiada (2024).mkv'), 'w');
+  ftruncateSync(fd, 6 * 1024 * 1024);
+  closeSync(fd);
+  for (const r of ['Recien Copiada (2024)/Recien Copiada (2024).mkv', 'Recien Copiada (2024)']) utimesSync(join(datos, 'entrada', r), 1e9, 1e9);
   const puerto = await puertoLibre();
   base = `http://127.0.0.1:${puerto}`;
-  writeFileSync(join(datos, 'config.json'), JSON.stringify({ host: '127.0.0.1', port: puerto, libraries: [{ name: 'Pelis', path: join(datos, 'pelis'), kind: 'movie' }] }));
+  writeFileSync(join(datos, 'config.json'), JSON.stringify({ host: '127.0.0.1', port: puerto, libraries: [{ name: 'Pelis', path: join(datos, 'pelis'), kind: 'movie' }], fuentesScraper: [{ name: 'Entrada', path: join(datos, 'entrada'), kind: 'movie' }] }));
   proceso = spawn(process.execPath, ['src/index.ts'], { cwd: SERVER, env: { ...process.env, MEDIAWATCH_DATA_DIR: datos, MEDIAWATCH_PORT: String(puerto), MEDIAWATCH_HOST: '127.0.0.1' }, stdio: 'ignore' });
   for (let i = 0; i < 150; i++) { try { await fetch(base + '/api/users'); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }
   const r = await fetch(base + '/api/users', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Admin', pin: '482193' }) });
@@ -81,4 +86,10 @@ test('los trabajos se ven en un solo sitio y la versión de la app es la suya', 
   const v = await pedir('GET', '/api/app/version?app=mwscraper');
   assert.equal(v.estado, 200);
   assert.ok('version' in v.cuerpo && Array.isArray(v.cuerpo.novedades));
+});
+
+test('lo que espera en la entrada: solo con sesión, y no mientras se está copiando aunque el fichero traiga fecha antigua', async () => {
+  assert.equal((await pedir('GET', '/api/scraper/entrada', undefined, { sinSesion: true })).estado, 401);
+  const r = await pedir('GET', '/api/scraper/entrada', undefined, { fuera: true });
+  assert.deepEqual([r.estado, r.cuerpo.esperando], [200, []]);
 });

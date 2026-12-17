@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type User } from '../lib/api.ts';
 import SetupWizard from '../components/SetupWizard.tsx';
+import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
 
 function Avatar({ user, onClick }: { user: User; onClick: () => void }) {
   return (
@@ -86,7 +87,7 @@ export default function Login() {
             <rect x="2" y="4" width="20" height="16" rx="3.5" stroke="currentColor" strokeWidth="1.8" />
             <path d="M9 8.5v7l6-3.5-6-3.5Z" fill="currentColor" />
           </svg>
-          <span className="text-2xl font-semibold tracking-tight">Media Watch</span>
+          <span className="text-2xl font-semibold tracking-tight">{EN_MWSCRAPER ? 'MWScraper' : 'Media Watch'}</span>
         </div>
 
         {selected ? (
@@ -156,7 +157,7 @@ export default function Login() {
           </form>
         ) : (
           <>
-            <p className="mb-10 text-sm text-mist-500">¿Quién está viendo?</p>
+            <p className="mb-10 text-sm text-mist-500">{EN_MWSCRAPER ? 'Elige tu perfil' : '¿Quién está viendo?'}</p>
             <div className="flex flex-wrap items-start justify-center gap-8">
               {data?.users.map((user) => (
                 <Avatar key={user.id} user={user} onClick={() => pick(user)} />

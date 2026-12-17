@@ -6,6 +6,9 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Que la comprobación de títulos nuevos siga programada tras reiniciar el móvil. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
   <application
       android:allowBackup="false"
@@ -37,5 +40,8 @@
 
     <!-- Solo vive mientras hay un trabajo en marcha en el servidor: lo sigue y avisa cuando acaba. -->
     <service android:name=".Vigia" android:exported="false" android:foregroundServiceType="dataSync" />
+
+    <!-- Cada cuarto de hora mira si ha llegado algo a las carpetas de entrada. -->
+    <service android:name=".Novedades" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
   </application>
 </manifest>

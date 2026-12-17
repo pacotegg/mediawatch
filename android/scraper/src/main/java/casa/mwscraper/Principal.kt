@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +34,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -39,6 +43,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /** La única pantalla: el Scraper de la web, y por encima lo que solo puede hacer la app (conectar, avisar, actualizarse). */
@@ -49,6 +54,9 @@ class Principal : ComponentActivity() {
   private var elegirFichero: ValueCallback<Array<Uri>>? = null
   private var huboError = false
   private var cargada = false
+  /** Título del aviso que se acaba de tocar, hasta que la web lo recibe. */
+  private var nuevo = ""
+  private var comprobando = false
   private val actualizador by lazy { Actualizador(this) }
 
   private val permisoAvisos = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -84,7 +92,22 @@ class Principal : ComponentActivity() {
         web.evaluateJavascript(ATRAS) { if (it != "true") moveTaskToBack(true) }
       }
     })
+    // Al volver desde la lista de apps recientes Android repite el intento de la primera vez: ese aviso ya se atendió.
+    if (estado == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) nuevo = intent.getStringExtra(Novedades.EXTRA) ?: ""
     if (Conexion.casa(this).isEmpty() && Conexion.fuera(this).isEmpty()) pedirDireccion() else conectar()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    nuevo = intent.getStringExtra(Novedades.EXTRA) ?: return
+    entregarNuevo()
+  }
+
+  /** Lleva la web al título del aviso. Si aún se está comprobando la conexión puede que haya que recargar: entonces va en la dirección. */
+  private fun entregarNuevo() {
+    if (nuevo.isEmpty() || !cargada || comprobando || !visible) return
+    web.evaluateJavascript("window.mwNuevo&&window.mwNuevo(${JSONObject.quote(nuevo)})", null)
+    nuevo = ""
   }
 
   /* ---------------------------------------------------------------- conexión */
@@ -103,7 +126,9 @@ class Principal : ComponentActivity() {
   private fun abrirScraper() {
     cargada = false
     Conexion.ponerSesion(this)
-    web.loadUrl("${Conexion.base}/scraper")
+    // Con solo la almohadilla distinta el WebView no recargaría la página: de ahí el número.
+    web.loadUrl("${Conexion.base}/scraper" + if (nuevo.isEmpty()) "" else "?v=${System.currentTimeMillis()}#nuevo=" + Uri.encode(nuevo))
+    nuevo = ""
   }
 
   private fun sinConexion() = mostrar("No se llega al servidor", "Comprueba que tienes conexión. Si el servidor se está reiniciando, espera un momento.") {
@@ -165,7 +190,7 @@ class Principal : ComponentActivity() {
         cargada = true
         aviso.visibility = View.GONE
         Conexion.recordarSesion(this@Principal)
-        if (primera) { actualizador.mirar(aMano = false); ponerseAlCorriente() }
+        if (primera) { actualizador.mirar(aMano = false); ponerseAlCorriente(); conSesion() }
       }
 
       override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
@@ -198,18 +223,25 @@ class Principal : ComponentActivity() {
     @JavascriptInterface
     fun trabajo() = runOnUiThread {
       Conexion.recordarSesion(this@Principal)
-      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-        permisoAvisos.launch(Manifest.permission.POST_NOTIFICATIONS)
-      }
       Vigia.arrancar(this@Principal)
     }
 
     /** Se acaba de entrar o de cerrar la sesión. */
     @JavascriptInterface
-    fun sesion() = runOnUiThread { Conexion.recordarSesion(this@Principal) }
+    fun sesion() = runOnUiThread { Conexion.recordarSesion(this@Principal); conSesion() }
 
     @JavascriptInterface
     fun opciones() = runOnUiThread { abrirOpciones() }
+  }
+
+  /** Ya se ha entrado: es el momento de pedir permiso para avisar (una sola vez) y de empezar a mirar si llega algo. */
+  private fun conSesion() {
+    if (!Conexion.haySesion(this)) return
+    Novedades.programar(this)
+    val p = getSharedPreferences("mwscraper", MODE_PRIVATE)
+    if (Build.VERSION.SDK_INT < 33 || p.getBoolean("permisoPedido", false)) return
+    p.edit().putBoolean("permisoPedido", true).apply()
+    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permisoAvisos.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
   private fun abrirOpciones() {
@@ -230,6 +262,8 @@ class Principal : ComponentActivity() {
     thread {
       val t = try { Trabajos.pedir(this) } catch (_: Exception) { return@thread }
       Trabajos.recienTerminados(this, t)
+      // Lo que se ve al abrir la app ya no es noticia.
+      try { Novedades.mirar(this, deFondo = false) } catch (_: Exception) { }
       if (t.any { it.corriendo }) runOnUiThread { if (visible) Vigia.arrancar(this) }
     }
   }
@@ -238,12 +272,16 @@ class Principal : ComponentActivity() {
     super.onStart()
     visible = true
     if (!cargada) return
+    comprobando = true
     // Se ha vuelto a la app, quizá desde otra red. La de fuera también contesta estando en casa: por eso se mira primero si ya se llega por la de casa.
     thread {
       val casa = Conexion.casa(this)
       val yaEnCasa = Conexion.base != casa && Conexion.probar(this, casa)
       val vale = !yaEnCasa && Conexion.probar(this, Conexion.base, 4000)
-      runOnUiThread { if (!isDestroyed) { if (vale) ponerseAlCorriente() else conectar() } }
+      runOnUiThread {
+        comprobando = false
+        if (!isDestroyed) { if (vale) { entregarNuevo(); ponerseAlCorriente() } else conectar() }
+      }
     }
   }
 
@@ -265,6 +303,7 @@ class Principal : ComponentActivity() {
 
   private fun mostrar(titulo: String, texto: String, resto: LinearLayout.() -> Unit) {
     aviso.removeAllViews()
+    aviso.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(76), dp(76)).apply { bottomMargin = dp(18) })
     if (titulo.isNotEmpty()) {
       aviso.addView(TextView(this).apply { text = titulo; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD) })
     }
@@ -275,17 +314,41 @@ class Principal : ComponentActivity() {
 
   private fun esperando(texto: String) = mostrar("", texto) { addView(ProgressBar(context)) }
 
-  private fun LinearLayout.boton(texto: String, alPulsar: () -> Unit) = addView(
-    Button(context).apply { text = texto; isAllCaps = false; textSize = 16f; setOnClickListener { alPulsar() } },
-    LinearLayout.LayoutParams(MATCH_PARENT, dp(54)).apply { topMargin = dp(8) },
-  )
+  private fun fondo(color: Int, borde: Int = 0) = GradientDrawable().apply {
+    cornerRadius = dp(16).toFloat()
+    setColor(color)
+    if (borde != 0) setStroke(dp(1), borde)
+  }
+
+  /** El primero de la pantalla es el que se espera que se pulse: va en color. */
+  private fun LinearLayout.boton(texto: String, alPulsar: () -> Unit) {
+    val principal = (0 until childCount).none { getChildAt(it) is Button }
+    addView(
+      Button(context).apply {
+        text = texto
+        isAllCaps = false
+        textSize = 16f
+        stateListAnimator = null
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(if (principal) getColor(R.color.fondo) else Color.WHITE)
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), fondo(if (principal) getColor(R.color.realce) else 0x14FFFFFF), null)
+        setOnClickListener { alPulsar() }
+      },
+      LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { topMargin = dp(10) },
+    )
+  }
 
   private fun LinearLayout.campo(pista: String, valor: String) = EditText(context).apply {
     hint = pista
     setText(valor)
     setSingleLine()
+    background = fondo(0x0FFFFFFF, 0x24FFFFFF)
+    setPadding(dp(16), dp(14), dp(16), dp(14))
+    setHintTextColor(0xFF7C8194.toInt())
+    setTextColor(Color.WHITE)
+    textSize = 16f
     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-  }.also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) }) }
+  }.also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) }) }
 
   companion object {
     @Volatile

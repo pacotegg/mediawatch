@@ -123,6 +123,31 @@ export function sinRegistrar(rutaFuente: string): SinRegistrar[] {
   return out.sort((a, b) => a.carpeta.localeCompare(b.carpeta));
 }
 
+/** Lo último que cambió en esa carpeta o vídeo (hasta dos niveles). Se mira también `ctime`: al copiar, `mtime` puede ser el del original. */
+function ultimoCambio(ruta: string, niveles = 2): number {
+  let ultimo = 0;
+  try {
+    const s = statSync(ruta);
+    ultimo = Math.max(s.mtimeMs, s.ctimeMs);
+    if (s.isDirectory() && niveles > 0) for (const n of readdirSync(ruta)) ultimo = Math.max(ultimo, ultimoCambio(join(ruta, n), niveles - 1));
+  } catch { /* se ha movido mientras se miraba */ }
+  return ultimo;
+}
+
+/**
+ * Lo que espera en las carpetas de ENTRADA (no en las bibliotecas: no toca esos discos), para que el móvil avise de lo nuevo. Lo que ha cambiado hace
+ * menos de `quietoMs` se deja para la próxima: aún se está copiando o descargando.
+ */
+export function esperandoEnEntrada(quietoMs = 120_000): { carpeta: string; fuente: string }[] {
+  const out: { carpeta: string; fuente: string }[] = [];
+  for (const f of config.fuentesScraper) {
+    if (ignorada(f.name)) continue;
+    const carpetas = [...sinRegistrar(f.path).map((s) => s.carpeta), ...listarCandidatos({ biblioteca: f.path }).map((c) => c.carpeta)];
+    for (const carpeta of new Set(carpetas)) if (Date.now() - ultimoCambio(join(f.path, carpeta)) >= quietoMs) out.push({ carpeta, fuente: f.name });
+  }
+  return out;
+}
+
 /** Escanea las fuentes de las rutas dadas (solo ellas) y devuelve los ids de esas carpetas/videos ya registrados. */
 export async function registrarRutas(rutas: string[], escanear: (p?: undefined, solo?: string[], carpetas?: string[]) => Promise<unknown> = scanAllEnWorker): Promise<number[]> {
   if (escaneoEnCurso()) throw new Error('Hay un escaneo de la biblioteca en curso: espera a que termine');
