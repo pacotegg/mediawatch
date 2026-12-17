@@ -56,6 +56,8 @@ export type NfoData = {
   tmdbId?: string;
   tvdbId?: string;
   addedAt?: string;
+  edition?: string;
+  showTitle?: string;
   genres: string[];
   people: Person[];
   season?: number;
@@ -228,6 +230,8 @@ function fromNode(node: Record<string, any>): NfoData {
     tmdbId: uniqueIds.tmdb ?? str(node.tmdbid),
     tvdbId: uniqueIds.tvdb ?? str(node.tvdbid),
     addedAt: str(node.dateadded),
+    edition: str(node.edition),
+    showTitle: str(node.showtitle),
     genres: (node.genre ?? []).map(str).filter(Boolean) as string[],
     people: collectPeople(node),
     season: num(node.season),
@@ -243,6 +247,10 @@ export function parseNfo(path: string): NfoData | null {
   } catch {
     return null;
   }
+  return parseNfoTexto(raw);
+}
+
+export function parseNfoTexto(raw: string): NfoData | null {
   // Some NFOs carry a trailing URL after the XML block, and a few are URL-only.
   const start = raw.indexOf('<');
   if (start < 0) return null;

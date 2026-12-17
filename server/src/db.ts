@@ -580,6 +580,24 @@ anadirColumna('items', 'arte_fijado', 'TEXT');
 anadirColumna('items', 'arte_actualizado', 'TEXT');
 // 'tmdb' = metadatos puestos desde TMDb (no vienen de un .nfo): el escaneo no los pisa.
 anadirColumna('items', 'meta_origen', 'TEXT');
+// La edicion («Extended Edition», «IMAX»...) que va en el nombre y en el .nfo. NULL = sin mirar todavia; '' = mirado y sin edicion.
+anadirColumna('items', 'edicion', 'TEXT');
+// Minutos que dice TMDb y de que id son (si se reempareja, se vuelve a pedir). `runtime` no vale: tMM lo media del propio fichero.
+anadirColumna('items', 'duracion_oficial', 'INTEGER');
+anadirColumna('items', 'duracion_oficial_de', 'TEXT');
+// Titulo interno del contenedor, con el tamano del fichero delante («123456|Titulo»): si el fichero cambia, se relee.
+anadirColumna('media_files', 'titulo_interno', 'TEXT');
+// Que le falta a cada titulo para estar al dia en disco (nombre, .nfo, edicion). Lo rellena scanner/gestor.ts.
+db.exec(`CREATE TABLE IF NOT EXISTS gestor_estado (
+  item_id    INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  motivos    TEXT NOT NULL,
+  actual     TEXT,
+  nuevo      TEXT,
+  nfo        TEXT,
+  sugerencia TEXT,
+  error      TEXT,
+  revisado   TEXT NOT NULL
+)`);
 // 1 = carpeta de ENTRADA del scraper (no es una biblioteca): sus titulos solo los ve el scraper, nunca los clientes.
 anadirColumna('libraries', 'entrada', 'INTEGER NOT NULL DEFAULT 0');
 // Lo que SI es biblioteca (sin las carpetas de entrada del scraper): para estadisticas y recuentos.

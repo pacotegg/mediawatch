@@ -9,6 +9,7 @@ import {
   type Proposal,
   type EstadoEnvio,
 } from '../lib/api.ts';
+import SustituirVersion from './SustituirVersion.tsx';
 import SelectorDeArte from './SelectorDeArte.tsx';
 
 /*
@@ -153,6 +154,7 @@ export default function AsistenteNuevos() {
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   // ¿El último proceso llegó a enviar a la biblioteca? «Escrapear aquí» y el proceso sin envío no mueven nada fuera de su carpeta.
   const [enviado, setEnviado] = useState(false);
+  const [sustituida, setSustituida] = useState('');
 
   // Consultas principales
   const { data: estadoNuevos } = useQuery({
@@ -523,6 +525,8 @@ export default function AsistenteNuevos() {
         </div>
       </section>
 
+      {sustituida && <p role="status" className="break-words rounded-2xl bg-emerald-500/15 p-4 text-[13px] text-emerald-200 ring-1 ring-emerald-500/30">{sustituida}</p>}
+
       {/* 2. Banner de éxito o error tras procesar */}
       {fasePipeline === 'exito' && (
         <div className="rounded-2xl bg-emerald-500/15 p-4 ring-1 ring-emerald-500/30 flex items-center justify-between gap-4">
@@ -691,6 +695,8 @@ export default function AsistenteNuevos() {
                       </span>
                     </div>
                   </div>
+
+                  {it.kind === 'movie' && <SustituirVersion id={it.id} tmdb={actual?.tmdbId ?? null} alTerminar={(t) => { setSustituida(t); refrescarTodo(); }} />}
 
                   {/* Desplegable de alternativas si existen */}
                   {opciones.length > 1 && (

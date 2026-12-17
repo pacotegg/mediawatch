@@ -7,8 +7,8 @@
  *
  * Es escritura en la biblioteca, asi que:
  *   - `planOrganizar` dice EXACTAMENTE que se mueve a donde y no toca nada; `aplicarOrganizar` hace solo ese plan;
- *   - se niega si el destino ya existe (no se mezcla ni se pisa nada), si dos ficheros darian el mismo nombre, si alguien esta viendo algo
- *     o si hay un escaneo en curso;
+ *   - se niega si el destino ya existe (no se mezcla ni se pisa nada), si dos ficheros darian el mismo nombre, si alguien esta viendo ESE
+ *     titulo (renombrar otro es instantaneo y no molesta) o si hay un escaneo en curso;
  *   - las rutas de la base de datos se actualizan en el mismo paso: el fichero conserva su id (miniaturas de la barra, progreso, historial);
  *   - si algo falla (disco o base de datos), lo movido vuelve a su sitio.
  * Nunca borra nada: solo renombra y, para un video suelto, crea su carpeta.
@@ -16,12 +16,13 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { db } from '../db.ts';
-import { hayAlguienViendoEn } from '../media/ocupado.ts';
 import { mediaInfo } from '../media/probe.ts';
 import { escaneoEnCurso } from './scan.ts';
 import { carpetaDePelicula, carpetaDeSerie, carpetaDeTemporada, codecDeAudio, ficheroDeEpisodio, ficheroDePelicula, formatoDeVideo } from './nombres-tmm.ts';
 import { aplicarArteCarpeta } from './arte-carpeta.ts';
 import { aplicarNfo } from './nfo-escribir.ts';
+import { edicionDeNombre } from './ediciones.ts';
+import { seEstaViendo } from './viendo.ts';
 
 /** `hacia` es la ruta en el momento del paso; `final`, la ruta cuando ya se han hecho todos (lo que se ve al acabar). */
 export type Paso = { tipo: 'fichero' | 'carpeta'; desde: string; hacia: string; final: string };
@@ -32,7 +33,20 @@ const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|mpg|mpeg|ts|webm)$/i;
 // Lo que puede acompanar a un video con su mismo nombre: subtitulos, nfo e imagenes. Con sufijos tipo `.es`, `.eng.forced`, `-poster`.
 const COMPANERO = /^([.-][^./\\]{1,24})*\.(srt|ass|ssa|sub|idx|vtt|nfo|jpe?g|png|webp)$/i;
 
-export type Item = { id: number; kind: 'movie' | 'show'; title: string; year: number | null; folder: string };
+export type Item = { id: number; kind: 'movie' | 'show'; title: string; year: number | null; folder: string; edicion?: string | null };
+
+/**
+ * ¿Dicen lo mismo dos nombres? tMM no fue siempre igual con el apostrofo (`'` o `ˈ`), los dos puntos (`∶` o ` - `), la interrogacion ni las
+ * mayusculas (`S01e24`). Nada de eso es motivo para renombrar por si solo; si cambia otra cosa, el nombre nuevo ya sale con las reglas de ahora.
+ */
+const esencia = (n: string) => n.toLowerCase().replace(/ˈ/g, "'").replace(/∶ | - /g, ': ').replace(/[❓?]/g, '').replace(/\s+/g, ' ').trim();
+export const mismoNombre = (a: string, b: string) => esencia(a) === esencia(b);
+
+/** La edicion guardada; si nadie la ha mirado (NULL), la que lleve el nombre de la carpeta o del fichero. Nunca se pierde en silencio. */
+export function edicionDe(it: Item, rutaVideo: string): string | null {
+  if (it.edicion != null) return it.edicion || null;
+  return edicionDeNombre(basename(it.folder), it.title) ?? edicionDeNombre(basename(rutaVideo, extname(rutaVideo)), it.title);
+}
 
 function ficherosDeAlLado(dir: string, baseVieja: string): string[] {
   const b = baseVieja.toLowerCase();
@@ -42,7 +56,7 @@ function ficherosDeAlLado(dir: string, baseVieja: string): string[] {
 }
 
 function itemDe(itemId: number): Item {
-  const it = db.prepare('SELECT id, kind, title, year, folder FROM items WHERE id = ?').get(itemId) as Item | undefined;
+  const it = db.prepare('SELECT id, kind, title, year, folder, edicion FROM items WHERE id = ?').get(itemId) as Item | undefined;
   if (!it) throw new OrganizarError('El título ya no existe');
   return it;
 }
@@ -58,20 +72,27 @@ export async function asegurarMedidos(itemId: number): Promise<void> {
   for (const f of sin) await mediaInfo(f.id).catch(() => { /* si no se puede medir, el plan dara su motivo */ });
 }
 
+/** `edicion`: sin decir nada se conserva la que tenga; una cadena la cambia; `null` o '' la quita. */
 export function planOrganizar(itemId: number, opciones: { edicion?: string | null } = {}): PlanOrganizar {
   const it = itemDe(itemId);
-  const pasos = it.kind === 'movie' ? planPelicula(it, opciones.edicion ?? null) : planSerie(it);
+  const pasos = it.kind === 'movie' ? planPelicula(it, opciones.edicion) : planSerie(it);
+  // Una imagen que ya esta con el nombre nuevo (sobro de una version anterior) no impide renombrar: la vieja se queda donde esta.
+  for (let i = pasos.length - 1; i >= 0; i--) {
+    const p = pasos[i];
+    if (p.tipo === 'fichero' && /\.(jpe?g|png|webp)$/i.test(p.desde) && existsSync(p.hacia) && !mismoSitio(p.hacia, p.desde)) pasos.splice(i, 1);
+  }
   comprobarDestinos(pasos);
   const carpetas = pasos.filter((p) => p.tipo === 'carpeta');
   for (const p of pasos) p.final = trasCarpetas(p.hacia, carpetas);
   return { itemId, kind: it.kind, pasos };
 }
 
-function planPelicula(it: Item, edicion: string | null): Paso[] {
+function planPelicula(it: Item, pedida: string | null | undefined): Paso[] {
   const ficheros = db.prepare('SELECT id, path, width, height, probed FROM media_files WHERE item_id = ?').all(it.id) as { id: number; path: string; width: number | null; height: number | null; probed: number }[];
   if (ficheros.length === 0) throw new OrganizarError('El título no tiene vídeo registrado');
   if (ficheros.length > 1) throw new OrganizarError('El título tiene varios vídeos (partes o versiones): se organiza a mano');
   const f = ficheros[0];
+  const edicion = pedida === undefined ? edicionDe(it, f.path) : pedida;
   if (!f.probed || !f.width) throw new OrganizarError('El vídeo está sin medir: espera a que el servidor lo analice (formato y audio salen del propio fichero)');
   if (!it.year) throw new OrganizarError('Falta el año del título: empareja primero con TMDb');
 
@@ -93,18 +114,19 @@ function planPelicula(it: Item, edicion: string | null): Paso[] {
     return pasos;
   }
   if (dirVideo !== it.folder) throw new OrganizarError('El vídeo no está directamente en la carpeta del título: se organiza a mano');
-  if (baseVieja !== nombre) {
+  if (!mismoNombre(baseVieja, nombre)) {
     pasos.push({ tipo: 'fichero', desde: f.path, hacia: join(dirVideo, nombre + ext), final: '' });
     for (const n of ficherosDeAlLado(dirVideo, baseVieja)) pasos.push({ tipo: 'fichero', desde: join(dirVideo, n), hacia: join(dirVideo, nombre + n.slice(baseVieja.length)), final: '' });
   }
   const nueva = join(dirname(it.folder), carpeta);
-  if (nueva !== it.folder) pasos.push({ tipo: 'carpeta', desde: it.folder, hacia: nueva, final: '' });
+  if (!mismoNombre(nueva, it.folder)) pasos.push({ tipo: 'carpeta', desde: it.folder, hacia: nueva, final: '' });
   return pasos;
 }
 
 function planSerie(it: Item): Paso[] {
   if (!it.year) throw new OrganizarError('Falta el año de la serie: empareja primero con TMDb');
-  const eps = db.prepare(`SELECT e.season, e.episode, e.title, f.path FROM episodes e JOIN media_files f ON f.episode_id = e.id WHERE e.show_id = ? ORDER BY e.season, e.episode`).all(it.id) as { season: number; episode: number; title: string | null; path: string }[];
+  const eps = db.prepare(`SELECT e.season, e.episode, e.title, f.path FROM episodes e JOIN media_files f ON f.episode_id = e.id WHERE e.show_id = ? AND (SELECT COUNT(*) FROM media_files d WHERE d.episode_id = e.id) = 1 ORDER BY e.season, e.episode`).all(it.id) as { season: number; episode: number; title: string | null; path: string }[];
+  // Con dos videos para el mismo numero, los dos darian el mismo nombre: esos se dejan como estan.
   if (eps.length === 0) throw new OrganizarError('La serie no tiene episodios registrados');
 
   const pasos: Paso[] = [];
@@ -122,7 +144,10 @@ function planSerie(it: Item): Paso[] {
       if (previo !== undefined && previo !== e.season) throw new OrganizarError(`La carpeta ${basename(dir)} mezcla temporadas: se organiza a mano`);
       dirsTemporada.set(dir, e.season);
     }
-    if (baseVieja === nombre && destinoDir === dir) continue;
+    // «Serie - S01E01 - Episodio 1» ya esta bien; y un fichero con dos episodios (`S01E05 S01E06`) perderia el segundo.
+    const conTitulo = e.title ? ficheroDeEpisodio(it.title, e.season, e.episode, e.title) : nombre;
+    const enSuSitio = mismoNombre(baseVieja, nombre) || mismoNombre(baseVieja, conTitulo) || (baseVieja.match(/s\d{1,3}[\s._-]*e\d{1,3}|(?<=s\d{1,3}e\d{1,3})-?e\d{1,3}/gi) ?? []).length > 1;
+    if (enSuSitio && destinoDir === dir) continue;
     pasos.push({ tipo: 'fichero', desde: e.path, hacia: join(destinoDir, nombre + ext), final: '' });
     for (const n of ficherosDeAlLado(dir, baseVieja)) pasos.push({ tipo: 'fichero', desde: join(dir, n), hacia: join(destinoDir, nombre + n.slice(baseVieja.length)), final: '' });
   }
@@ -131,7 +156,7 @@ function planSerie(it: Item): Paso[] {
     if (nueva !== dir) pasos.push({ tipo: 'carpeta', desde: dir, hacia: nueva, final: '' });
   }
   const nueva = join(dirname(it.folder), carpetaDeSerie(it.title, it.year));
-  if (nueva !== it.folder) pasos.push({ tipo: 'carpeta', desde: it.folder, hacia: nueva, final: '' });
+  if (!mismoNombre(nueva, it.folder)) pasos.push({ tipo: 'carpeta', desde: it.folder, hacia: nueva, final: '' });
   return pasos;
 }
 
@@ -159,7 +184,7 @@ function trasCarpetas(ruta: string, carpetas: Paso[]): string {
 export function aplicarOrganizar(itemId: number, opciones: { edicion?: string | null } = {}): { movidos: number } {
   if (escaneoEnCurso()) throw new OrganizarError('Hay un escaneo de la biblioteca en curso: espera a que termine');
   const it = itemDe(itemId);
-  if (hayAlguienViendoEn(it.folder)) throw new OrganizarError('Alguien está viendo algo: espera a que termine para mover ficheros de la biblioteca');
+  if (seEstaViendo(itemId)) throw new OrganizarError('Alguien está viendo este título ahora mismo: espera a que termine');
   const plan = planOrganizar(itemId, opciones);
   if (plan.pasos.length === 0) return { movidos: 0 };
 
@@ -196,7 +221,7 @@ export async function autoOrganizarSueltoSiAplica(itemId: number, opciones: { co
   if (!it || it.kind !== 'movie' || !it.year) return { organizado: false };
   const suelto = VIDEO.test(it.folder) || !existsSync(it.folder) || !statSync(it.folder).isDirectory();
   if (!suelto) return { organizado: false };
-  if (escaneoEnCurso() || hayAlguienViendoEn(it.folder)) return { organizado: false };
+  if (escaneoEnCurso() || seEstaViendo(itemId)) return { organizado: false };
 
   await asegurarMedidos(itemId);
   const { movidos } = aplicarOrganizar(itemId);

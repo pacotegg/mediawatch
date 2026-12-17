@@ -631,6 +631,9 @@ export function esCarpetaDeSerie(files: Entry[]): boolean {
 const tituloEpisodio = (base: string) =>
   base.replace(/^s\d{1,3}[\s._-]*e\d{1,3}[\s._-]*/i, '').replace(/^\d{1,2}\s*[-.]\s*/, '').trim() || base;
 
+/** El titulo de un .nfo solo lleva numeracion si va separada («02 - Heroes»): «7-37» y «88-76» son titulos de verdad. */
+const tituloDeNfo = (titulo: string) => (/^\d{1,2}[-.]\S/.test(titulo) ? titulo : tituloEpisodio(titulo));
+
 /**
  * Sin .nfo: si el nombre trae SxxExx (o 1x05) se usa lo que va despues, o
  * «Episodio N» si no queda nada; si no trae numeracion, como hasta ahora.
@@ -697,7 +700,9 @@ function scanShowFolder(libId: number, dir: string, files: Entry[], now: string)
         ?? { season: seasonNumber(grupo.nombre) ?? 1, episode: episodeEnEstaTemporada + 1 };
       const epNfoPath = seasonFiles.find((f) => f.name.toLowerCase() === `${base.toLowerCase()}.nfo`)?.path;
       const epNfoFichero = epNfoPath ? parseNfo(epNfoPath) : null;
-      const epNfo = servidor ? null : epNfoFichero;
+      // En una serie gestionada el .nfo del episodio solo se lee la primera vez (episodio nuevo); despues manda la base.
+      const gestionado = servidor && Boolean(stmt.episodioTmdb.get(item.id, nums.season, nums.episode));
+      const epNfo = gestionado ? null : epNfoFichero;
       const thumb = miniaturaDeEpisodio(seasonFiles, base);
       refrescarSello(thumb);
       const meta = fileMeta(video.path, epNfoFichero);
@@ -711,7 +716,7 @@ function scanShowFolder(libId: number, dir: string, files: Entry[], now: string)
         // Tambien al titulo del .nfo: los de «Un siglo de Ciencia Ficcion» los
         // genero tinyMediaManager desde el nombre del fichero, asi que traen
         // dentro el mismo «02 - » que se queria quitar.
-        epNfo?.title ? tituloEpisodio(epNfo.title) : tituloDeEpisodioSinNfo(base, epNfo?.episode ?? nums.episode), epNfo?.plot ?? null, epNfo?.premiered ?? null,
+        epNfo?.title ? tituloDeNfo(epNfo.title) : tituloDeEpisodioSinNfo(base, epNfo?.episode ?? nums.episode), epNfo?.plot ?? null, epNfo?.premiered ?? null,
         epNfo?.runtime ?? null, epNfo?.rating ?? null, thumb ?? null,
       ) as { id: number };
 

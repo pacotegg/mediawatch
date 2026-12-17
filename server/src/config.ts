@@ -87,6 +87,11 @@ export type AppConfig = {
    * Escribe en E:, asi que NO esta puesto por defecto: 'retirar' deja el original en <raiz>/_retirados/<fecha>/ y 'borrar' lo borra.
    */
   imagenesAWebp?: 'retirar' | 'borrar';
+  /**
+   * MediaWatch es el dueño de los .nfo: manda la base y el .nfo es su copia. Cada título nuevo lee su .nfo una vez y a partir de ahí se
+   * gestiona desde aquí. Se activa en Scraper → Al día. Apagado por defecto: quien use otro programa para sus .nfo no los quiere tocados.
+   */
+  gestionarNfo?: boolean;
   /** Ruta de la BD de Plex (solo lectura). Vacía o ausente desactiva la integración. */
   plexDb?: string;
   /** Fichero con el token de administrador local de Plex. */

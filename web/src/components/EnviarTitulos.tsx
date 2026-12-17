@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from './Controls.tsx';
+import SustituirVersion from './SustituirVersion.tsx';
 import { api } from '../lib/api.ts';
 
 /*
@@ -43,11 +44,11 @@ export default function EnviarTitulos({ ids, kind, alTerminar }: { ids: number[]
       {destinos.length === 0 && <p className="text-mist-500">No hay ninguna biblioteca de este tipo configurada (Ajustes → Biblioteca → Añadir carpeta).</p>}
       {plan.isLoading && <p className="text-mist-500">Calculando…</p>}
       {planes.length > 0 && (
-        <ul className="max-h-56 space-y-1 overflow-y-auto">
+        <ul className="max-h-[32rem] space-y-1 overflow-y-auto">
           {planes.map((p) => (
             <li key={p.itemId} className="rounded-lg bg-black/20 px-2.5 py-1.5">
               <span className="font-medium">{p.titulo}</span>{' '}
-              {p.error ? <span className="text-red-400">· no se puede: {p.error}</span> : <span className="text-emerald-300">→ {p.destino} · {gb(p.bytes)}{p.mismoDisco ? ' · mismo disco (se mueve al instante)' : ' · se copia y se comprueba'}</span>}
+              {p.error ? <><span className="text-amber-300">· {p.error}</span><SustituirVersion id={p.itemId} /></> : <span className="text-emerald-300">→ {p.destino} · {gb(p.bytes)}{p.mismoDisco ? ' · mismo disco (se mueve al instante)' : ' · se copia y se comprueba'}</span>}
             </li>
           ))}
         </ul>

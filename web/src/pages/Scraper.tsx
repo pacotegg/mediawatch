@@ -6,6 +6,7 @@ import EditorDatos from '../components/EditorDatos.tsx';
 import AsistenteNuevos from '../components/AsistenteNuevos.tsx';
 import EnviarTitulos from '../components/EnviarTitulos.tsx';
 import MezclaFuentes from '../components/MezclaFuentes.tsx';
+import AlDia from '../components/AlDia.tsx';
 import FuentesScraper from '../components/FuentesScraper.tsx';
 import AjustesScraper from '../components/AjustesScraper.tsx';
 import { api, img, type Proposal, type ScraperFila, type ScraperTitulo } from '../lib/api.ts';
@@ -908,7 +909,7 @@ function Organizar({ id, kind }: { id: number; kind: 'movie' | 'show' }) {
           {kind === 'movie' && (
             <label className="flex flex-wrap items-center gap-2 text-mist-300">
               Edición opcional:
-              <TextInput value={edicion} onChange={setEdicion} placeholder="Extended Edition, IMAX, Final Cut…" className="w-64" />
+              <TextInput value={edicion} onChange={setEdicion} placeholder="La que tenga; o escribe otra" className="w-64" />
             </label>
           )}
           {plan.isLoading && <p className="text-mist-500">Calculando cambios de ruta…</p>}
@@ -1289,7 +1290,8 @@ function Ficha({ id }: { id: number }) {
 }
 
 const MODOS = [
-  ['asistente', 'Asistente', 'M13 10V3L4 14h7v7l9-11h-7z'],
+  ['asistente', 'Añadir nuevos', 'M13 10V3L4 14h7v7l9-11h-7z'],
+  ['aldia', 'Al día', 'M3 8.5 6.5 12 13 4.5'],
   ['biblioteca', 'Biblioteca', 'M2 4h12v9H2z'],
   ['fuentes', 'Fuentes', 'M2 4h4l2 2h6v7H2z'],
   ['ajustes', 'Ajustes', 'M3 4h10M3 8h10M3 12h10'],
@@ -1357,6 +1359,7 @@ export default function Scraper() {
       </header>
 
       {modo === 'asistente' && <AsistenteNuevos />}
+      {modo === 'aldia' && <AlDia />}
       {modo === 'fuentes' && <FuentesScraper />}
       {modo === 'ajustes' && <AjustesScraper />}
 

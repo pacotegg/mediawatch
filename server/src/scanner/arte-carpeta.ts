@@ -4,7 +4,7 @@
  * Para quien siga leyendo la biblioteca con otro programa (Plex con «usar activos locales», Jellyfin, Kodi). Es OPCIONAL y es
  * escritura en la biblioteca, asi que:
  *   - `planArteCarpeta` dice EXACTAMENTE que ficheros se crean y cuales se apartan, sin tocar nada;
- *   - `aplicarArteCarpeta` hace solo ese plan, y solo si nadie esta viendo algo;
+ *   - `aplicarArteCarpeta` hace solo ese plan, y solo si nadie esta viendo ese titulo;
  *   - lo que se sustituye no se borra: se aparta a `<raiz de la biblioteca>/_retirados/<fecha>/...` (el escaner no entra en `_*`);
  *   - cada fichero se escribe a `.parte` y se renombra, asi que una copia a medias nunca cuenta.
  * El servidor no lo necesita: sigue sirviendo el arte de data/artwork (`arte_fijado`).
@@ -13,7 +13,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { DATA_DIR } from '../config.ts';
 import { db } from '../db.ts';
-import { hayAlguienViendoEn } from '../media/ocupado.ts';
+import { seEstaViendo } from './viendo.ts';
 
 export type PapelCarpeta = 'poster' | 'fanart' | 'clearlogo' | 'landscape';
 const PAPELES: PapelCarpeta[] = ['poster', 'fanart', 'clearlogo', 'landscape'];
@@ -69,7 +69,7 @@ function sonIguales(a: string, b: string): boolean {
 
 export function aplicarArteCarpeta(itemId: number): { escritos: string[]; retirados: string[] } {
   const raiz = (db.prepare('SELECT l.path FROM items i JOIN libraries l ON l.id = i.library_id WHERE i.id = ?').get(itemId) as { path: string }).path;
-  if (hayAlguienViendoEn(raiz)) throw new ArteCarpetaError('Alguien está viendo algo: espera a que termine para escribir en la biblioteca');
+  if (seEstaViendo(itemId)) throw new ArteCarpetaError('Alguien está viendo este título ahora mismo: espera a que termine');
   const plan = planArteCarpeta(itemId);
   const dia = new Date().toISOString().slice(0, 10);
   const escritos: string[] = [];

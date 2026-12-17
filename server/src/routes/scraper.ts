@@ -204,7 +204,7 @@ export default async function scraperRoutes(app: FastifyInstance) {
     const edicion = (req.query as { edicion?: string }).edicion?.trim() || null;
     try {
       await asegurarMedidos(id);
-      const plan = planOrganizar(id, { edicion });
+      const plan = planOrganizar(id, edicion ? { edicion } : {});
       return { pasos: plan.pasos.map((p) => ({ tipo: p.tipo, desde: ver(id, p.desde), final: ver(id, p.final) })) };
     } catch (err) {
       return reply.code(err instanceof OrganizarError ? 400 : 500).send({ error: (err as Error).message });
@@ -217,7 +217,7 @@ export default async function scraperRoutes(app: FastifyInstance) {
     if (body.confirmar !== true) return reply.code(400).send({ error: 'Falta la confirmación expresa' });
     try {
       await asegurarMedidos(Number((req.params as { id: string }).id));
-      return aplicarOrganizar(Number((req.params as { id: string }).id), { edicion: body.edicion?.trim() || null });
+      return aplicarOrganizar(Number((req.params as { id: string }).id), body.edicion?.trim() ? { edicion: body.edicion.trim() } : {});
     } catch (err) {
       return reply.code(err instanceof OrganizarError ? 400 : 500).send({ error: (err as Error).message });
     }

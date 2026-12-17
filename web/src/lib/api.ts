@@ -471,6 +471,17 @@ export const api = {
   scraperNuevosAplicar: (items: { itemId: number; tmdbId: number }[]) => post<{ started: boolean }>('/api/scraper/nuevos/aplicar', { items }),
   scraperLotePlan: (ids: number[]) => request<{ planes: { itemId: number; titulo: string; error: string | null; pasos: { tipo: 'fichero' | 'carpeta'; desde: string; final: string }[] }[] }>('/api/scraper/lote/plan?ids=' + ids.join(',')),
   scraperLoteAplicar: (ids: number[], copiarArte: boolean, escribirNfo: boolean) => post<{ started: boolean }>('/api/scraper/lote/aplicar', { ids, copiarArte, escribirNfo, confirmar: true }),
+  gestor: () => request<GestorEstado>('/api/gestor'),
+  gestorLista: (p: { motivo: string; q: string; offset: number }) =>
+    request<GestorLista>('/api/gestor/lista?' + new URLSearchParams({ motivo: p.motivo, q: p.q, offset: String(p.offset) })),
+  gestorRevisar: () => post<{ started: boolean }>('/api/gestor/revisar', {}),
+  gestorGestionar: (activo: boolean) => post<{ ok: boolean }>('/api/gestor/gestionar', { activo }),
+  gestorPlan: (items: GestorEncargo[]) => post<{ planes: GestorPlan[] }>('/api/gestor/plan', { items }),
+  gestorAplicar: (items: GestorEncargo[]) => post<{ started: boolean; total: number }>('/api/gestor/aplicar', { items, confirmar: true }),
+  gestorDescartar: (id: number) => post<{ ok: boolean }>('/api/gestor/descartar/' + id, {}),
+  gestorSustituirPlan: (id: number, tmdb: number | null, comparar: boolean) =>
+    request<{ existe: string | null; plan: PlanSustitucion | null }>(`/api/gestor/sustituir/${id}?tmdb=${tmdb ?? ''}&plan=${comparar ? 1 : 0}`),
+  gestorSustituir: (id: number, tmdb: number | null) => post<{ started: boolean }>('/api/gestor/sustituir/' + id, { confirmar: true, tmdb }),
   scraperNfo: (id: number) => request<{ pasos: { tipo: string; hacia: string; retira: string | null }[] }>('/api/scraper/nfo/' + id),
   scraperNfoAplicar: (id: number) => post<{ escritos: string[]; retirados: number }>('/api/scraper/nfo/' + id, { confirmar: true }),
   scraperEnvioPlan: (ids: number[], destino: string) =>
@@ -1145,3 +1156,22 @@ export const subtitleUrl = (fileId: number, trackId: string) => `/api/play/${fil
 export const subtitlePgsUrl = (fileId: number, trackId: string, ventana: number) => `/api/play/${fileId}/subtitle/${trackId}.sup?v=${ventana}`;
 
 export const extraThumb = (id: number) => `/api/extras/${id}/thumb`;
+
+/** Scraper → Al día. `edicion`: sin decirla se conserva; '' la quita. */
+export type GestorEncargo = { id: number; edicion?: string };
+type GestorProgreso = { corriendo: boolean; hechos: number; total: number; actual: string; terminado: string | null; error: string | null };
+export type GestorEstado = {
+  gestionarNfo: boolean; gestionados: number; total: number; sinIdentificar: number;
+  revision: GestorProgreso & { ultima: string | null };
+  puesta: GestorProgreso & { resultados: { id: number; titulo: string; ok: boolean; movidos: number; nfo: number; error: string | null }[] };
+  sustitucion: { corriendo: boolean; titulo: string; fase: string; bytesHechos: number; bytesTotal: number; resultado: { ok: boolean; texto: string; itemId: number | null } | null };
+};
+export type GestorFila = {
+  id: number; titulo: string; anio: number | null; kind: 'movie' | 'show'; biblioteca: string; edicion: string | null; arte_actualizado: string | null;
+  motivos: string[]; actual: string | null; nuevo: string | null; nfo: string[]; error: string | null;
+  sugerencia: { edicion: string | null; confianza: 'alta' | 'probable' | 'dudosa'; diferencia: number; oficial: number; motivo: string } | null;
+};
+export type GestorLista = { total: number; ids: number[]; cuenta: Record<string, number>; items: GestorFila[] };
+export type GestorPlan = { id: number; titulo: string; pasos: { tipo: string; desde: string; final: string }[]; nfo: { fichero: string; cambios: string[] }[]; avisos: string[] };
+type VersionVideo = { titulo: string; ruta: string; bytes: number; ancho: number | null; alto: number | null; codec: string | null; hdr: string | null; minutos: number | null; audios: { codec: string | null; idioma: string | null; canales?: number | null }[]; subs: { codec: string | null; idioma: string | null }[] };
+export type PlanSustitucion = { vieja: VersionVideo; nueva: VersionVideo; avisos: string[]; apartado: string; libre: number | null };

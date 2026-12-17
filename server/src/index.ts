@@ -19,6 +19,8 @@ import descargaRoutes from './routes/descargas.ts';
 import enrichRoutes from './routes/enrich.ts';
 import identificarRoutes from './routes/identificar.ts';
 import scraperRoutes from './routes/scraper.ts';
+import gestorRoutes from './routes/gestor.ts';
+import { revisar } from './scanner/gestor.ts';
 import servicioRoutes from './routes/servicio.ts';
 import { identificarPendientes } from './scanner/identificar.ts';
 import libraryRoutes from './routes/library.ts';
@@ -464,7 +466,9 @@ setInterval(limpiarSesiones, 24 * 60 * 60_000).unref();
  * .nfo viejo hasta reproducirlo, y sin duracion no hay barra ni «Seguir viendo». Ver media/medir-pendientes.ts.
  */
 function medirTrasEscanear() {
-  void medirPendientes({ soloBiblioteca: true }).catch((e) => console.error('[medir]', (e as Error).message));
+  void medirPendientes({ soloBiblioteca: true }).catch((e) => console.error('[medir]', (e as Error).message))
+    // Ya medido, se ve que nombres y .nfo se han quedado viejos (Scraper -> Al dia). Solo lee la biblioteca.
+    .then(() => (config.gestionarNfo ? revisar() : undefined)).catch((e) => console.error('[gestor]', (e as Error).message));
 }
 
 let escaneando = false;
@@ -616,6 +620,7 @@ await app.register(preferenceRoutes);
 await app.register(enrichRoutes);
 await app.register(identificarRoutes);
 await app.register(scraperRoutes);
+await app.register(gestorRoutes);
 await app.register(servicioRoutes);
 await app.register(subtitleRoutes);
 await app.register(novedadesRoutes);

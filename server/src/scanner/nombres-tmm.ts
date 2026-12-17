@@ -40,10 +40,11 @@ export function formatoDeVideo(width: number | null | undefined, height: number 
   const w = width ?? 0;
   const h = height ?? 0;
   if (!w && !h) return null;
-  if (w >= 3000) return '2160p';
-  if (w >= 2400) return '1440p';
-  if (w >= 1800) return '1080p';
-  if (w >= 1200) return '720p';
+  // El alto cuenta cuando la imagen no es panoramica: 1440x1080 es un 1080p en 4:3 y 2880x2160 un 2160p.
+  if (w >= 3000 || h >= 1800) return '2160p';
+  if (w >= 2400 || h >= 1250) return '1440p';
+  if (w >= 1800 || h >= 900) return '1080p';
+  if (w >= 1200 || h >= 650) return '720p';
   if (h >= 540) return '576p';
   if (h >= 400) return '480p';
   return '360p';
