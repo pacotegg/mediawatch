@@ -7,6 +7,8 @@ import Home from './pages/Home.tsx';
 import Library from './pages/Library.tsx';
 import Login from './pages/Login.tsx';
 import { api } from './lib/api.ts';
+import PedirPin from './components/PedirPin.tsx';
+import { EN_MWSCRAPER } from './lib/mwscraper.ts';
 import { usePreferences, useReducirMovimiento } from './lib/preferences.tsx';
 
 /*
@@ -95,6 +97,20 @@ export default function App() {
   }
   if (isError || !user) return <Login />;
 
+  // La app MWScraper es esta misma web enseñando solo el Scraper, con las pestañas abajo.
+  if (EN_MWSCRAPER) {
+    return (
+      <MotionConfig reducedMotion={prefs.interface.reduceMotion ? 'always' : 'user'}>
+        <div className="min-h-dvh bg-ink-950">
+          <ErrorBoundary>
+            <Suspense fallback={<div className="grid min-h-dvh place-items-center text-mist-600">Cargando…</div>}><Scraper /></Suspense>
+          </ErrorBoundary>
+          <PedirPin />
+        </div>
+      </MotionConfig>
+    );
+  }
+
   const isPlayer = location.pathname.startsWith('/ver/');
   /*
    * En la ventana de vídeo del cliente de escritorio la imagen la pinta mpv POR DETRÁS de la web, así que
@@ -106,6 +122,7 @@ export default function App() {
     <MotionConfig reducedMotion={prefs.interface.reduceMotion ? 'always' : 'user'}>
       <div className={`min-h-screen min-h-dvh ${enVideoEscritorio ? '' : 'bg-ink-950'}`}>
         {!isPlayer && <div className="grain" aria-hidden />}
+        <PedirPin />
         {!isPlayer && (
           <>
             <Sidebar collapsed={collapsed} onToggle={toggle} />

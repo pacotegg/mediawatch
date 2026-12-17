@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "TvWatch"
 include(":app")
+include(":scraper")

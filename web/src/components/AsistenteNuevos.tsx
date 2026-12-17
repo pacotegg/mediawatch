@@ -10,6 +10,7 @@ import {
   type EstadoEnvio,
 } from '../lib/api.ts';
 import SustituirVersion from './SustituirVersion.tsx';
+import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
 import SelectorDeArte from './SelectorDeArte.tsx';
 
 /*
@@ -140,6 +141,8 @@ export default function AsistenteNuevos() {
   const [copiarArte, setCopiarArte] = useState(true);
   const [escribirNfo, setEscribirNfo] = useState(true);
   const [enviarDestino, setEnviarDestino] = useState(true);
+  // En el móvil no caben junto al botón: se abren al pedirlos.
+  const [verOpciones, setVerOpciones] = useState(false);
 
   // Selección de ítems y propuestas
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
@@ -837,7 +840,7 @@ export default function AsistenteNuevos() {
       {items.length > 0 && (
         <aside
           aria-label="Panel de acciones del scraper"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl p-4 transition-all"
+          className={`fixed ${EN_MWSCRAPER ? 'bottom-[4.5rem]' : 'bottom-6'} left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl p-4 transition-all`}
         >
           {fasePipeline !== 'inactivo' && fasePipeline !== 'exito' && fasePipeline !== 'error' ? (
             <div className="space-y-2">
@@ -883,12 +886,12 @@ export default function AsistenteNuevos() {
                     {elegidosParaProcesar.filter((i) => i.kind === 'show').length} series)
                   </span>
                 </div>
-                <div className="text-[11.5px] text-mist-400 flex items-center gap-3 mt-0.5">
+                <div className="text-[11.5px] text-mist-400 flex flex-wrap items-center gap-x-3 mt-0.5">
                   {enviarDestino ? (
                     <>
-                      <span>Destino: Películas → <b>E:\Peliculas</b></span>
-                      <span>·</span>
-                      <span>Series → <b>E:\Series</b></span>
+                      {(['movie', 'show'] as const).filter((k) => elegidosParaProcesar.some((i) => i.kind === k)).map((k) => (
+                        <span key={k} className="break-all">→ <b>{destinosData?.find((d) => d.kind === k)?.path ?? 'sin biblioteca de destino'}</b></span>
+                      ))}
                     </>
                   ) : (
                     <span className="text-amber-300/90 font-medium">
@@ -899,7 +902,10 @@ export default function AsistenteNuevos() {
               </div>
 
               {/* Toggles de opciones rápidas */}
-              <div className="hidden md:flex items-center gap-4 text-[12px] text-mist-300">
+              <button onClick={() => setVerOpciones((v) => !v)} aria-expanded={verOpciones} className="md:hidden h-10 text-[12.5px] text-accent">
+                Opciones {verOpciones ? '▾' : '▸'}
+              </button>
+              <div className={`${verOpciones ? 'grid grid-cols-2 w-full' : 'hidden'} md:flex md:w-auto items-center gap-4 text-[12px] text-mist-300`}>
                 <label className="flex items-center gap-2 cursor-pointer hover:text-white">
                   <Casilla marcada={organizarNombres} onChange={setOrganizarNombres} />
                   <span>Renombrar tMM</span>
@@ -912,7 +918,7 @@ export default function AsistenteNuevos() {
                   <Casilla marcada={copiarArte} onChange={setCopiarArte} />
                   <span>Arte en carpeta</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white border-l border-white/10 pl-3">
+                <label className="flex items-center gap-2 cursor-pointer hover:text-white md:border-l border-white/10 md:pl-3">
                   <Casilla marcada={enviarDestino} onChange={setEnviarDestino} />
                   <span className={enviarDestino ? 'text-accent font-medium' : 'text-mist-400'}>Mover a destino</span>
                 </label>

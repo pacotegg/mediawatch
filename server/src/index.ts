@@ -20,6 +20,7 @@ import enrichRoutes from './routes/enrich.ts';
 import identificarRoutes from './routes/identificar.ts';
 import scraperRoutes from './routes/scraper.ts';
 import gestorRoutes from './routes/gestor.ts';
+import movilRoutes, { exigirPinFuera } from './routes/movil.ts';
 import { revisar } from './scanner/gestor.ts';
 import servicioRoutes from './routes/servicio.ts';
 import { identificarPendientes } from './scanner/identificar.ts';
@@ -331,6 +332,7 @@ app.addHook('onError', async (req, _reply, err) => {
 app.addHook('preHandler', async (req) => {
   if (req.body === undefined && (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH')) req.body = {};
 });
+exigirPinFuera(app);
 
 /*
  * Un fallo interno no cuenta su mensaje a quien lo provoca: salía «ENOENT: no such file or directory, open 'E:\...'»
@@ -621,6 +623,7 @@ await app.register(enrichRoutes);
 await app.register(identificarRoutes);
 await app.register(scraperRoutes);
 await app.register(gestorRoutes);
+await app.register(movilRoutes);
 await app.register(servicioRoutes);
 await app.register(subtitleRoutes);
 await app.register(novedadesRoutes);
@@ -749,7 +752,8 @@ arrancarVigilante({
  * abrirse y, si es más nueva que la suya, avisa y lleva a instalar.html.
  * Abierta: también se pregunta desde la pantalla de entrada.
  */
-app.get('/api/app/version', async () => ultimaVersionApp() ?? { version: null, novedades: [] });
+app.get('/api/app/version', async (req) =>
+  ((req.query as { app?: string }).app === 'mwscraper' ? ultimaVersionApp('MWScraper', 'CHANGELOG-MWSCRAPER.md') : ultimaVersionApp()) ?? { version: null, novedades: [] });
 
 app.get('/api/stats', async () => {
   return db

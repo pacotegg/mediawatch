@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Una ficha de película con su «al día» marcado. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:strokeColor="#F0A54A" android:strokeWidth="4.5" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M66,50 V36 a4,4 0 0 0 -4,-4 H38 a4,4 0 0 0 -4,4 V70 a4,4 0 0 0 4,4 H48" />
+  <path android:strokeColor="#F0A54A" android:strokeWidth="4.5" android:strokeLineCap="round" android:pathData="M42,43 H58 M42,52 H53" />
+  <path android:strokeColor="#F5F6FA" android:strokeWidth="5.5" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M54,67 L61,74 L75,59" />
+</vector>

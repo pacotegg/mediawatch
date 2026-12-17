@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Field, Panel, TextInput } from './Controls.tsx';
+import { Button, Panel, TextInput } from './Controls.tsx';
 import Identificacion from './Identificacion.tsx';
 import { api } from '../lib/api.ts';
 
@@ -26,12 +26,17 @@ export default function AjustesScraper() {
           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${estado?.configured ? 'bg-emerald-400 shadow-[0_0_10px_rgb(52_211_153/0.8)]' : 'bg-red-400 shadow-[0_0_10px_rgb(248_113_113/0.8)]'}`} />
           <span className="font-medium">{estado?.configured ? 'TMDb configurado' : 'Falta la clave de TMDb: sin ella el scraper no puede buscar'}</span>
         </div>
-        <Field label={estado?.configured ? 'Cambiar la clave de API de TMDb' : 'Clave de API de TMDb'} hint="Gratuita en themoviedb.org. Solo se usa cuando escrapeas; no se muestra ni se registra en ningún sitio.">
-          <div className="flex gap-2">
-            <TextInput value={clave} onChange={setClave} placeholder="Pega aquí la clave" type="password" className="w-64" />
+        {/* No usa Field: en un móvil el campo y el botón no caben al lado del texto. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+          <div className="min-w-0">
+            <div className="text-[13.5px]">{estado?.configured ? 'Cambiar la clave de API de TMDb' : 'Clave de API de TMDb'}</div>
+            <div className="mt-0.5 text-[12px] leading-relaxed text-mist-600">Gratuita en themoviedb.org. Solo se usa cuando escrapeas; no se muestra ni se registra en ningún sitio.</div>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <TextInput value={clave} onChange={setClave} placeholder="Pega aquí la clave" type="password" className="min-w-0 flex-1 sm:w-64" />
             <Button onClick={() => guardar.mutate()} disabled={!clave.trim() || guardar.isPending}>Guardar</Button>
           </div>
-        </Field>
+        </div>
         {mensaje && <p className="text-[13px] text-mist-400">{mensaje}</p>}
         <p className="text-[11.5px] leading-relaxed text-mist-600">
           Este producto usa la API de TMDb pero no está avalado ni certificado por TMDb.

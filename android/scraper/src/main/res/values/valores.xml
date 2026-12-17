@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="fondo">#FF08080B</color>
+  <color name="realce">#FFF0A54A</color>
+  <style name="Tema" parent="android:Theme.Material.NoActionBar">
+    <item name="android:colorPrimary">@color/fondo</item>
+    <item name="android:colorAccent">@color/realce</item>
+    <item name="android:windowBackground">@color/fondo</item>
+    <item name="android:statusBarColor">@color/fondo</item>
+    <item name="android:navigationBarColor">@color/fondo</item>
+  </style>
+</resources>

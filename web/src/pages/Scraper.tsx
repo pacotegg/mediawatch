@@ -6,6 +6,8 @@ import EditorDatos from '../components/EditorDatos.tsx';
 import AsistenteNuevos from '../components/AsistenteNuevos.tsx';
 import EnviarTitulos from '../components/EnviarTitulos.tsx';
 import MezclaFuentes from '../components/MezclaFuentes.tsx';
+import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
+import CabeceraMovil from '../components/CabeceraMovil.tsx';
 import AlDia from '../components/AlDia.tsx';
 import FuentesScraper from '../components/FuentesScraper.tsx';
 import AjustesScraper from '../components/AjustesScraper.tsx';
@@ -1304,18 +1306,49 @@ export default function Scraper() {
   const detalle = useRef<HTMLDivElement>(null);
   const { data: nuevos } = useQuery({ queryKey: ['scraper-nuevos'], queryFn: api.scraperNuevos, enabled: yo?.is_admin === 1 });
 
+  // El botón Atrás del móvil: primero cierra la ficha, luego vuelve a la primera pestaña y al final sale de la app.
+  useEffect(() => {
+    if (!EN_MWSCRAPER) return;
+    (window as unknown as { mwAtras?: () => boolean }).mwAtras = () => {
+      if (modo === 'biblioteca' && id !== null) { setId(null); return true; }
+      if (modo !== 'asistente') { setModo('asistente'); return true; }
+      return false;
+    };
+  }, [modo, id]);
+
   if (yo && yo.is_admin !== 1) {
     return (
       <div className="mx-auto max-w-3xl px-4 page-pt text-center">
+        {EN_MWSCRAPER && <CabeceraMovil titulo="MWScraper" usuario={yo} />}
         <p className="text-[14px] text-mist-400">Solo un administrador de MediaWatch tiene acceso a las herramientas del Scraper.</p>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-[98rem] px-4 page-pt page-pb sm:px-8">
+    <div className={`mx-auto max-w-[98rem] ${EN_MWSCRAPER ? 'px-3 pt-16 pb-28' : 'px-4 page-pt page-pb sm:px-8'}`}>
+      {EN_MWSCRAPER && (
+        <>
+          <CabeceraMovil titulo={modo === 'biblioteca' && id !== null ? 'Ficha' : MODOS.find(([k]) => k === modo)![1]} usuario={yo} alVolver={modo === 'biblioteca' && id !== null ? () => setId(null) : undefined} />
+          <nav aria-label="Secciones" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-white/8 bg-ink-950/95 backdrop-blur-xl">
+            {MODOS.map(([k, e, iconD]) => (
+              <button
+                key={k}
+                type="button"
+                aria-current={modo === k ? 'page' : undefined}
+                onClick={() => { if (modo === k) setId(null); setModo(k); window.scrollTo(0, 0); }}
+                className={`relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${modo === k ? 'text-accent' : 'text-mist-400'}`}
+              >
+                <svg viewBox={k === 'asistente' ? '0 0 24 24' : '0 0 16 16'} className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={k === 'asistente' ? 2 : 1.4} aria-hidden="true"><path d={iconD} strokeLinecap="round" strokeLinejoin="round" /></svg>
+                {k === 'asistente' ? 'Añadir' : e}
+                {k === 'asistente' && nuevos?.pendientes ? <span className="absolute top-2 left-1/2 ml-2 rounded-full bg-accent px-1.5 text-[10px] font-bold text-ink-950 tabular-nums">{nuevos.pendientes}</span> : null}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
       {/* Cabecera general de administración */}
-      <header className="mb-7 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-white/6 pb-6">
+      <header className={EN_MWSCRAPER ? 'hidden' : 'mb-7 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-white/6 pb-6'}>
         <div>
           <div className="text-[11px] font-bold tracking-[0.2em] text-accent uppercase">
             ADMINISTRACIÓN · CATÁLOGO & METADATOS
@@ -1365,19 +1398,20 @@ export default function Scraper() {
 
       {/* Vista de biblioteca a dos columnas */}
       <div className={modo === 'biblioteca' ? 'grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]' : 'hidden'}>
-        <div className="lg:sticky lg:top-4 lg:self-start">
+        <div className={`lg:sticky lg:top-4 lg:self-start ${EN_MWSCRAPER && id !== null ? 'hidden lg:block' : ''}`}>
           <Lista
             seleccion={id}
             onSelect={(f) => {
               setId(f.id);
-              if (!window.matchMedia('(min-width: 1024px)').matches) {
+              if (EN_MWSCRAPER) window.scrollTo(0, 0);
+              else if (!window.matchMedia('(min-width: 1024px)').matches) {
                 setTimeout(() => detalle.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
               }
             }}
           />
         </div>
 
-        <div ref={detalle} className="glass min-h-64 overflow-hidden rounded-[var(--radius-panel)] shadow-[var(--shadow-3)]">
+        <div ref={detalle} className={`glass min-h-64 overflow-hidden rounded-[var(--radius-panel)] shadow-[var(--shadow-3)] ${EN_MWSCRAPER && id === null ? 'hidden lg:block' : ''}`}>
           {id ? (
             <Ficha id={id} />
           ) : (

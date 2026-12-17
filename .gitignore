@@ -9,6 +9,7 @@ data/
 tv/dist/
 tv/*.wgt
 android/app/build/
+android/scraper/build/
 android/.gradle/
 android/.kotlin/
 android/local.properties

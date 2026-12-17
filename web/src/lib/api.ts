@@ -192,9 +192,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin', ...init, headers: cabeceras });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
+    // Fuera de casa, lo que toca los discos pide el PIN: se pregunta y se repite la misma petición con él.
+    if (res.status === 403 && body.pin === true && typeof init?.body === 'string') return conPin<T>(path, init, body.error);
     throw Object.assign(new Error(body.error ?? 'Error de red'), { status: res.status });
   }
-  return res.json() as Promise<T>;
+  const datos = (await res.json()) as T;
+  // La app del móvil se queda pendiente de lo que se acaba de lanzar, para avisar aunque se cierre.
+  if ((datos as { started?: boolean } | null)?.started === true && path.includes('/api/')) enApp()?.trabajo();
+  return datos;
+}
+
+/** Puente de la app MWScraper (Android); fuera de ella no existe. */
+export const enApp = () => (window as unknown as { MWApp?: { trabajo(): void; opciones(): void; sesion(): void } }).MWApp;
+
+/** Quien pregunta el PIN (`PedirPin`). Recibe el motivo y devuelve lo escrito, o null si se cancela. */
+let preguntarPin: ((motivo: string) => Promise<string | null>) | null = null;
+export const alPedirPin = (f: typeof preguntarPin) => { preguntarPin = f; };
+/** Se recuerda unos minutos, solo en memoria: enviar una película son varias operaciones seguidas. */
+let pinReciente: { pin: string; hasta: number } | null = null;
+
+async function conPin<T>(path: string, init: RequestInit, motivo: string): Promise<T> {
+  const cuerpo = JSON.parse(init.body as string) as { pin?: string };
+  let pin = cuerpo.pin === undefined && pinReciente && Date.now() < pinReciente.hasta ? pinReciente.pin : null;
+  if (pin === null) {
+    pinReciente = null;
+    pin = preguntarPin ? await preguntarPin(motivo) : null;
+    if (!pin) throw Object.assign(new Error('Cancelado: fuera de casa hace falta el PIN'), { status: 403 });
+  }
+  const r = await request<T>(path, { ...init, body: JSON.stringify({ ...cuerpo, pin }) });
+  pinReciente = { pin: pinReciente?.pin ?? pin, hasta: Date.now() + 10 * 60_000 };
+  return r;
 }
 
 const post = <T,>(path: string, body?: unknown) =>
@@ -633,10 +660,11 @@ export const api = {
    * el servidor lo recibe como un Buffer y decide el formato por los primeros
    * bytes, no por lo que diga aquí el navegador.
    */
-  subirArte: (itemId: number, papel: PapelArte, fichero: File) =>
+  // Se lee antes de mandarla: dentro de la app de Android el fichero elegido no se puede enviar directamente («Failed to fetch»).
+  subirArte: async (itemId: number, papel: PapelArte, fichero: File) =>
     request<{ papel: PapelArte; ruta: string }>(
       `/api/enrich/arte/subir?itemId=${itemId}&papel=${papel}`,
-      { method: 'POST', headers: { 'Content-Type': fichero.type || 'image/jpeg' }, body: fichero },
+      { method: 'POST', headers: { 'Content-Type': fichero.type || 'image/jpeg' }, body: await fichero.arrayBuffer() },
     ),
   /** Las imágenes que hay en data/arte-entrada, para elegir sin subir nada. */
   buzonArte: () => request<{ carpeta: string; imagenes: { nombre: string; bytes: number }[] }>('/api/enrich/arte/buzon'),

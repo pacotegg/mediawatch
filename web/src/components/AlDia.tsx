@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Casilla, TextInput } from './Controls.tsx';
+import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
 import { api, img, type GestorEncargo, type GestorFila } from '../lib/api.ts';
 
 /*
@@ -161,7 +162,7 @@ export default function AlDia() {
       </div>
 
       {ids.length > 0 && (
-        <div className="glass sticky top-16 z-10 flex flex-wrap items-center gap-3 rounded-2xl p-3 text-[13px] shadow-[var(--shadow-2)]">
+        <div className={`glass sticky ${EN_MWSCRAPER ? 'top-14' : 'top-16'} z-10 flex flex-wrap items-center gap-3 rounded-2xl p-3 text-[13px] shadow-[var(--shadow-2)]`}>
           <button type="button" className="rounded-full bg-white/8 px-3.5 py-1.5 font-semibold text-mist-200 hover:bg-white/14" onClick={() => cambiarMarcas((m) => ids.forEach((i) => (todosMarcados ? m.delete(i) : m.add(i))))}>
             {todosMarcados ? 'Desmarcar' : 'Marcar'} {ids.length === 1 ? 'el que sale' : `los ${ids.length.toLocaleString('es')} que salen`}
           </button>

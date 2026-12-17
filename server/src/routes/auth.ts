@@ -248,6 +248,26 @@ function barrerEmparejados() {
 }
 setInterval(barrerEmparejados, 5 * 60_000).unref();
 
+/**
+ * El PIN que confirma una operacion delicada desde fuera de casa (`pin` en el cuerpo). Devuelve por que no vale, o null.
+ * Comparte el freno a la fuerza bruta con el inicio de sesion; no mandarlo no cuenta como fallo.
+ */
+export function pinDeConfirmacion(req: FastifyRequest): { codigo: number; error: string } | null {
+  const user = currentUser(req);
+  if (!user) return { codigo: 401, error: 'No autenticado' };
+  const espera = frenado(req.ip);
+  if (espera > 0) return { codigo: 429, error: `Demasiados intentos. Prueba dentro de ${Math.ceil(espera / 60)} min.` };
+  const pin = (req.body as { pin?: unknown } | null)?.pin;
+  if (typeof pin !== 'string' || pin === '') return { codigo: 403, error: 'Fuera de casa hace falta tu PIN para tocar los discos' };
+  const fila = db.prepare('SELECT pin FROM users WHERE id = ?').get(user.id) as { pin: string | null } | undefined;
+  if (!fila?.pin || !verifyPin(pin, fila.pin)) {
+    apuntarFallo(req.ip);
+    return { codigo: 403, error: 'PIN incorrecto' };
+  }
+  olvidarFallos(req.ip);
+  return null;
+}
+
 export default async function authRoutes(app: FastifyInstance) {
   app.get('/api/auth/dispositivos', async (req) => {
     const user = requireUser(req);

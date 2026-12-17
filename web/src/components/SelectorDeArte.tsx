@@ -1,3 +1,4 @@
+import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, img as imgs, type ImagenDisponible, type PapelArte } from '../lib/api.ts';
@@ -57,7 +58,7 @@ export default function SelectorDeArte({
 
   const busqueda = useMutation({
     mutationFn: () => api.enrichSearch(consulta.trim(), kind, anio),
-    onError: (e: Error) => setAviso(e.message),
+    onError: (e: Error) => setAviso(`No se pudo: ${e.message}`),
   });
 
   const { data: imagenes, isLoading } = useQuery({
@@ -84,7 +85,7 @@ export default function SelectorDeArte({
       setAviso(url ? `${etiquetaPapel}: imagen actualizada con éxito.` : `${etiquetaPapel}: restaurada la imagen original del disco.`);
       refrescarFicha();
     },
-    onError: (e: Error) => setAviso(e.message),
+    onError: (e: Error) => setAviso(`No se pudo: ${e.message}`),
   });
 
   const subir = useMutation({
@@ -94,7 +95,7 @@ export default function SelectorDeArte({
       setAviso(`${etiquetaPapel}: imagen personalizada aplicada.`);
       refrescarFicha();
     },
-    onError: (e: Error) => setAviso(e.message),
+    onError: (e: Error) => setAviso(`No se pudo: ${e.message}`),
   });
 
   const { data: buzon } = useQuery({ queryKey: ['buzon-arte'], queryFn: () => api.buzonArte(), retry: false });
@@ -104,7 +105,7 @@ export default function SelectorDeArte({
       setAviso(`${etiquetaPapel}: imagen aplicada desde el buzón.`);
       refrescarFicha();
     },
-    onError: (e: Error) => setAviso(e.message),
+    onError: (e: Error) => setAviso(`No se pudo: ${e.message}`),
   });
 
   const lista: ImagenDisponible[] = imagenes?.[papel] ?? [];
@@ -186,9 +187,9 @@ export default function SelectorDeArte({
       </div>
 
       {aviso && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-4 py-2.5 text-[12.5px] text-emerald-300 ring-1 ring-emerald-500/20">
-          <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M3.5 8.5l3 3 6-6" strokeLinecap="round" strokeLinejoin="round" />
+        <div className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-[12.5px] ring-1 ${aviso.startsWith('No se pudo') ? 'bg-red-500/10 text-red-300 ring-red-500/20' : 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/20'}`}>
+          <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d={aviso.startsWith('No se pudo') ? 'M4 4l8 8M12 4l-8 8' : 'M3.5 8.5l3 3 6-6'} strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span>{aviso}</span>
         </div>
@@ -202,6 +203,7 @@ export default function SelectorDeArte({
               src={imgs[papel === 'clearlogo' ? 'logo' : papel](itemId, 700, version)}
               alt=""
               className={`h-full w-full ${contiene ? 'object-contain p-1.5' : 'object-cover'}`}
+              onLoad={(e) => (e.currentTarget.style.opacity = '1')}
               onError={(e) => (e.currentTarget.style.opacity = '0')}
             />
           </div>
@@ -338,7 +340,7 @@ export default function SelectorDeArte({
 
       {/* Barra de acción flotante (dock inferior) cuando hay candidata elegida */}
       {previa && (
-        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 w-full max-w-xl -translate-x-1/2 px-4">
+        <div className={`pointer-events-none fixed ${EN_MWSCRAPER ? 'bottom-20' : 'bottom-6'} left-1/2 z-50 w-full max-w-xl -translate-x-1/2 px-4`}>
           <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-full bg-ink-900/95 p-2 pl-3 shadow-[0_20px_45px_-8px_rgba(0,0,0,0.9),0_0_24px_rgba(240,165,74,0.25)] ring-1 ring-white/15 backdrop-blur-2xl">
             <div className="flex min-w-0 items-center gap-3">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full ring-1 ring-accent">
