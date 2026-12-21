@@ -171,11 +171,16 @@ function Diagnostico([string]$momento) {
 }
 
 # Nombres de los procesos de los que cuelga $id, de padre en padre (hasta 12 niveles).
+# Windows reutiliza los PID: un padre creado DESPUES que el hijo es otro proceso con el mismo numero, y ahi se corta.
+# Sin esto, el 21/12/2026 se relanzo el servidor 130 veces, una por minuto.
 function Get-Antecesores([int]$id) {
   $nombres = @()
+  $creadoHijo = $null
   for ($i = 0; $i -lt 12 -and $id -gt 0; $i++) {
     $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
     if (-not $p) { break }
+    if ($creadoHijo -and $p.CreationDate -gt $creadoHijo) { break }
+    $creadoHijo = $p.CreationDate
     $padre = [int]$p.ParentProcessId
     if ($i -gt 0) { $nombres += [string]$p.Name }
     if ($padre -eq $id) { break }
