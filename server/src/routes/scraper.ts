@@ -42,8 +42,8 @@ function carpetaOrganizada(f: { kind: string; title: string; year: number | null
   const real = basename(f.folder);
   if (f.kind === 'show') return real === carpetaDeSerie(f.title, f.year);
   if (real === carpetaDePelicula({ titulo: f.title, anio: f.year })) return true;
-  // Con edicion: «Titulo - Extended Edition (1986)»
-  const m = real.match(/^.*? - (.+?) \(\d{4}\)$/);
+  // Con edicion: «Titulo (1986) {edition-Extended Edition}» (el nombre antiguo «Titulo - Extended Edition (1986)» cuenta como sin organizar)
+  const m = real.match(/\(\d{4}\) \{edition-(.+?)\}$/i);
   return Boolean(m && real === carpetaDePelicula({ titulo: f.title, anio: f.year, edicion: m[1] }));
 }
 

@@ -23,7 +23,7 @@ const malP: [string, string][] = [];
 for (const p of pelis) {
   const real = basename(p.folder);
   // La edicion no se guarda aparte: si el nombre real la lleva («Titulo - Extended Edition (1986)») se saca de ahi.
-  const m = real.match(/^.*? - (.+?) \(\d{4}\)$/);
+  const m = real.match(/\(\d{4}\) \{edition-(.+?)\}$/i);
   const conEdicion = m ? carpetaDePelicula({ titulo: p.title, anio: p.year, edicion: m[1] }) : null;
   const esperado = carpetaDePelicula({ titulo: p.title, anio: p.year });
   if (real === esperado || real === conEdicion) okP++;

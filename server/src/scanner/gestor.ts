@@ -73,7 +73,7 @@ async function tituloInterno(f: Video): Promise<string> {
 /** En que se distinguen dos nombres de pelicula: la cola tras «(1986)» lleva la resolucion y el audio. */
 function diferencias(viejo: string, nuevo: string): Motivo[] {
   if (mismoNombre(viejo, nuevo)) return [];
-  const partir = (n: string) => { const m = n.match(/^(.*\(\d{4}\))\s*(\S*)\s*(.*)$/); return m ? { base: m[1], formato: m[2], audio: m[3] } : null; };
+  const partir = (n: string) => { const m = n.match(/^(.*\(\d{4}\)(?: \{edition-[^}]*\})?)\s*(\S*)\s*(.*)$/); return m ? { base: m[1], formato: m[2], audio: m[3] } : null; };
   const v = partir(viejo);
   const n = partir(nuevo);
   if (!v || !n || !v.formato) return ['nombre'];

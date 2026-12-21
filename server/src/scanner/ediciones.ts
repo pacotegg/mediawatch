@@ -40,6 +40,8 @@ export function edicionEnTexto(texto: string | null | undefined): string | null 
  * cambiarlo renombraria carpetas para nada). Un guion del propio titulo no es una edicion («John Williams - The Berlin Concert»).
  */
 export function edicionDeNombre(nombre: string, titulo: string): string | null {
+  const plex = nombre.match(/\(\d{4}\) \{edition-(.+?)\}/i); // formato de Plex, el vigente desde el 18/12/2026
+  if (plex) return plex[1].trim();
   const m = nombre.match(/^(.+) - (.+?) \(\d{4}\)/);
   if (!m) return null;
   const edicion = m[2].trim();

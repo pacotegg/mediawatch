@@ -1,7 +1,7 @@
 /* Nombres «como tMM»: los casos son nombres REALES de la biblioteca (medidos el 20/10/2026). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carpetaDePelicula, carpetaDeSerie, carpetaDeTemporada, codecDeAudio, ficheroDeEpisodio, ficheroDePelicula, formatoDeVideo, limpiarParaDisco } from '../src/scanner/nombres-tmm.ts';
+import { carpetaDePelicula, carpetaDeSerie, carpetaDeTemporada, codecDeAudio, ficheroDeEpisodio, ficheroDePelicula, formatoDeVideo, limpiarParaDisco, etiquetaDeEdicion } from '../src/scanner/nombres-tmm.ts';
 
 test('los caracteres que Windows no admite se cambian por otros parecidos, como hacia tMM', () => {
   assert.equal(carpetaDePelicula({ titulo: '11:14 - Destino fatal', anio: 2003 }), '11∶14 - Destino fatal (2003)');
@@ -12,9 +12,12 @@ test('los caracteres que Windows no admite se cambian por otros parecidos, como 
   assert.equal(limpiarParaDisco('Fin.   '), 'Fin.');
 });
 
-test('la edicion va entre el titulo y el ano', () => {
-  assert.equal(carpetaDePelicula({ titulo: 'Blade Runner', anio: 1982, edicion: 'Final Edition' }), 'Blade Runner - Final Edition (1982)');
-  assert.equal(carpetaDePelicula({ titulo: 'Arma letal', anio: 1987, edicion: 'Extended Edition' }), 'Arma letal - Extended Edition (1987)');
+test('la edicion va DESPUES del ano, con la sintaxis de Plex (18/12/2026: con la edicion en el titulo Plex dejaba la pelicula sin identificar)', () => {
+  assert.equal(carpetaDePelicula({ titulo: 'Blade Runner', anio: 1982, edicion: 'Final Edition' }), 'Blade Runner (1982) {edition-Final Edition}');
+  assert.equal(carpetaDePelicula({ titulo: 'Troya', anio: 2004, edicion: 'Directorˈs Cut' }), "Troya (2004) {edition-Director's Cut}", 'el apostrofo raro de tMM pasa a normal');
+  assert.equal(ficheroDePelicula({ titulo: 'Troya', anio: 2004, edicion: "Director's Cut", formato: '2160p', audio: 'AC3' }), "Troya (2004) {edition-Director's Cut} 2160p AC3");
+  assert.equal(carpetaDePelicula({ titulo: 'Troya', anio: 2004, edicion: '' }), 'Troya (2004)');
+  assert.equal(etiquetaDeEdicion('x'.repeat(40)).length, ' {edition-}'.length + 32, 'Plex admite 32 caracteres');
 });
 
 test('fichero de pelicula: titulo (ano) formato audio', () => {

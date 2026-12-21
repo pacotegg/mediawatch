@@ -96,6 +96,7 @@ after(() => { try { db.close(); } catch { /* ya cerrada */ } rmSync(base, { recu
 test('la edicion sale del nombre, y un guion del titulo no es una edicion', () => {
   assert.equal(edicionDeNombre('Aliens∶ El regreso - Extended Edition (1986) 2160p EAC3', 'Aliens: El regreso'), 'Extended Edition');
   assert.equal(edicionDeNombre('Troya - Directorˈs Cut (2004)', 'Troya'), 'Directorˈs Cut');
+  assert.equal(edicionDeNombre("Troya (2004) {edition-Director's Cut} 2160p AC3", 'Troya'), "Director's Cut", 'formato de Plex');
   assert.equal(edicionDeNombre('John Williams - The Berlin Concert (2022)', 'John Williams - The Berlin Concert'), null);
   assert.equal(edicionDeNombre('Aliens (1986)', 'Aliens'), null);
 });
@@ -130,7 +131,7 @@ test('renombrar en lote conserva la edicion', async () => {
   medir(t, { w: 3840, h: 2160, v: 'hevc', audios: [['eac3', 'spa', 6]] });
   const [r] = await ejecutarLote([t], { copiarArte: false });
   assert.equal(r.ok, true, r.error);
-  assert.ok(existsSync(join(pelis, 'Troya - Directorˈs Cut (2004)', 'Troya - Directorˈs Cut (2004) 2160p EAC3.mkv')));
+  assert.ok(existsSync(join(pelis, "Troya (2004) {edition-Director's Cut}", "Troya (2004) {edition-Director's Cut} 2160p EAC3.mkv")));
 });
 
 test('revisar: lista lo viejo con su motivo y deja fuera lo que esta al dia', async () => {
@@ -163,8 +164,8 @@ test('aceptar la edicion la pone en la carpeta, el fichero y el .nfo; descartarl
   const g = id('Gladiator');
   const r = await ponerAlDiaUno({ id: g, edicion: 'Extended Edition' });
   assert.equal(r.ok, true, r.error);
-  const dir = join(pelis, 'Gladiator - Extended Edition (2000)');
-  assert.match(readFileSync(join(dir, 'Gladiator - Extended Edition (2000) 1080p AC3.nfo'), 'utf8'), /<edition>Extended Edition<\/edition>/);
+  const dir = join(pelis, 'Gladiator (2000) {edition-Extended Edition}');
+  assert.match(readFileSync(join(dir, 'Gladiator (2000) {edition-Extended Edition} 1080p AC3.nfo'), 'utf8'), /<edition>Extended Edition<\/edition>/);
   assert.equal(fila(g), undefined);
   await ponerAlDiaUno({ id: g, edicion: '' });
   assert.ok(existsSync(join(pelis, 'Gladiator (2000)')));

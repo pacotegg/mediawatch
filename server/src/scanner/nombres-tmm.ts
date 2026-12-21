@@ -3,7 +3,7 @@
  *
  * Reglas leidas de su configuracion real (renamerProfiles de movies.json/tvShows.json) y comprobadas contra la biblioteca (el informe
  * `cli/organizar-informe.ts` mide cuantos nombres actuales reproduce):
- *   pelicula  carpeta  `${title}${ - ,edition,} (${year})`
+ *   pelicula  carpeta  `${title}${ - ,edition,} (${year})`   (desde el 18/12/2026 la edicion va como Plex: `Titulo (ano) {edition-X}`)
  *             fichero  `${title}${ - ,edition,} (${year}) ${videoFormat} ${audioCodec}`
  *   serie     carpeta  `${showTitle} (${showYear})`   temporada `Season ${seasonNr}`   episodio `${showTitle} - S${seasonNr2}E${episodeNr2} - ${title}`
  *
@@ -65,9 +65,18 @@ export function codecDeAudio(codec: string | null | undefined, titulo?: string |
 
 export type DatosPelicula = { titulo: string; anio: number | null; edicion?: string | null; formato?: string | null; audio?: string | null };
 
+/**
+ * La edicion como la entiende Plex: `{edition-Director's Cut}` DESPUES del ano, en carpeta y fichero (maximo 32 caracteres). Con la edicion en el
+ * titulo («Troya - Directorˈs Cut (2004)») Plex la dejaba sin identificar. Probado el 18/12/2026 con Troya: la identifico sola, con edicion.
+ * El apostrofo raro de tMM (`ˈ`) se pasa a uno normal.
+ */
+export function etiquetaDeEdicion(edicion: string | null | undefined): string {
+  const e = limpiarParaDisco((edicion ?? '').replace(/ˈ/g, "'")).slice(0, 32).trim();
+  return e ? ` {edition-${e}}` : '';
+}
+
 export function carpetaDePelicula(d: DatosPelicula): string {
-  const edicion = d.edicion?.trim() ? ` - ${limpiarParaDisco(d.edicion)}` : '';
-  return finalDeNombre(`${limpiarParaDisco(d.titulo)}${edicion}${d.anio ? ` (${d.anio})` : ''}`);
+  return finalDeNombre(`${limpiarParaDisco(d.titulo)}${d.anio ? ` (${d.anio})` : ''}${etiquetaDeEdicion(d.edicion)}`);
 }
 
 /** Nombre del fichero SIN extension. */
