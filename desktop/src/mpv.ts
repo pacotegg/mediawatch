@@ -154,11 +154,14 @@ export function reproducir(exe: string, p: Pedido, onFin: (acabado: boolean) => 
     if (p.d3d11Adapter) args.push(`--d3d11-adapter=${p.d3d11Adapter}`);
     if (p.shaderCacheDir) args.push(`--gpu-shader-cache-dir=${p.shaderCacheDir}`);
     args.push(...(p.extra ?? []));
-    // La salida de error de mpv se guarda: cuando no arranca (sin GPU, un códec que falta, una opción
-    // mala) es lo único que dice por qué, y sin esto el usuario solo veía «mpv se cerró antes de empezar».
-    const proc = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Lo que dice mpv se guarda hasta que arranca: si no llega a hacerlo (sin GPU, un códec que falta, una opción
+    // mala) es lo único que dice por qué. Una opción mala la cuenta por la salida NORMAL, no por la de error
+    // (comprobado): leyendo solo la de error salía «mpv se cerró antes de empezar» a secas.
+    const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let queja = '';
-    proc.stderr?.on('data', (d) => { queja = (queja + d).slice(-1200); });
+    const oir = (d: Buffer) => { if (!conectado) queja = (queja + d).slice(-1200); };
+    proc.stdout?.on('data', oir);
+    proc.stderr?.on('data', oir);
     actual = proc;
 
     let posicion = 0;
@@ -217,7 +220,7 @@ export function reproducir(exe: string, p: Pedido, onFin: (acabado: boolean) => 
     proc.on('exit', () => {
       cerrar();
       if (conectado) return;
-      const motivo = queja.split('\n').filter((l) => l.trim()).slice(-3).join(' · ');
+      const motivo = queja.split('\n').map((l) => l.trim()).filter(Boolean).slice(-4).join(' · ');
       reject(new Error(`mpv se cerró antes de empezar${motivo ? `: ${motivo}` : ''}`));
     });
 

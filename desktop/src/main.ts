@@ -2,9 +2,10 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, session } fr
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { iniciarActualizaciones } from './actualizaciones';
+import { adaptadoresDe, mejorAdaptador } from './gpu';
 import { buscarMpv, hayReproduccion, ordenar, pararReproduccion, pistasActuales, reproducir, type Estado } from './mpv';
 
-// Forzar a Windows/Linux a utilizar la GPU dedicada de alto rendimiento (Intel Arc A730M / dGPU)
+// Que Chrome use la GPU dedicada en los equipos con dos (la de mpv se elige aparte, en gpu.ts)
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
 const COOKIE = 'cineteca_session';
@@ -219,7 +220,7 @@ async function preparar(e: Electron.IpcMainInvokeEvent, o: any): Promise<Prepara
 const entero = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 /** Arranca mpv dentro de la ventana de vídeo que haya ahora (o en su propia ventana en macOS). */
-function lanzarMpv(o: any, p: Preparado) {
+async function lanzarMpv(o: any, p: Preparado) {
   const cfg = leerConfig();
   const shaderCacheDir = join(app.getPath('userData'), 'shaders');
   const audioModo: 'pcm' | 'raw' | 'passthrough' =
@@ -227,10 +228,11 @@ function lanzarMpv(o: any, p: Preparado) {
       ? cfg.audioModo
       : (cfg.passthrough === true ? 'passthrough' : 'pcm');
 
-  const forzarArc = cfg.gpuDedicada !== false;
-  const d3d11Adapter = process.platform === 'win32' && forzarArc
-    ? (typeof cfg.gpuAdapter === 'string' && cfg.gpuAdapter ? cfg.gpuAdapter : 'Intel(R) Arc(TM) A730M Graphics')
+  const d3d11Adapter = process.platform === 'win32' && cfg.gpuDedicada !== false
+    ? mejorAdaptador(await adaptadoresDe(p.exe), typeof cfg.gpuAdapter === 'string' ? cfg.gpuAdapter : undefined)
     : null;
+  // Mientras se preguntaba se ha podido cerrar la ventana: sin ella mpv abriría la suya suelta.
+  if (process.platform !== 'darwin' && (!ventanaVideo || ventanaVideo.isDestroyed())) throw new Error('Se cerró la ventana del vídeo');
 
   return reproducir(p.exe, {
     servidor: p.servidor, token: p.token, fileId: o.fileId, itemId: o.itemId, episodeId: o.episodeId,
@@ -354,7 +356,7 @@ ipcMain.handle('mw:siguiente', async (e, o: any) => {
 function actualizarMenu() {
   const cfg = leerConfig();
   const modoAudio = typeof cfg.audioModo === 'string' ? cfg.audioModo : (cfg.passthrough ? 'passthrough' : 'pcm');
-  const forzarArc = cfg.gpuDedicada !== false;
+  const mejorGpu = cfg.gpuDedicada !== false;
   const esWin = process.platform === 'win32';
   const esMac = process.platform === 'darwin';
 
@@ -402,12 +404,12 @@ function actualizarMenu() {
       { type: 'separator' },
       {
         label: esWin
-          ? 'GPU dedicada: Forzar Intel Arc A730M (QSV)'
+          ? 'Usar la mejor tarjeta gráfica del equipo'
           : esMac
             ? 'Aceleración por hardware (Apple Silicon / VideoToolbox)'
             : 'Aceleración por hardware (VA-API / QSV / Vulkan)',
         type: 'checkbox',
-        checked: forzarArc,
+        checked: mejorGpu,
         click: (item) => {
           guardarConfig({ gpuDedicada: item.checked });
           actualizarMenu();
