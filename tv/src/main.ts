@@ -106,7 +106,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.21';
+const VERSION_APP = '3.68.22';
 
 function versionTizen(): string {
   try {
@@ -606,6 +606,35 @@ function conectarTarjetas() {
   });
 }
 
+
+/*
+ * La portada tiene unas 240 carátulas, cada una en su capa, y la tele las movía todas en cada pulsación aunque se vieran 25.
+ * Medido en la QN93A el 22/12/2026, instalada: bajando y subiendo por las filas, de 25 a 43 fps dibujando solo las de alrededor.
+ * Las lejanas guardan su sitio (la lámina tiene tamaño fijo), así que ni la página ni el índice del mando se mueven.
+ */
+const filasCerca = new WeakMap<HTMLElement, string>();
+function dibujarFilas(foco: HTMLElement) {
+  if (idActual !== 'portada' || foco.closest('[data-menu], .capa')) return;
+  const filas = marco.querySelectorAll<HTMLElement>('.fila');
+  const propia = Math.max(0, Array.prototype.indexOf.call(filas, foco.closest('.fila')));
+  filas.forEach((fila, n) => {
+    const pista = fila.querySelector<HTMLElement>('.pista');
+    if (!pista) return;
+    // Dos filas por encima y tres por debajo; dentro de cada una, lo que se ve y tres carátulas más por cada lado.
+    const cerca = n >= propia - 2 && n <= propia + 3;
+    const x = parseFloat((/translateX\(-?([0-9.]+)px\)/.exec(pista.style.transform || '') || ['', '0'])[1]) || 0;
+    const primera = Math.floor(x / ANCHO_TARJETA) - 3;
+    const rango = cerca ? primera + '' : 'no';
+    if (filasCerca.get(pista) === rango) return;
+    filasCerca.set(pista, rango);
+    const hijas = pista.children;
+    for (let i = 0; i < hijas.length; i++) {
+      hijas[i].classList.toggle('lejos', !(cerca && i >= primera && i <= primera + 14));
+    }
+  });
+}
+/** Ancho de una tarjeta de fila con su margen (app.css, .tarjeta: 214 + 26). */
+const ANCHO_TARJETA = 240;
 
 /* ------------------------------------------------------ carga de imágenes */
 
@@ -2151,6 +2180,7 @@ function notasHtml(ficha: Ficha): string {
 let precargaCartel = 0;
 let cartelPrecargado: HTMLImageElement | null = null;
 alEnfocarEnTodas((el) => {
+  dibujarFilas(el);
   window.clearTimeout(precargaCartel);
   if (!el.classList.contains('tarjeta')) return;
   const id = Number(el.getAttribute('data-id'));

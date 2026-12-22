@@ -4965,6 +4965,16 @@ body.rend-medio .tarjeta.enfocado .lamina {
   display: none;
 }
 
+/* Portada: la tarjeta lejana conserva su hueco pero no tiene capa ni imagen que mover (main.ts, dibujarFilas). */
+.fila .tarjeta.lejos .lamina {
+  visibility: hidden;
+  will-change: auto;
+}
+
+.fila .tarjeta.lejos .lamina > * {
+  display: none;
+}
+
 [data-ventana] > .rejilla,
 .pista-episodios {
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
