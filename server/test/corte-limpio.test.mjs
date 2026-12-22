@@ -56,7 +56,7 @@ function sobran(t) {
 
 test('con un vídeo con fotogramas B, el corte limpio no arrastra un tramo entero', { skip: !hay && 'sin ffmpeg' }, async () => {
   const t = await corteLimpio(fichero, 'h264', 27, 'reanudar');
-  assert.equal(t, 20 + MARGEN_CORTE);
+  assert.ok(Math.abs(t - (20 + MARGEN_CORTE)) < 0.001);
   assert.ok(sobran(27) > 100, 'como iba antes sí arrastra');
   assert.ok(sobran(t) <= 8, `sobran ${sobran(t)}`);
 });

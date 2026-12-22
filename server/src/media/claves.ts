@@ -54,9 +54,10 @@ export async function claveAnterior(ruta: string, t: number): Promise<number> {
  * Corte limpio para los demás códecs (22/12/2026). Al reanudar en un segundo cualquiera, la tele recibía el vídeo desde el clave
  * anterior (hasta 10 s de 4K de más; mediana 3,4 s en 93 aperturas reales) y el audio solo desde el punto pedido: tardaba en juntarlos.
  * Cortar EXACTAMENTE en el clave es peor: con fotogramas B, ffmpeg busca 3/23 s (0,130 s) antes de lo pedido y cae en el clave ANTERIOR
- * (medido: de 134 a 240 fotogramas de más). Pidiendo el clave + 0,135 s sobran 4 y el audio empieza a la vez que el vídeo.
+ * (medido: de 134 a 240 fotogramas de más). Pidiendo el clave + 0,2 s sobran 5 y el audio empieza a la vez que el vídeo.
+ * Con 0,135 s bastaba en ffmpeg 8.1.1 (Windows), pero no en el 8.0.1 de Ubuntu con MKV: caía un clave antes (lo vio el CI).
  */
-export const MARGEN_CORTE = 0.135;
+export const MARGEN_CORTE = 0.2;
 /** Más lejos que esto no compensa volver atrás: mejor el punto exacto, como siempre. */
 const MAX_ATRAS = 12;
 /** En los saltos a un punto con sentido (capítulo, fin de la cabecera) solo se mueve si el clave está así de cerca. */
