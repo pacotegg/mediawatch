@@ -11,7 +11,8 @@ import {
   idioma,
   plataformaTV,
   urlReproduccion,
-  claveAv1,
+  corteLimpio,
+  teleLeeAv1,
   type Extra,
   type Ficha,
   type InfoReproduccion,
@@ -104,7 +105,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.19';
+const VERSION_APP = '3.68.20';
 
 function versionTizen(): string {
   try {
@@ -4791,9 +4792,9 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   const saltaReabriendo = () => porTuberia() || reproductor.usaNativo;
 
   /** Lleva a un punto, por el camino que funcione en este aparato. */
-  const llevarA = (segundos: number) => {
+  const llevarA = (segundos: number, modo: 'salto' | 'exacto' = 'exacto') => {
     if (saltaReabriendo()) {
-      abrirFlujo(segundos);
+      abrirFlujo(segundos, modo);
       return;
     }
     if (!reproductor.irA(segundos)) {
@@ -4970,19 +4971,22 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   /* ------------------------------------------------------------- el flujo */
 
   /*
-   * AV1 copiado (14/12/2026): el servidor lo corta en su fotograma clave anterior (con tiempos negativos AVPlay se
-   * cuelga), así que primero se pregunta cuál es y se abre desde ahí, con el reloj puesto en ese segundo. Solo cuando
-   * se reabre cortado; desde el principio o convertido no hace falta. `pedidoClave` descarta respuestas viejas si se
-   * pulsa otra vez mientras tanto.
+   * El vídeo copiado solo se puede cortar en un fotograma clave. Pidiendo otro segundo llegaban hasta 10 s de imagen de más y
+   * el audio no, y la tele tardaba en juntarlos (con AV1, directamente se cuelga). Por eso se pregunta antes dónde cortar y se
+   * abre desde ahí, con el reloj puesto en ese segundo (22/12/2026; en AV1, desde el 14/12). No hace falta desde el principio
+   * ni cuando el vídeo se recodifica. `pedidoClave` descarta respuestas viejas si se pulsa otra vez mientras tanto.
    */
   let pedidoClave = 0;
-  const abrirFlujo = (desdeSegundos: number) => {
+  let abiertoA = 0;
+  const abrirFlujo = (desdeSegundos: number, modo: 'reanudar' | 'salto' | 'exacto' = 'reanudar') => {
     const mio = ++pedidoClave;
     const esAv1 = Boolean(infoServidor && infoServidor.video && infoServidor.video.codec === 'av1');
-    if (esAv1 && !convertir && saltaReabriendo() && desdeSegundos > 1) {
+    const seRecodifica = esAv1 && !teleLeeAv1();
+    if (saltaReabriendo() && !seRecodifica && desdeSegundos > 1) {
       cargando.style.display = 'block';
-      void claveAv1(fileId, desdeSegundos).then((clave) => {
-        if (mio === pedidoClave) abrirFlujoEn(clave, clave);
+      const iba = reproductor.reproduciendo() ? reproductor.tiempo() : undefined;
+      void corteLimpio(fileId, desdeSegundos, modo, modo === 'salto' ? iba : undefined).then((corte) => {
+        if (mio === pedidoClave && !cerrado) abrirFlujoEn(corte, corte);
       });
       return;
     }
@@ -4993,6 +4997,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     // El servidor recorta con `-ss` y copia las pistas: el flujo empieza en ese
     // segundo y su reloj interno vuelve a cero, de ahí el desfase.
     apuntar('abre fichero ' + fileId + ' desde ' + Math.round(desdeSegundos) + ' s' + (convertir ? ' convertido' : porTuberia() ? ' por tuberia' : ' directo') + (audioOrdinal ? ' audio ' + audioOrdinal : '') + (modoAudio !== 'normal' ? ' ' + modoAudio : '') + ' · tecla hace ' + Math.round((Date.now() - ultimaTecla) / 1000) + ' s · iba por ' + Math.round(reproductor.tiempo()) + ' s ' + reproductor.estado());
+    abiertoA = Date.now();
     reproductor.cerrar();
     lienzo.innerHTML = '';
     cargando.style.display = 'block';
@@ -5293,6 +5298,10 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   const reproductor = new Reproductor({
     onTiempo: (segundos, duracion) => {
       if (segundos > 0) ultimaPosBuena = segundos;
+      if (abiertoA && reproductor.tiempo() > reproductor.inicioDelFlujo + 0.3) {
+        apuntar('en marcha a los ' + (Date.now() - abiertoA) + ' ms, en ' + segundos.toFixed(1) + ' s');
+        abiertoA = 0;
+      }
       // Una muestra por minuto: si la película vuelve al principio sola, se ve en qué segundo iba justo antes.
       if (Date.now() - ultimaMuestraPos > 60000) {
         ultimaMuestraPos = Date.now();
@@ -5442,7 +5451,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
     marca.style.display = 'none';
     tSalto.textContent = '';
     esconderPrevia();
-    llevarA(objetivo);
+    llevarA(objetivo, 'salto');
     if (!enBotones && tramoActivo && objetivo >= tramoActivo.start_s && objetivo < tramoActivo.end_s - 1) {
       enTramo = true;
       botonTramo.classList.add('visible', 'enfocado');

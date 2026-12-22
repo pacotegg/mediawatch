@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
-import { claveAnterior } from '../media/claves.ts';
+import { claveAnterior, corteLimpio, type ModoCorte } from '../media/claves.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -534,14 +534,19 @@ export default async function playRoutes(app: FastifyInstance) {
   /*
    * Dónde empezará de verdad un AV1 copiado si se pide desde `t` (14/12/2026): en su fotograma clave anterior (ver
    * media/claves.ts). La tele lo pregunta antes de reabrir para poner ahí su reloj. Con otros códecs, `t` tal cual.
+   * Desde la tele 3.68.20 llega `modo` (reanudar, salto o exacto) y vale para cualquier códec: ver `corteLimpio`.
    */
   app.get('/api/play/:fileId/clave', async (req, reply) => {
     const fileId = Number((req.params as { fileId: string }).fileId);
     const row = fileRow(fileId);
     if (!row) return reply.code(404).send({ error: 'Fichero no encontrado' });
     if (!permitidoParaUsuario(row, currentUser(req))) return reply.code(403).send({ error: 'Contenido no disponible para este perfil' });
-    const t = Math.max(0, Number((req.query as Record<string, string | undefined>).t ?? 0)) || 0;
+    const q = req.query as Record<string, string | undefined>;
+    const t = Math.max(0, Number(q.t ?? 0)) || 0;
     const info = await mediaInfo(fileId);
+    if (q.modo === 'reanudar' || q.modo === 'salto' || q.modo === 'exacto') {
+      return { t: await corteLimpio(row.path, info.video?.codec, t, q.modo as ModoCorte, q.desde ? Number(q.desde) : undefined) };
+    }
     return { t: info.video?.codec === 'av1' ? await claveAnterior(row.path, t) : t };
   });
 

@@ -708,13 +708,17 @@ export function perfilReproduccion(): string {
  * que AVPlay lo reproduzca.
  */
 /**
- * Segundo en el que empezará de verdad un AV1 pedido desde `t`: su fotograma clave anterior (el servidor lo corta
- * ahí). Si no contesta, `t` tal cual: el servidor cortará igual en el clave y solo el reloj irá unos segundos movido.
+ * Segundo por el que pedir la película para que vídeo y audio empiecen juntos: pegado al fotograma clave que toque según
+ * `modo` (ver `corteLimpio` en server/src/media/claves.ts). `desde`: por dónde iba, para que un salto no vaya al revés.
+ * Si no contesta, `t` tal cual: se abre como siempre, solo que tarda más en juntar imagen y sonido.
  */
-export async function claveAv1(fileId: number, t: number): Promise<number> {
+export async function corteLimpio(fileId: number, t: number, modo: 'reanudar' | 'salto' | 'exacto', desde?: number): Promise<number> {
   try {
-    const r = await pedir<{ t: number }>('/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000, undefined, 6000, false);
-    return typeof r.t === 'number' && r.t >= 0 && r.t <= t + 1 ? r.t : t;
+    const r = await pedir<{ t: number }>(
+      '/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000 + '&modo=' + modo + (desde === undefined ? '' : '&desde=' + Math.round(desde)),
+      undefined, 6000, false,
+    );
+    return typeof r.t === 'number' && r.t >= 0 ? r.t : t;
   } catch {
     return t;
   }
@@ -726,7 +730,7 @@ export function teleLeeAv1(): boolean {
    * 14/12/2026, medido con AVPlay en la QN93A: AV1 1080p de 8 bits (MKV y MP4) y 4K HDR10 de 10 bits preparan en
    * menos de 0,5 s y reproducen. Lo que colgó Dune el 11/12 no era el códec: era el corte del servidor con tiempos
    * negativos (ver server/src/media/claves.ts). Desde ahora el servidor corta un AV1 en su fotograma clave y la app
-   * pide antes cuál es (`claveAv1`). Si alguno no prepara, el reintento pasa a convertir como siempre.
+   * pide antes cuál es (`corteLimpio`). Si alguno no prepara, el reintento pasa a convertir como siempre.
    */
   if (av1EnLaTele === null) {
     try {
