@@ -73,6 +73,10 @@ if (typeof document !== 'undefined') {
   });
 }
 
+let cambioEn = 0;
+/** Cuándo se mandó el último cambio al servidor. */
+export const ultimoCambio = () => cambioEn;
+
 async function pedir<T>(ruta: string, opciones?: RequestInit, tope = 12000, avisarLenta = true): Promise<T> {
   const cabeceras: Record<string, string> = {};
   if (opciones && opciones.body) cabeceras['Content-Type'] = 'application/json';
@@ -91,6 +95,8 @@ async function pedir<T>(ruta: string, opciones?: RequestInit, tope = 12000, avis
     const vuelo = ctrl ? registrar(ctrl) : null;
     try {
       const opts = Object.assign({ headers: cabeceras }, opciones, ctrl ? { signal: ctrl.signal } : {});
+      // Lo pedido por adelantado antes de un cambio (marcar vista, guardar el punto) ya no vale.
+      if (opts.method && opts.method !== 'GET') cambioEn = Date.now();
       const res = await fetch(servidor() + ruta, opts);
       if (reloj) window.clearTimeout(reloj);
       quitarDeVuelo(vuelo);

@@ -4728,7 +4728,6 @@ body.rend-medio .tarjeta.enfocado .lamina {
   overflow: hidden;
   transform-origin: 0 0;
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.85);
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
   pointer-events: none;
 }
@@ -4740,16 +4739,10 @@ body.rend-medio .tarjeta.enfocado .lamina {
   object-fit: cover;
 }
 
-/* Se despega: crece un 8 % sobre su centro (el origen está arriba a la izquierda, de ahí el desplazamiento). */
-.vuelo-cartel.elevado {
-  transform: translate(-4%, -4%) scale(1.08);
-}
-
 /* Al aterrizar el movimiento lo lleva la animación de main.ts; aquí solo se quita la sombra, que escalada nueve veces sería
  * lo más caro del fotograma (y ya no se ve el borde). */
 .vuelo-cartel.viniendo {
   box-shadow: none;
-  transition: none;
 }
 
 /* Tapa la página mientras la ficha se pinta debajo; desaparece cuando el cartel ya cubre la pantalla. */

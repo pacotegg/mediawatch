@@ -21,6 +21,7 @@ import {
   type Titulo,
   type DialogoHit,
   type CandidatoSubtitulo,
+  ultimoCambio,
 } from './api.ts';
 import { ajustes, cargarAjustes, guardarAjustes, ordenar, type Rendimiento } from './ajustes.ts';
 import { t, tr } from './i18n.ts';
@@ -106,7 +107,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.22';
+const VERSION_APP = '3.68.23';
 
 function versionTizen(): string {
   try {
@@ -216,7 +217,12 @@ document.addEventListener('keydown', () => { ultimaTecla = Date.now(); }, true);
  */
 type DatosPortada = { hero: Titulo[]; rows: { key: string; title: string; kind: string; items: Titulo[] }[] };
 let portadaGuardada: { datos: DatosPortada; cuando: number } | null = null;
+/** Reciente, y sin que se haya cambiado nada desde entonces: tras marcar una vista seguía saliendo en «Continuar viendo». */
+const portadaVale = () => Boolean(portadaGuardada && portadaGuardada.cuando > ultimoCambio() && Date.now() - portadaGuardada.cuando < VIGENCIA_PORTADA_MS);
 let focoPortada: string | null = null;
+/** En qué fila (por su título: el número cambia si desaparece otra) y en qué puesto estaba. */
+let filaPortada = '';
+let puestoPortada = 0;
 const VIGENCIA_PORTADA_MS = 5 * 60_000;
 
 /** Quién es el perfil de esta sesión; lo que decide si sale «Eliminar». */
@@ -451,7 +457,7 @@ function aterrizarCartel() {
   vuelo.style.top = r.top + 'px';
   vuelo.style.width = r.width + 'px';
   vuelo.style.height = r.height + 'px';
-  vuelo.innerHTML = '<img src="' + esc(src) + '" alt="">';
+  vuelo.innerHTML = '<img decoding="sync" src="' + esc(src) + '" alt="">';
   document.body.appendChild(vuelo);
   lamina.style.visibility = 'hidden';
 
@@ -460,9 +466,9 @@ function aterrizarCartel() {
   const dy = Math.round(540 - r.top - (r.height * escala) / 2);
   const anim = vuelo.animate([
     { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(' + escala + ')', opacity: 0 },
-    { opacity: 1, offset: 0.35 },
+    { opacity: 1, offset: 0.2 },
     { transform: 'translate(0px, 0px) scale(1)', opacity: 1 },
-  ], { duration: 420, easing: 'cubic-bezier(0.3, 0, 0.15, 1)', fill: 'forwards' });
+  ], { duration: 340, easing: 'cubic-bezier(0.2, 0.6, 0.2, 1)', fill: 'forwards' });
   let seguridad = 0;
   const fin = () => {
     window.clearTimeout(seguridad);
@@ -555,10 +561,30 @@ let turnoPantalla = 0;
 
 function entrarEn(id: string, comoVolverAqui: () => void) {
   turnoPantalla++;
-  if (!id.startsWith('ficha-')) pararTemaMusical();
+  if (!id.startsWith('ficha-')) { pararTemaMusical(); prepararVuelta = null; }
   if (idActual !== id) volverDesde = reabrirActual;
   idActual = id;
   reabrirActual = comoVolverAqui;
+}
+
+/*
+ * La vuelta, pedida por adelantado. Mientras se está en una ficha, la pantalla de la que se vino pide ya lo que necesitará
+ * para repintarse, y Atrás no espera al servidor. Tras ver una película la portada guardada se tira (cambia «Continuar
+ * viendo»), y era justo entonces cuando más se notaba la espera.
+ */
+let prepararVuelta: (() => void) | null = null;
+const adelantos: Record<string, { cuando: number; datos: Promise<unknown> }> = {};
+function adelantar<T>(clave: string, traer: () => Promise<T>) {
+  const datos = traer();
+  datos.catch(() => { delete adelantos[clave]; });
+  Object.keys(adelantos).forEach((k) => delete adelantos[k]);
+  adelantos[clave] = { cuando: Date.now(), datos };
+}
+/** Lo adelantado, si es de hace poco y nada ha cambiado desde entonces. Se usa una sola vez. */
+function adelantado<T>(clave: string): Promise<T> | null {
+  const a = adelantos[clave];
+  delete adelantos[clave];
+  return a && a.cuando > ultimoCambio() && Date.now() - a.cuando < VIGENCIA_PORTADA_MS ? (a.datos as Promise<T>) : null;
 }
 
 /** `indice`: qué título es dentro de la biblioteca; `altura`: a qué altura de la ventana estaba su fila. */
@@ -599,7 +625,12 @@ function conectarTarjetas() {
     el.setAttribute('data-lista', '1');
     el.addEventListener('click', () => {
       // Para volver aquí mismo desde la ficha.
-      if (idActual === 'portada') focoPortada = el.getAttribute('data-id');
+      if (idActual === 'portada') {
+        focoPortada = el.getAttribute('data-id');
+        const fila = el.closest('.fila');
+        filaPortada = (fila && fila.querySelector('h2')!.textContent) || '';
+        puestoPortada = el.parentElement ? Array.prototype.indexOf.call(el.parentElement.children, el) : 0;
+      }
       if (idActual === 'buscar') focoBuscar = el.getAttribute('data-id');
       void pantallaFicha(Number(el.getAttribute('data-id')), null, undefined, el);
     });
@@ -804,13 +835,13 @@ async function pantallaPortada(volviendo = false) {
   const turno = turnoPantalla;
 
   let datos: DatosPortada;
-  const guardada = volviendo && portadaGuardada && Date.now() - portadaGuardada.cuando < VIGENCIA_PORTADA_MS ? portadaGuardada.datos : null;
+  const guardada = volviendo && portadaVale() ? portadaGuardada!.datos : null;
   if (guardada) {
     datos = guardada;
   } else {
     pintarCargando('inicio');
     try {
-      datos = await api.portada();
+      datos = await ((volviendo && adelantado<DatosPortada>('portada')) || api.portada());
       if (turno !== turnoPantalla) return;
       portadaGuardada = { datos, cuando: Date.now() };
       guardarPortada(localStorage, datos, bibliotecas);
@@ -870,16 +901,42 @@ async function pantallaPortada(volviendo = false) {
       '</div></div>';
   }
 
-  datos.rows.forEach((fila) => {
-    if (fila.items.length) html += filaHtml(fila.title, fila.items);
-  });
+  /*
+   * Primero las filas que se ven y alguna más; el resto, de una en una con la pantalla ya puesta. Colocar de golpe las 240
+   * tarjetas era el parón al volver a la portada (0,3-0,5 s en la QN93A). Se añaden por debajo: nada de lo puesto se mueve.
+   */
+  const filas = datos.rows.filter((f) => f.items.length);
+  const tiene = (f: { items: Titulo[] } | undefined) => Boolean(f && f.items.some((t) => String(t.id) === focoPortada));
+  // La misma película puede estar en varias filas: se vuelve a la fila de la que se salió, aunque ella ya no esté (al
+  // marcarla vista se va de «Continuar viendo»).
+  const suFila = filas.findIndex((f) => f.title === filaPortada);
+  const filaFoco = !volviendo || !focoPortada ? -1 : suFila >= 0 ? suFila : filas.findIndex(tiene);
+  const primeras = Math.max(0, filaFoco) + 4;
+  filas.slice(0, primeras).forEach((f) => { html += filaHtml(f.title, f.items); });
 
   pintar('inicio', html);
   conectarTarjetas();
+  prepararVuelta = () => { if (!portadaVale()) adelantar('portada', () => api.portada()); };
+  const lienzoPortada = marco.querySelector<HTMLElement>('[data-lienzo]');
+  const ponerFila = (n: number) => {
+    if (n >= filas.length || !lienzoPortada || !lienzoPortada.isConnected) return;
+    lienzoPortada.insertAdjacentHTML('beforeend', filaHtml(filas[n].title, filas[n].items));
+    conectarTarjetas();
+    const nuevas = Array.prototype.slice.call(lienzoPortada.lastElementChild!.querySelectorAll('.tarjeta')) as HTMLElement[];
+    indexarAdemas(nuevas);
+    const foco = actual();
+    if (foco) dibujarFilas(foco);
+    observarNuevas(nuevas);
+    window.setTimeout(() => ponerFila(n + 1), 50);
+  };
+  window.setTimeout(() => ponerFila(primeras), 500);
 
   if (heroes.length) montarHeroe(heroes);
   // Al volver, a la tarjeta en la que se estaba; si ya no está, al héroe.
-  const deAntes = guardada && focoPortada ? marco.querySelector<HTMLElement>('.fila [data-id="' + focoPortada + '"]') : null;
+  const enFila = filaFoco >= 0 ? marco.querySelectorAll('.fila')[filaFoco].querySelectorAll<HTMLElement>('.tarjeta') : null;
+  const deAntes = enFila
+    ? [].slice.call(enFila).filter((el: HTMLElement) => el.getAttribute('data-id') === focoPortada)[0] || enFila[Math.min(puestoPortada, enFila.length - 1)]
+    : null;
   enfocar(deAntes || marco.querySelector<HTMLElement>('[data-heroe] [data-nav]') || enfocables()[0]);
 
   alPulsar((tecla) => (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE ? atrasHaciaMenu() : false));
@@ -1020,6 +1077,8 @@ function pantallaRejilla(
 ) {
   const letras = mas && mas.letras && mas.letras.length > 1 ? mas.letras : [];
   const conLetras = letras.length > 0;
+  // De entrada, hasta unas filas por debajo de la tarjeta a la que se vuelve; el resto se añade con la pantalla ya puesta.
+  const deEntrada = mas ? (posiciones[activa] ? Math.max(0, posiciones[activa].indice - (mas.base || 0)) : 0) + 48 : items.length;
   /*
    * Cabecera FIJA arriba, y debajo la ventana de la rejilla que ocupa todo el
    * espacio vertical restante. «Seguir viendo» solo queda en la portada.
@@ -1029,7 +1088,7 @@ function pantallaRejilla(
     (barraHtml || '') +
     (items.length
       ? '<div class="rejilla-ventana" data-ventana><div class="rejilla' + (conLetras ? ' con-alfabeto' : '') + '" data-bloque>' +
-        items.map(tarjeta).join('') + '</div></div>'
+        items.slice(0, deEntrada).map(tarjeta).join('') + '</div></div>'
       : '<div class="vacio">No hay títulos que coincidan con estos filtros.</div>');
 
   pintar(activa, cuerpo);
@@ -1168,33 +1227,38 @@ function pantallaRejilla(
     return;
   }
 
-  let cargados = base + items.length;
+  let cargados = base + Math.min(items.length, deEntrada);
   let cargando = false;
+  let porAnadir = items.slice(deEntrada);
+
+  // De 24 en 24 y no las 120 de golpe: crear, medir y observar una página entera caía en un solo fotograma.
+  const anadirTrozo = () => {
+    const trozo = porAnadir.splice(0, 24);
+    if (!trozo.length || !rejilla.isConnected) return;
+    const desde = rejilla.children.length;
+    cargados += trozo.length;
+    rejilla.insertAdjacentHTML('beforeend', trozo.map(tarjeta).join(''));
+    conectarTarjetas();
+    // Solo se miden las tarjetas nuevas: volver a medir las 600 anteriores
+    // costaba 53 ms y se notaba como un tironcito al bajar.
+    const recien: HTMLElement[] = [];
+    for (let n = desde; n < rejilla.children.length; n++) recien.push(rejilla.children[n] as HTMLElement);
+    indexarAdemas(recien);
+    dibujarCerca(true);
+    observarNuevas(recien);
+    window.setTimeout(anadirTrozo, 40);
+  };
+  if (porAnadir.length) window.setTimeout(anadirTrozo, 500);
 
   const traerMas = () => {
-    if (cargando || cargados >= mas.total) return;
+    if (cargando || porAnadir.length || cargados >= mas.total) return;
     cargando = true;
     mas
       .traer(cargados)
       .then((nuevos) => {
-        // De 24 en 24 y no las 120 de golpe: crear, medir y observar una página entera caía en un solo fotograma.
-        const ponerTrozo = (hechos: number) => {
-          if (hechos >= nuevos.length || !rejilla.isConnected) { cargando = false; return; }
-          const trozo = nuevos.slice(hechos, hechos + 24);
-          const desde = rejilla.children.length;
-          cargados += trozo.length;
-          rejilla.insertAdjacentHTML('beforeend', trozo.map(tarjeta).join(''));
-          conectarTarjetas();
-          // Solo se miden las tarjetas nuevas: volver a medir las 600 anteriores
-          // costaba 53 ms y se notaba como un tironcito al bajar.
-          const recien: HTMLElement[] = [];
-          for (let n = desde; n < rejilla.children.length; n++) recien.push(rejilla.children[n] as HTMLElement);
-          indexarAdemas(recien);
-          dibujarCerca(true);
-          observarNuevas(recien);
-          window.setTimeout(() => ponerTrozo(hechos + 24), 40);
-        };
-        ponerTrozo(0);
+        cargando = false;
+        porAnadir = nuevos;
+        anadirTrozo();
       })
       .catch(() => {
         cargando = false;
@@ -1251,6 +1315,7 @@ function pantallaRejilla(
       const l = letras.filter((x) => x.letra === el.getAttribute('data-letra'))[0];
       if (!l || cargando) return;
       cargando = true;
+      porAnadir = [];
       // La letra y la pagina anterior a ella: la fila de la letra queda arriba,
       // pero por encima hay titulos a los que subir.
       const inicioPrevia = Math.max(0, l.offset - PAGINA);
@@ -1469,15 +1534,23 @@ async function pantallaBiblioteca(id: number, nombre: string, enfocarFiltro?: st
   try {
     const f = getFiltrosLib(id);
     const activos = hayFiltrosActivos(f);
-    const guardado = posiciones['lib-' + id];
-    const { base, cuantos } = trozoAlVolver(guardado || null, PAGINA);
-    // Carga paralela: títulos y abecedario
-    const conAbecedario = f.sort === 'title';
-    const [datos, letras] = await Promise.all([
-      api.titulos(id, base, cuantos, f),
-      conAbecedario ? api.letras(id, f).then((r) => r.letras).catch(() => [] as Letra[]) : Promise.resolve([] as Letra[]),
-    ]);
+    /** Qué trozo toca según dónde se esté, y cómo se pide: títulos y abecedario a la vez. */
+    const peticion = () => {
+      const trozo = trozoAlVolver(posiciones['lib-' + id] || null, PAGINA);
+      return {
+        base: trozo.base,
+        clave: 'lib-' + id + JSON.stringify([trozo, f]),
+        traer: () => Promise.all([
+          api.titulos(id, trozo.base, trozo.cuantos, f),
+          f.sort === 'title' ? api.letras(id, f).then((r) => r.letras).catch(() => [] as Letra[]) : Promise.resolve([] as Letra[]),
+        ]),
+      };
+    };
+    const p = peticion();
+    const base = p.base;
+    const [datos, letras] = await (adelantado<[Awaited<ReturnType<typeof api.titulos>>, Letra[]]>(p.clave) || p.traer());
     if (turno !== turnoPantalla) return;
+    prepararVuelta = () => { const v = peticion(); adelantar(v.clave, v.traer); };
 
     const barraHtml =
       '<div class="barra-filtros" data-bloque>' +
@@ -2214,16 +2287,18 @@ function despegarCartel(elOrigen: HTMLElement): { aterrizar: () => void; cancela
   vuelo.style.top = r.top + 'px';
   vuelo.style.width = r.width + 'px';
   vuelo.style.height = r.height + 'px';
-  vuelo.innerHTML = '<img src="' + img.src + '" alt="">';
+  const idCartel = Number(elOrigen.getAttribute('data-id'));
+  // Con el cartel grande ya precargado se vuela con él desde el principio: cambiarlo a mitad era otro parón.
+  const yaGrande = Boolean(idCartel && cartelPrecargado && cartelPrecargado.complete && cartelPrecargado.naturalWidth &&
+    cartelPrecargado.src === new URL(imagen.poster(idCartel, 800), location.href).href);
+  // `sync`: la copia sale ya con su imagen; sin esto podía pintarse un fotograma vacío al ocultar la original.
+  vuelo.innerHTML = '<img decoding="sync" src="' + (yaGrande ? cartelPrecargado!.src : img.src) + '" alt="">';
   document.body.appendChild(vuelo);
   lamina.style.visibility = 'hidden';
-  // Dos fotogramas: el primero pinta la copia en su sitio; el segundo arranca la elevación y el fundido a fondo.
-  requestAnimationFrame(() => requestAnimationFrame(() => { vuelo.classList.add('elevado'); fondo.classList.add('visible'); }));
 
   let grandeLista = false;
   const grande = new Image();
-  const idCartel = Number(elOrigen.getAttribute('data-id'));
-  if (idCartel) {
+  if (idCartel && !yaGrande) {
     grande.src = imagen.poster(idCartel, 800);
     if (typeof grande.decode === 'function') grande.decode().then(() => { grandeLista = true; }, () => {});
     else grande.onload = () => { grandeLista = true; };
@@ -2241,6 +2316,16 @@ function despegarCartel(elOrigen: HTMLElement): { aterrizar: () => void; cancela
     const dy = 540 - r.top - (r.height * escala) / 2;
     return 'translate(' + Math.round(dx) + 'px, ' + Math.round(dy) + 'px) scale(' + escala.toFixed(3) + ')';
   };
+  /*
+   * Desde la pulsación el cartel no se para: viene despacio hacia el centro mientras se pide y se pinta la ficha, y
+   * `aterrizar` acelera desde donde vaya. Antes crecía un 8 % en 0,16 s, se quedaba quieto 0,2-0,3 s y arrancaba de cero: se
+   * notaba como un tropiezo (22/12/2026). Lo lleva el compositor, así que sigue aunque el hilo esté pintando la ficha.
+   */
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!vuelo.parentElement || vuelo.classList.contains('viniendo')) return;
+    fondo.classList.add('visible');
+    vuelo.animate([{ transform: 'none' }, { transform: a(1.6) }], { duration: 1400, easing: 'cubic-bezier(0.3, 0.3, 0.5, 1)', fill: 'forwards' });
+  }));
   return {
     vuela: true,
     cancelar: quitar,
@@ -2256,7 +2341,7 @@ function despegarCartel(elOrigen: HTMLElement): { aterrizar: () => void; cancela
         vuelo.classList.add('viniendo');
         // 0,45 s hasta tapar la pantalla (acelerando, opaco) y 0,25 s pasando de largo y desvaneciéndose (frenando).
         const anim = vuelo.animate([
-          { transform: desde === 'none' ? a(1) : desde, opacity: 1, easing: 'cubic-bezier(0.45, 0, 0.9, 0.6)' },
+          { transform: desde === 'none' ? a(1) : desde, opacity: 1, easing: 'cubic-bezier(0.45, 0.04, 0.9, 0.6)' },
           { transform: a(cubre), opacity: 1, offset: 0.643, easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)' },
           { transform: a(cubre * 1.6), opacity: 0 },
         ], { duration: 700, fill: 'forwards' });
@@ -2697,6 +2782,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
         .marcarVista(ficha.id, !vista)
         .then(() => {
           vista = !vista;
+          if (prepararVuelta) prepararVuelta(); // lo que se vea al volver ya no es lo de antes
           // El servidor deja la posición a cero tanto al marcar como al desmarcar: ya no hay nada que reanudar.
           const p = ficha.progress.filter((x) => x.episode_id === null)[0];
           if (p) { p.watched = vista ? 1 : 0; p.position = 0; }
@@ -2941,6 +3027,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
         btnToggle.addEventListener('click', () => {
           const nuevoVisto = !esVisto;
           void api.marcarVista(ficha.id, nuevoVisto, ep.id).then(() => {
+            if (prepararVuelta) prepararVuelta();
             let prog = ficha.progress.filter((x) => x.episode_id === ep.id)[0];
             if (prog) {
               prog.watched = nuevoVisto ? 1 : 0;
@@ -3253,12 +3340,27 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
       // A la pantalla de la que se vino, con su sitio; solo si no hay de dónde,
       // a la portada.
       cartelDeVuelta = { id: ficha.id, hasta: Date.now() + 1500 };
-      if (vengoDe) vengoDe();
-      else void pantallaPortada();
+      const irse = () => {
+        if (turno !== turnoPantalla) return;
+        if (vengoDe) vengoDe();
+        else void pantallaPortada();
+      };
+      const cuerpoAhora = marco.querySelector<HTMLElement>('.contenido');
+      if (!conMovimiento() || !cuerpoAhora) { irse(); return true; }
+      // La ficha se apaga nada más pulsar, y solo entonces se monta la pantalla de antes: si no, mientras se montaba no se
+      // veía ninguna reacción a la tecla.
+      alPulsar(() => true);
+      cuerpoAhora.classList.add('saliendo');
+      let ido = false;
+      const una = () => { if (!ido) { ido = true; irse(); } };
+      requestAnimationFrame(() => requestAnimationFrame(una));
+      window.setTimeout(una, 150);
       return true;
     }
     return false;
   });
+  // Con la ficha ya quieta, se pide lo que hará falta para volver.
+  window.setTimeout(() => { if (turno === turnoPantalla && prepararVuelta) prepararVuelta(); }, 900);
 }
 
 
