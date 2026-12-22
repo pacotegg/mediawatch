@@ -195,8 +195,8 @@ if (-not $SinApk) {
         $ih = Join-Path $dir 'instalar.html'
         $t = [IO.File]::ReadAllText($ih)
         $t2 = [regex]::Replace($t, 'MediaWatch-\d+\.\d+\.apk', $NombreApk)
-        $t2 = [regex]::Replace($t2, 'Descargar APK \(v\d+\.\d+\)', "Descargar APK (v$Android)")
-        if ($t2 -notmatch [regex]::Escape("Descargar APK (v$Android)")) { Falla "$d/instalar.html: no encuentro el boton de descarga" }
+        $t2 = [regex]::Replace($t2, 'Descargar Media Watch \(v\d+\.\d+\)', "Descargar Media Watch (v$Android)")
+        if ($t2 -notmatch [regex]::Escape("Descargar Media Watch (v$Android)")) { Falla "$d/instalar.html: no encuentro el boton de descarga" }
         if ($t2 -ne $t) { [IO.File]::WriteAllText($ih, $t2, $Utf8) }
         Ok "$d : $NombreApk, MediaWatch.apk e instalar.html"
     }

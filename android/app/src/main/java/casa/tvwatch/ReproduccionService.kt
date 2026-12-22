@@ -65,9 +65,12 @@ class ReproduccionService : MediaSessionService() {
      * Buffer de 2 minutos máximo con protección para 4K:
      * - minBufferMs = 60_000: si el colchón baja de 1 minuto, empieza a precargar.
      * - maxBufferMs = 120_000: precarga hasta 2 minutos máximo.
-     * - setTargetBufferBytes(150 MB): en 4K frena al llegar a 150 MB para blindar la RAM.
-     * - prioritizeTimeOverSizeThresholds(false): el tope de 150 MB manda sobre el tiempo.
+     * - setTargetBufferBytes: 150 MB como mucho, y nunca más de un tercio de la memoria que Android deja a la app. Con 150 fijos,
+     *   un aparato modesto se quedaba sin memoria (dos cierres por «poca memoria» en el registro: 29/10 y 10/12/2026).
+     * - prioritizeTimeOverSizeThresholds(false): el tope de tamaño manda sobre el tiempo.
      */
+    val memoria = getSystemService(android.app.ActivityManager::class.java).largeMemoryClass
+    val topeBufer = (memoria / 3).coerceIn(48, 150) * 1024 * 1024
     val controlBuffer = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
         /* minBufferMs = */ 60_000,
@@ -75,7 +78,7 @@ class ReproduccionService : MediaSessionService() {
         /* bufferForPlaybackMs = */ 2_500,
         /* bufferForPlaybackAfterRebufferMs = */ 5_000,
       )
-      .setTargetBufferBytes(150 * 1024 * 1024)
+      .setTargetBufferBytes(topeBufer)
       .setPrioritizeTimeOverSizeThresholds(false)
       .build()
 

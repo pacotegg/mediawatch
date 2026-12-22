@@ -12,6 +12,12 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 4.7 — 22/12/2026
+
+- Para actualizar: pulsa Instalar. Si se abre una página web, descarga el primer botón, «Descargar Media Watch», y abre el fichero.
+- Si dejas una actualización para más tarde, la app vuelve a avisar a los tres días en vez de no recordarlo nunca.
+- En tablets y móviles con poca memoria, el vídeo reserva menos para que Android no cierre la app.
+
 ## 4.6 — 16/12/2026
 
 - Los extras se ven en el mismo reproductor que las películas: con sus pistas de audio y subtítulos, calidad y Chromecast.

@@ -226,6 +226,7 @@ fun NovedadesDialogo() {
  * pediría meter Firebase, y basta con verlo al abrirla.
  */
 private const val CLAVE_AVISO_DESCARTADO = "avisoVersionDescartada"
+private const val CLAVE_AVISO_CUANDO = "avisoVersionDescartadaCuando"
 
 /** «3.30» es más nueva que «3.29» comparando números, no texto («3.100» > «3.99»). */
 internal fun esMasNueva(remota: String, local: String): Boolean {
@@ -454,7 +455,10 @@ fun AvisoDeVersionNueva() {
   androidx.compose.runtime.LaunchedEffect(Unit) {
     val v = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { casa.tvwatch.datos.Api.versionApp() }
     val remota = v?.version ?: return@LaunchedEffect
-    if (esMasNueva(remota, local) && prefs.getString(CLAVE_AVISO_DESCARTADO, "") != remota) nueva = v
+    // «Más tarde» es tres días, no nunca: el 22/12/2026 una tablet seguía en la 3.79 con la 4.6 publicada.
+    val aplazada = prefs.getString(CLAVE_AVISO_DESCARTADO, "") == remota &&
+      System.currentTimeMillis() - prefs.getLong(CLAVE_AVISO_CUANDO, 0L) in 0 until 3 * 86_400_000L
+    if (esMasNueva(remota, local) && !aplazada) nueva = v
   }
 
   val v = nueva ?: return
@@ -464,7 +468,7 @@ fun AvisoDeVersionNueva() {
     alCerrar = { nueva = null },
     alDescartar = {
       val remota = v.version ?: return@DialogoActualizacion
-      prefs.edit().putString(CLAVE_AVISO_DESCARTADO, remota).apply()
+      prefs.edit().putString(CLAVE_AVISO_DESCARTADO, remota).putLong(CLAVE_AVISO_CUANDO, System.currentTimeMillis()).apply()
     },
   )
 }
