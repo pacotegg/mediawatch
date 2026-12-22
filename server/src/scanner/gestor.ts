@@ -11,8 +11,9 @@
  */
 import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { basename, extname, join, relative } from 'node:path';
+import { basename, extname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import { config, DATA_DIR } from '../config.ts';
 import { db } from '../db.ts';
 import { sugerirEdicion, type Sugerencia } from './ediciones.ts';
@@ -168,18 +169,24 @@ export async function revisarTitulo(itemId: number): Promise<Estado | null> {
 
 export const revision: Progreso & { ultima: string | null } = { ...parado(), ultima: null };
 
-/** Repasa la biblioteca entera (nunca las carpetas de entrada: esas tienen su asistente). */
-export async function revisar(): Promise<void> {
+/**
+ * Repasa la biblioteca entera (nunca las carpetas de entrada: esas tienen su asistente), o solo los titulos de `carpetas`, por ruta completa.
+ * Es sincrono a ratos largos: desde el servidor se llama a `revisarEnWorker`.
+ */
+export async function revisar(carpetas?: string[], alAvanzar?: () => void): Promise<void> {
   if (revision.corriendo || puesta.corriendo) return;
   Object.assign(revision, parado(), { corriendo: true });
   try {
     if (config.gestionarNfo) adoptar();
-    const ids = db.prepare('SELECT i.id, i.title FROM items i JOIN libraries l ON l.id = i.library_id WHERE l.entrada = 0 ORDER BY i.id').all() as { id: number; title: string }[];
+    const solo = carpetas && new Set(carpetas.map((c) => resolve(c).toLowerCase()));
+    const ids = (db.prepare('SELECT i.id, i.title, i.folder FROM items i JOIN libraries l ON l.id = i.library_id WHERE l.entrada = 0 ORDER BY i.id').all() as { id: number; title: string; folder: string }[])
+      .filter((x) => !solo || solo.has(resolve(x.folder).toLowerCase()));
     revision.total = ids.length;
     for (const { id, title } of ids) {
       revision.actual = title;
       try { await revisarTitulo(id); } catch (e) { console.error(`[gestor] ${title}:`, (e as Error).message); }
       revision.hechos++;
+      alAvanzar?.();
       await pausa(2);
     }
     revision.ultima = new Date().toISOString();
@@ -188,6 +195,22 @@ export async function revisar(): Promise<void> {
   } finally {
     Object.assign(revision, { corriendo: false, actual: '', terminado: new Date().toISOString() });
   }
+}
+
+/** `revisar` en su propio hilo (gestor-worker.ts): `revision` se va poniendo al dia con lo que cuenta. No falla nunca: el motivo queda en `revision.error`. */
+export function revisarEnWorker(carpetas?: string[]): Promise<void> {
+  if (revision.corriendo || puesta.corriendo) return Promise.resolve();
+  Object.assign(revision, parado(), { corriendo: true });
+  return new Promise((hecho) => {
+    const cerrar = (error: string | null) => {
+      if (revision.corriendo) Object.assign(revision, { corriendo: false, actual: '', terminado: new Date().toISOString(), error });
+      hecho();
+    };
+    const worker = new Worker(new URL('./gestor-worker.ts', import.meta.url), { workerData: { carpetas } });
+    worker.on('message', (estado: typeof revision) => Object.assign(revision, estado, { ultima: estado.ultima ?? revision.ultima }));
+    worker.on('error', (e) => { console.error('[gestor]', (e as Error).message); cerrar((e as Error).message); });
+    worker.on('exit', (codigo) => cerrar(`La revisión terminó sin avisar (código ${codigo})`));
+  });
 }
 
 /* ---------------------------------------------------------------- MediaWatch, dueno de los .nfo */

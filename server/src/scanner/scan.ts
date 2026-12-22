@@ -765,6 +765,25 @@ function cederElHilo(): Promise<void> {
  */
 const LOTE = 25;
 
+/*
+ * Una carpeta es una transaccion que lee antes de escribir. Si otro hilo escribe entre medias, SQLite contesta «database is locked» al momento, sin
+ * respetar `busy_timeout` (la foto de la base ya es vieja), y eso tiraba el escaneo entero (22/12/2026, 02:12). Se repite esa carpeta y ya esta.
+ * No es BEGIN IMMEDIATE a proposito: tendria la base cogida mientras se lee el disco, y el servidor solo espera 3 s para escribir.
+ */
+export function enTransaccion<T>(hacer: () => T): T {
+  for (let intento = 1; ; intento++) {
+    db.exec('BEGIN');
+    try {
+      const r = hacer();
+      db.exec('COMMIT');
+      return r;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      if (intento >= 4 || !/database is locked/i.test((err as Error).message)) throw err;
+    }
+  }
+}
+
 async function escanearCarpetas(
   lib: LibraryConfig,
   row: { id: number },
@@ -779,16 +798,9 @@ async function escanearCarpetas(
       const entry = lote[j];
       const files = listDir(entry.path);
       const esShow = lib.kind === 'show' || (esFuenteDelScraper(lib) && esCarpetaDeSerie(files));
-      db.exec('BEGIN');
-      try {
-        count += esShow
-          ? scanShowFolder(row.id, entry.path, files, now)
-          : scanMovieFolder(row.id, entry.path, files, now);
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
-      }
+      count += enTransaccion(() => (esShow
+        ? scanShowFolder(row.id, entry.path, files, now)
+        : scanMovieFolder(row.id, entry.path, files, now)));
       if ((inicio + j) % 25 === 0) {
         onProgress?.({ library: lib.name, done: inicio + j + 1, total: entries.length, current: entry.name });
       }
@@ -900,14 +912,7 @@ export async function scanLibrary(lib: LibraryConfig, onProgress?: (p: ScanProgr
     for (let inicio = 0; inicio < sueltos.length; inicio += LOTE) {
       const lote = sueltos.slice(inicio, inicio + LOTE);
       for (const video of lote) {
-        db.exec('BEGIN');
-        try {
-          count += scanMovieFolder(row.id, lib.path, todo, now, video);
-          db.exec('COMMIT');
-        } catch (err) {
-          db.exec('ROLLBACK');
-          throw err;
-        }
+        count += enTransaccion(() => scanMovieFolder(row.id, lib.path, todo, now, video));
       }
       if (inicio + LOTE < sueltos.length) await cederElHilo();
     }

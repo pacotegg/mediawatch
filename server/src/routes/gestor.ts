@@ -4,7 +4,7 @@ import { normalize } from '../db.ts';
 import { requireUser } from './auth.ts';
 import { medirPendientes } from '../media/medir-pendientes.ts';
 import { scanAllEnWorker } from '../scanner/scan.ts';
-import { cuentaGestion, descartarSugerencia, listar, planDe, ponerAlDia, puesta, revisar, revision, type Encargo } from '../scanner/gestor.ts';
+import { cuentaGestion, descartarSugerencia, listar, planDe, ponerAlDia, puesta, revisarEnWorker, revision, type Encargo } from '../scanner/gestor.ts';
 import { planSustitucion, sustitucion, sustituirDeFondo, SustituirError, versionEnBiblioteca } from '../scanner/sustituir.ts';
 
 /*
@@ -35,7 +35,7 @@ export default async function gestorRoutes(app: FastifyInstance) {
   app.post('/api/gestor/revisar', async (req, reply) => {
     if (!admin(req, reply)) return;
     if (revision.corriendo || puesta.corriendo) return reply.code(409).send({ error: 'Ya hay un trabajo en marcha' });
-    void revisar();
+    void revisarEnWorker();
     return { started: true };
   });
 
@@ -45,7 +45,7 @@ export default async function gestorRoutes(app: FastifyInstance) {
     if (typeof activo !== 'boolean') return reply.code(400).send({ error: 'Falta activo' });
     saveConfig({ ...config, gestionarNfo: activo });
     // Antes de mandar la base se lee la biblioteca una ultima vez: lo que digan hoy los .nfo es el punto de partida.
-    if (activo) void scanAllEnWorker().catch((e) => console.error('[gestor] escaneo previo:', (e as Error).message)).then(() => medirPendientes({ soloBiblioteca: true })).then(() => revisar());
+    if (activo) void scanAllEnWorker().catch((e) => console.error('[gestor] escaneo previo:', (e as Error).message)).then(() => medirPendientes({ soloBiblioteca: true })).then(() => revisarEnWorker());
     return { ok: true };
   });
 

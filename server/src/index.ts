@@ -21,7 +21,7 @@ import identificarRoutes from './routes/identificar.ts';
 import scraperRoutes from './routes/scraper.ts';
 import gestorRoutes from './routes/gestor.ts';
 import movilRoutes, { exigirPinFuera } from './routes/movil.ts';
-import { revisar } from './scanner/gestor.ts';
+import { revisarEnWorker } from './scanner/gestor.ts';
 import servicioRoutes from './routes/servicio.ts';
 import { identificarPendientes } from './scanner/identificar.ts';
 import libraryRoutes from './routes/library.ts';
@@ -467,10 +467,10 @@ setInterval(limpiarSesiones, 24 * 60 * 60_000).unref();
  * Tras cada escaneo, de fondo: medir lo nuevo o sustituido (01/11/2026). Un fichero sustituido se quedaba con lo del
  * .nfo viejo hasta reproducirlo, y sin duracion no hay barra ni «Seguir viendo». Ver media/medir-pendientes.ts.
  */
-function medirTrasEscanear() {
+function medirTrasEscanear(carpetas?: string[]) {
   void medirPendientes({ soloBiblioteca: true }).catch((e) => console.error('[medir]', (e as Error).message))
-    // Ya medido, se ve que nombres y .nfo se han quedado viejos (Scraper -> Al dia). Solo lee la biblioteca.
-    .then(() => (config.gestionarNfo ? revisar() : undefined)).catch((e) => console.error('[gestor]', (e as Error).message));
+    // Ya medido, se ve que nombres y .nfo se han quedado viejos (Scraper -> Al dia). Solo lee la biblioteca, en su hilo; tras un parcial, solo esas carpetas.
+    .then(() => (config.gestionarNfo ? revisarEnWorker(carpetas) : undefined)).catch((e) => console.error('[gestor]', (e as Error).message));
 }
 
 let escaneando = false;
@@ -504,7 +504,7 @@ async function escanearSiToca(motivo: string, solo?: string[], carpetas?: string
       .catch((e) => console.error('[imagenes-webp]', (e as Error).message));
     // Identificación automática de títulos nuevos sin .nfo (por TMDb o por ID en carpeta)
     void identificarPendientes().catch((e) => console.error('[identificar]', (e as Error).message));
-    medirTrasEscanear();
+    medirTrasEscanear(parcial ? carpetas : undefined);
   } catch (err) {
     console.error('[escaneo] fallo:', (err as Error).message);
   } finally {
