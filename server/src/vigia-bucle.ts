@@ -18,6 +18,9 @@ const marca = new Float64Array(compartido);
 const registro = join(dir, 'latido.log');
 const apuntar = (t: string) => { try { appendFileSync(registro, `${new Date().toISOString()}  ${t}\n`); } catch { /* nada que hacer */ } };
 
+/** Monótono y común a los dos hilos: con Date.now() un ajuste de hora de Windows parecía un atasco. */
+const paradoMs = () => Number(process.hrtime.bigint() / 1_000_000n) - marca[0];
+
 let apuntado = false;
 
 /*
@@ -38,7 +41,7 @@ function fotoDelSistema() {
   }
 }
 setInterval(() => {
-  const parado = Date.now() - marca[0];
+  const parado = paradoMs();
   if (parado < 1500) { apuntado = false; return; }
   if (apuntado) return;
   apuntado = true;
@@ -49,7 +52,7 @@ setInterval(() => {
     s.on('Debugger.paused', (m) => {
       const marcos = (m.params.callFrames as { functionName: string; url: string; location: { lineNumber: number } }[])
         .slice(0, 12).map((f) => `${f.functionName || '(anonima)'} ${f.url.replace(/^file:\/\/\/?/, '').replace(/.*\/server\//, '')}:${f.location.lineNumber + 1}`);
-      apuntar(`[pila] hilo principal parado ${Date.now() - marca[0]} ms | ${marcos.join(' < ')}`);
+      apuntar(`[pila] hilo principal parado ${paradoMs()} ms | ${marcos.join(' < ')}`);
       s.post('Debugger.resume', () => { s.disconnect(); });
     });
     s.post('Debugger.enable', () => { s.post('Debugger.pause'); });

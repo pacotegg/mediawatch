@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFile, appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import Fastify from 'fastify';
@@ -397,25 +397,22 @@ app.addHook('onResponse', async (req) => {
 
 {
   const registro = join(DATA_DIR, 'latido.log');
-  const apuntar = (texto: string) => {
-    try {
-      appendFileSync(registro, `${new Date().toISOString()}  ${texto}\n`);
-    } catch {
-      /* si no se puede apuntar, no se tumba el servidor por ello */
-    }
-  };
+  // Sin esperar al disco: apuntar un parón con C: saturado causaba otro. Si falla, no se tumba el servidor por ello.
+  const apuntar = (texto: string) => { appendFile(registro, `${new Date().toISOString()}  ${texto}\n`, () => {}); };
 
   const PERIODO = 1000;
   // A partir de medio segundo de retraso ya no es ruido del planificador.
   const AVISAR_DESDE = 500;
-  let ultimo = Date.now();
+  // Reloj monótono: cuando Windows corrige la hora (3-7 s casi a diario), Date.now() salta y parecía un parón.
+  let ultimo = performance.now();
   let atendidasAntes = 0;
 
   apuntar(`[arranque] vigilancia en marcha, avisa desde ${AVISAR_DESDE} ms de retraso`);
   setInterval(() => {
     const ahora = Date.now();
-    const retraso = ahora - ultimo - PERIODO;
-    ultimo = ahora;
+    const pulso = performance.now();
+    const retraso = Math.round(pulso - ultimo - PERIODO);
+    ultimo = pulso;
     if (retraso >= AVISAR_DESDE) {
       const enCurso = [...enVuelo.values()]
         .sort((a, b) => a.desde - b.desde)
@@ -443,8 +440,10 @@ db.exec('PRAGMA busy_timeout = 3000;');
 {
   const compartido = new SharedArrayBuffer(8);
   const marca = new Float64Array(compartido);
-  marca[0] = Date.now();
-  setInterval(() => { marca[0] = Date.now(); }, 250).unref();
+  // hrtime y no performance.now(): este último cuenta desde el arranque de cada hilo y no se puede comparar.
+  const latir = () => { marca[0] = Number(process.hrtime.bigint() / 1_000_000n); };
+  latir();
+  setInterval(latir, 250).unref();
   try {
     new Worker(new URL('./vigia-bucle.ts', import.meta.url), { workerData: { compartido, dir: DATA_DIR } }).unref();
   } catch (e) {

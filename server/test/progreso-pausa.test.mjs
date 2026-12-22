@@ -35,7 +35,8 @@ const pedir = (metodo, ruta, { cuerpo, galleta, cabeceras = {} } = {}) => fetch(
   signal: AbortSignal.timeout(8000),
 });
 const galletaDe = (res) => (res.headers.get('set-cookie') ?? '').split(';')[0];
-const senal = () => { const f = join(datos, 'actividad.timestamp'); return existsSync(f) ? Number(readFileSync(f, 'utf8')) : 0; };
+// La señal se escribe sin esperar al disco: se le da un momento antes de leerla.
+const senal = async () => { await esperar(300); const f = join(datos, 'actividad.timestamp'); return existsSync(f) ? Number(readFileSync(f, 'utf8')) : 0; };
 const informar = (position) => pedir('POST', '/api/progress', { galleta, cuerpo: { itemId, position, duration: 6840 } });
 
 before(async () => {
@@ -73,18 +74,18 @@ after(async () => {
 
 test('el progreso que avanza refresca la señal de actividad; el mismo informe repetido (pausa) no', async () => {
   assert.equal((await informar(100)).status, 200, 'primer informe');
-  const t1 = senal();
+  const t1 = await senal();
   assert.ok(t1 > 0, 'el primer informe marca actividad');
 
   await esperar(5300); // marcarActividad escribe el fichero como mucho cada 5 s: menos, y la prueba no distinguiría nada
   assert.equal((await informar(100)).status, 200, 'pausa: misma posición');
-  assert.equal(senal(), t1, 'una pausa no refresca la señal');
+  assert.equal(await senal(), t1, 'una pausa no refresca la señal');
 
   await esperar(5300); // marcarActividad escribe el fichero como mucho cada 5 s: menos, y la prueba no distinguiría nada
   assert.equal((await informar(100.4)).status, 200, 'pausa con ruido de medio segundo');
-  assert.equal(senal(), t1, 'menos de un segundo de diferencia sigue siendo pausa');
+  assert.equal(await senal(), t1, 'menos de un segundo de diferencia sigue siendo pausa');
 
   await esperar(5300); // marcarActividad escribe el fichero como mucho cada 5 s: menos, y la prueba no distinguiría nada
   assert.equal((await informar(115)).status, 200, 'avanza');
-  assert.ok(senal() > t1, 'avanzar sí refresca la señal');
+  assert.ok(await senal() > t1, 'avanzar sí refresca la señal');
 }, { timeout: 60000 });

@@ -14,7 +14,8 @@
  * el cliente va guardando mientras ve algo.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { config, DATA_DIR } from '../config.ts';
 
@@ -24,15 +25,18 @@ const MARGEN_MS = 5 * 60_000;
 const ARCHIVO_ACTIVIDAD = join(DATA_DIR, 'actividad.timestamp');
 let ultimaSenal = 0;
 let ultimoEscrito = 0;
+let escribiendo = false;
 
-/** La llaman la ruta de vídeo y la de progreso. */
+/**
+ * La llaman la ruta de vídeo y la de progreso. Se escribe sin esperar: con C: saturado (descompresiones) la escritura
+ * síncrona paraba el servidor entero hasta 5,9 s (medido el 22/12/2026).
+ */
 export function marcarActividad() {
   ultimaSenal = Date.now();
-  if (ultimaSenal - ultimoEscrito > 5000) {
+  if (!escribiendo && ultimaSenal - ultimoEscrito > 5000) {
     ultimoEscrito = ultimaSenal;
-    try {
-      writeFileSync(ARCHIVO_ACTIVIDAD, String(ultimaSenal), 'utf-8');
-    } catch {}
+    escribiendo = true;
+    writeFile(ARCHIVO_ACTIVIDAD, String(ultimaSenal), 'utf-8').catch(() => {}).finally(() => { escribiendo = false; });
   }
 }
 
@@ -40,7 +44,9 @@ export function hayAlguienViendo(): boolean {
   let senal = ultimaSenal;
   try {
     if (existsSync(ARCHIVO_ACTIVIDAD)) {
-      const fsSenal = parseInt(readFileSync(ARCHIVO_ACTIVIDAD, 'utf-8'), 10);
+      // Vacío = otro proceso lo está escribiendo ahora: vale la fecha del fichero.
+      const leido = parseInt(readFileSync(ARCHIVO_ACTIVIDAD, 'utf-8'), 10);
+      const fsSenal = Number.isFinite(leido) ? leido : statSync(ARCHIVO_ACTIVIDAD).mtimeMs;
       if (Number.isFinite(fsSenal) && fsSenal > senal) {
         senal = fsSenal;
       }
