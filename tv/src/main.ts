@@ -32,6 +32,7 @@ import { quitarEsquema, urlServidor } from './servidor-url.ts';
 import { pasarAConvertir, posicionDeReintento } from './reintento.ts';
 import { etiquetaNR } from './edad.ts';
 import { colocarFilas } from './logos.ts';
+import { guardarPortada, leerPortada } from './portada-guardada.ts';
 // El formato es el mismo en los dos clientes: un solo descodificador.
 import { PintorPgs } from '../../web/src/lib/pgs.ts';
 
@@ -602,6 +603,7 @@ async function pantallaPortada(volviendo = false) {
       datos = await api.portada();
       if (turno !== turnoPantalla) return;
       portadaGuardada = { datos, cuando: Date.now() };
+      guardarPortada(localStorage, datos, bibliotecas);
     } catch (e) {
     if (turno !== turnoPantalla) return;
     if ((e as { status?: number }).status === 401) {
@@ -7744,24 +7746,58 @@ function quitarArranque() {
 }
 window.setTimeout(quitarArranque, 10_000);
 
+/**
+ * Trae la portada de verdad después de pintar la guardada. Si nadie ha tocado el mando se cambia en el sitio; si ya se está
+ * moviendo, se deja lista para la próxima vez que se vuelva al inicio. Sin servidor, lo dice una vez y sigue intentándolo.
+ */
+async function refrescarPortada(avisado = false): Promise<void> {
+  const turno = turnoPantalla;
+  const tecla = ultimaTecla;
+  try {
+    const [b, datos] = await Promise.all([api.bibliotecas(), api.portada()]);
+    bibliotecas = b;
+    portadaGuardada = { datos, cuando: Date.now() };
+    guardarPortada(localStorage, datos, b);
+    publicarVistaPrevia(datos.rows);
+    if (turno === turnoPantalla && tecla === ultimaTecla) void pantallaPortada(true);
+    if (avisado) aviso(tr('Ya hay conexión con el servidor', 'Connected to the server'));
+  } catch (e) {
+    if ((e as { status?: number }).status === 401) {
+      olvidarToken();
+      void pantallaConexion();
+      return;
+    }
+    if (!avisado) aviso(tr('El servidor no contesta. Reintentando…', 'The server is not responding. Retrying…'));
+    window.setTimeout(() => void refrescarPortada(true), 6000);
+  }
+}
+
 async function arrancar() {
   if (!token()) {
     quitarArranque();
     void pantallaConexion();
     return;
   }
-  try {
-    bibliotecas = await api.bibliotecas();
-  } catch (e) {
-    bibliotecas = [];
+  // Con una portada guardada se pinta al momento y se refresca por detrás; sin ella, como siempre.
+  const deAntes = leerPortada<DatosPortada, typeof bibliotecas>(localStorage);
+  if (deAntes) {
+    bibliotecas = deAntes.bibliotecas;
+    portadaGuardada = { datos: deAntes.datos, cuando: Date.now() };
+  } else {
+    try {
+      bibliotecas = await api.bibliotecas();
+    } catch (e) {
+      bibliotecas = [];
+    }
   }
   // Solo el administrador borra: a los demás no se les enseña el botón.
   api.yo().then((u) => {
     soyAdmin = u.is_admin === 1;
     perfilInfantil = Boolean(u.kid_ratings && u.kid_ratings.length > 0);
   }).catch(() => undefined);
-  pantallaPortada().then(() => {
+  pantallaPortada(Boolean(deAntes)).then(() => {
     quitarArranque();
+    if (deAntes) void refrescarPortada();
     // Filas en el menú de la tele (ver vista-previa.ts) con lo que ya trajo la portada.
     if (portadaGuardada) publicarVistaPrevia(portadaGuardada.datos.rows);
     // Abierta desde una carátula del menú de la tele: a su ficha.

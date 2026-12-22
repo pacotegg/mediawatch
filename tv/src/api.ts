@@ -1,6 +1,7 @@
 /** Cliente del servidor TvWatch para la televisión. */
 import { ajustes } from './ajustes';
 import { apuntar, confirmar, idAparato, pendientes } from './registro';
+import { CLAVE_PORTADA } from './portada-guardada';
 import { alOcultar, alVolver, quitar as quitarDeVuelo, registrar } from './vuelo';
 
 const SERVIDOR_KEY = 'cineteca.tv.servidor';
@@ -46,6 +47,7 @@ export function token(): string | null {
 export function guardarToken(valor: string) {
   try {
     localStorage.setItem(TOKEN_KEY, valor);
+    localStorage.removeItem(CLAVE_PORTADA); // era de otro perfil
   } catch (e) {
     /* idem */
   }
@@ -54,6 +56,7 @@ export function guardarToken(valor: string) {
 export function olvidarToken() {
   try {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(CLAVE_PORTADA);
   } catch (e) {
     /* idem */
   }
