@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cajaVisible, lumaVisible, pintarParaFondoOscuro, UMBRAL_OSCURO } from '../src/media/logos-estudio.ts';
+import { cajaVisible, lumaVisible, marcaDe, pintarParaFondoOscuro, UMBRAL_OSCURO } from '../src/media/logos-estudio.ts';
 
 const dibujo = (w, h, color) => {
   const b = new Uint8Array(w * h * 4);
@@ -93,4 +93,16 @@ test('cajaOpaca: una caja opaca, aunque tenga margen transparente, sí; letras s
   // Letras: rayas sueltas dentro de su recuadro.
   assert.equal(cajaOpaca(lienzo(20, 10, (x) => x % 3 === 0), 20), false);
   assert.equal(cajaOpaca(lienzo(20, 10, () => false), 20), false);
+});
+
+/** La misma marca con dos dibujos distintos salía dos veces en la ficha (castillo de Disney + Disney Animation, 22/12/2026). */
+test('marcaDe junta los estudios de una misma marca y deja fuera los que solo se parecen', () => {
+  const junta = (...n) => new Set(n.map(marcaDe)).size === 1 && marcaDe(n[0]) !== null;
+  assert.ok(junta('Walt Disney Pictures', 'Walt Disney Animation Studios', 'Walt Disney Feature Animation', 'Disney Channel'));
+  assert.ok(junta('Marvel Studios', 'Marvel Entertainment'));
+  assert.ok(junta('BBC One', 'BBC Two', 'BBC'));
+  assert.ok(junta('20th Century Fox', 'Fox 2000 Pictures', 'FOX', '20th Television', '20th Century Fox Television'));
+  for (const n of ['Robert Fox Productions', 'Fox Searchlight Pictures', 'StudioCanal', 'Canal+', 'Warner Bros. Pictures', 'DC', 'Pixar', 'Appian Way', 'Icon Film Distribution', 'ABCD']) {
+    assert.equal(marcaDe(n), null, n);
+  }
 });

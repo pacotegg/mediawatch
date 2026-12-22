@@ -401,3 +401,37 @@ export function huellaDe(ruta: string): string {
   huellas.set(ruta, v);
   return v;
 }
+
+/*
+ * La misma marca con dos logos distintos (22/12/2026): «Walt Disney Pictures, Walt Disney Animation Studios» ponía el castillo y
+ * la firma; «Marvel Studios, Marvel Entertainment», Marvel dos veces. No son ficheros iguales, así que la huella no los ve. Lista
+ * corta y a mano, sacada de mirar todos los pares de la biblioteca: por parecido del nombre caerían productoras ajenas (Robert Fox
+ * no es la Fox) y Searchlight o StudioCanal tienen identidad propia.
+ */
+const MARCAS: [string, RegExp][] = [
+  ['disney', /\bdisney\b/],
+  ['marvel', /^marvel\b/],
+  ['dreamworks', /\bdreamworks\b/],
+  ['fox', /^(fox|fox 2000 pictures|fox television.*)$|\b(20th|twentieth) (century|television)\b/],
+  ['bbc', /^bbc\b/],
+  ['channel4', /^channel 4\b/],
+  ['abc', /^abc\b/],
+  ['amc', /^amc\b/],
+  ['cbs', /^cbs\b/],
+  ['espn', /^espn\b/],
+  ['arte', /^arte\b/],
+  ['ard', /^ard\b/],
+  ['amblin', /^amblin\b/],
+  ['icon', /^icon (entertainment|productions)\b/],
+  ['mikros', /^mikros\b/],
+  ['skydance', /^skydance\b/],
+  ['zentropa', /^zentropa\b/],
+  ['henson', /^(the )?(jim )?henson\b/],
+];
+
+/** Marca a la que pertenece un estudio, o `null` si no está en la lista. De cada marca se enseña un solo logo: el primero. */
+export function marcaDe(estudio: string): string | null {
+  const n = estudio.toLowerCase().trim();
+  const m = MARCAS.find(([, patron]) => patron.test(n));
+  return m ? m[0] : null;
+}

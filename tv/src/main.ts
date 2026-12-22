@@ -2142,7 +2142,7 @@ async function pantallaFicha(id: number, volverA?: (() => void) | null, focoInic
   const esSerie = ficha.kind === 'show';
   const fichero = ficha.files.filter((f) => !f.episode_id)[0];
   const progreso = ficha.progress.filter((p) => p.episode_id === null)[0];
-  const reanudar = ajustes().reanudar && progreso && !progreso.watched && progreso.position >= 45 ? progreso.position : 0;
+  let reanudar = ajustes().reanudar && progreso && !progreso.watched && progreso.position >= 45 ? progreso.position : 0;
   /*
    * Fichero cuyas pistas se enseñan en la ficha: la película, o en una serie el
    * episodio que toca (o el primero). Lo que se elige en una serie vale, por idioma,
@@ -2195,7 +2195,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
     if (distintos.length) etiquetas.push('Subs: ' + distintos.slice(0, 3).map(idioma).join(', '));
   }
 
-  const vista = progreso && progreso.watched === 1;
+  let vista = Boolean(progreso && progreso.watched === 1);
   let esFavorita = ficha.favorite === 1;
   let enWatchlist = Boolean(ficha.watchlist);
   let acciones = '';
@@ -2262,12 +2262,11 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
         '<div class="ficha-titulo-es">' + esc(ficha.title) + '</div>'
       : '<h1 class="ficha-titulo">' + esc(ficha.title) + '</h1>') +
 
-    (datos.length || vista
-      ? '<div class="linea-datos">' +
+    // Siempre presente (vacía no ocupa: ver CSS), para poder poner la marca «Vista» sin repintar la ficha.
+    ('<div class="linea-datos">' +
         datos.map((d) => '<span>' + esc(d) + '</span>').join('') +
         (vista ? '<span class="chip-vista">Vista</span>' : '') +
-        '</div>'
-      : '') +
+        '</div>') +
     (generos ? '<div class="linea-generos">' + esc(generos) + '</div>' : '') +
     notasHtml(ficha) +
     (premiosEnEspanol(ficha.premios) ? '<div class="linea-premios">' + esc(premiosEnEspanol(ficha.premios)) + '</div>' : '') +
@@ -2421,12 +2420,31 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
   const bVista = marco.querySelector<HTMLElement>('[data-vista]');
   if (bVista) {
     bVista.addEventListener('click', () => {
-      // Aquí sí se repinta (cambia «Reanudar» y la marca «Vista»), pero el foco
-      // vuelve al mismo botón y no a Reproducir.
+      // Se cambia en el sitio, como favoritos: repintar la ficha entera parecía una recarga (22/12/2026).
       api
         .marcarVista(ficha.id, !vista)
-        .then(() => pantallaFicha(ficha.id, vengoDe, focoInicialId))
-        .then(() => enfocar(marco.querySelector<HTMLElement>('[data-vista]')))
+        .then(() => {
+          vista = !vista;
+          // El servidor deja la posición a cero tanto al marcar como al desmarcar: ya no hay nada que reanudar.
+          const p = ficha.progress.filter((x) => x.episode_id === null)[0];
+          if (p) { p.watched = vista ? 1 : 0; p.position = 0; }
+          else ficha.progress.push({ episode_id: null, position: 0, duration: null, watched: vista ? 1 : 0 });
+          // Si mientras contestaba se salió de la ficha, no hay nada que pintar.
+          if (!bVista.isConnected) return;
+          reanudar = 0;
+          const rotulo = vista ? 'Vista · quitar' : 'Marcar vista';
+          bVista.classList.toggle('activo', vista);
+          bVista.innerHTML = iconoAccion(vista ? 'vistaSi' : 'vista') + '<span class="rotulo">' + rotulo + '</span>';
+          bVista.setAttribute('aria-label', rotulo);
+          if (bRep) bRep.innerHTML = iconoAccion('play') + 'Reproducir';
+          if (bCero && bCero.parentElement) bCero.parentElement.removeChild(bCero);
+          const linea = marco.querySelector<HTMLElement>('.linea-datos');
+          const chip = marco.querySelector<HTMLElement>('.chip-vista');
+          if (vista && !chip && linea) linea.insertAdjacentHTML('beforeend', '<span class="chip-vista">Vista</span>');
+          else if (!vista && chip && chip.parentElement) chip.parentElement.removeChild(chip);
+          indexar();
+          avisoRapido(vista ? 'Marcada como vista' : 'Marcada como no vista');
+        })
         .catch(() => aviso('No se pudo guardar'));
     });
   }

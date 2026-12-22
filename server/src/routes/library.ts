@@ -25,7 +25,7 @@ import { paginaTrailer, trailerDe } from '../media/trailers.ts';
 import { toString as qrComoSvg } from 'qrcode';
 import { parsearRango } from '../media/rango.ts';
 import { etiquetasTecnicas } from '../media/etiquetas.ts';
-import { aspectoDe, huellaDe, sinMargen, versionClara } from '../media/logos-estudio.ts';
+import { aspectoDe, huellaDe, marcaDe, sinMargen, versionClara } from '../media/logos-estudio.ts';
 import { notificarProgresoAPlex } from '../media/plex.ts';
 
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
@@ -1094,8 +1094,10 @@ export default async function libraryRoutes(app: FastifyInstance) {
       const ruta = await logoDeUnEstudio(parte);
       if (!ruta) continue;
       const huella = huellaDe(ruta);
-      if (vistos.has(huella)) continue;
+      const marca = marcaDe(parte);
+      if (vistos.has(huella) || (marca && vistos.has('marca:' + marca))) continue;
       vistos.add(huella);
+      if (marca) vistos.add('marca:' + marca);
       res.push({ nombre: parte, ruta });
     }
     return res;

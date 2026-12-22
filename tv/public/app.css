@@ -1446,6 +1446,10 @@ body.rend-rapido .lamina img {
   font-weight: 700;
 }
 
+.linea-datos:empty {
+  display: none;
+}
+
 .linea-datos span {
   margin-right: 26px;
 }
