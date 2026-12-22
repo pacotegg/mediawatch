@@ -6,7 +6,7 @@ import { claveAnterior } from '../media/claves.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
-import { readFile, stat as statAsync, writeFile } from 'node:fs/promises';
+import { readFile, rename, stat as statAsync, unlink, writeFile } from 'node:fs/promises';
 import { parsearRango } from '../media/rango.ts';
 import { ocrSupAVtt, srtToVtt } from '../media/pgs-ocr.ts';
 import { ventanaPgs } from '../media/pgs-original.ts';
@@ -373,24 +373,44 @@ async function extraerYOcrPgs(
  * una sola extracción por pista, compartida por quien la pida, que sigue aunque el cliente se vaya (así la próxima vez
  * sale de la caché) y con un tope de tiempo por si ffmpeg se cuelga.
  */
-const extracciones = new Map<string, Promise<string>>();
-function extraerSubtituloIncrustado(ruta: string, streamIndex: number, cachePath: string): Promise<string> {
-  const clave = cachePath;
-  const en = extracciones.get(clave);
-  if (en) return en;
-  const tarea = (async () => {
-    const proc = spawn(
-      config.ffmpeg,
-      ['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', ruta, '-map', `0:${streamIndex}`, '-f', 'webvtt', 'pipe:1'],
-      { windowsHide: true, timeout: 15 * 60_000 },
-    );
-    proc.on('error', (e) => console.error('[subtitulos] no arrancó ffmpeg:', e.message));
-    const vtt = await recoger(proc);
-    if (vtt) await writeFile(cachePath, vtt).catch(() => {});
-    return vtt;
-  })().finally(() => extracciones.delete(clave));
-  extracciones.set(clave, tarea);
-  return tarea;
+const extracciones = new Map<string, Promise<void>>();
+let lecturas = 0;
+/** Cuantas veces se ha leido un fichero entero para sacar subtitulos (para las pruebas). */
+export const lecturasDeSubtitulos = () => lecturas;
+/**
+ * Y en esa lectura se sacan TODAS las pistas de texto (22/12/2026): la web pide de golpe las del fichero y eran cuatro lecturas enteras a la vez del
+ * mismo disco. `cacheDe` dice donde se guarda cada pista. Cada una va a un temporal y se renombra al final: a medias no cuenta.
+ */
+export async function extraerSubtituloIncrustado(ruta: string, streamIndex: number, textuales: number[], cacheDe: (indice: number) => string): Promise<string> {
+  const deOtro = extracciones.get(ruta);
+  if (deOtro) {
+    await deOtro;
+    // Si a la suya le fallo esta pista, se intenta aqui; lo normal es que ya este guardada.
+    if (!existsSync(cacheDe(streamIndex))) return extraerSubtituloIncrustado(ruta, streamIndex, [], cacheDe);
+  } else {
+    const pistas = [...new Set([streamIndex, ...textuales])].filter((i) => i === streamIndex || !existsSync(cacheDe(i)));
+    const tarea = (async () => {
+      const parte = (i: number) => `${cacheDe(i)}.parte`;
+      const correr = (cuales: number[]) => new Promise<boolean>((hecho) => {
+        lecturas++;
+        const proc = spawn(
+          config.ffmpeg,
+          ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', ruta, ...cuales.flatMap((i) => ['-map', `0:${i}`, '-f', 'webvtt', parte(i)])],
+          { windowsHide: true, timeout: 15 * 60_000, stdio: 'ignore' },
+        );
+        proc.on('error', (e) => { console.error('[subtitulos] no arrancó ffmpeg:', e.message); hecho(false); });
+        proc.on('close', (codigo) => hecho(codigo === 0));
+      });
+      // Una pista rara no puede dejar sin subtítulos a la que se ha pedido: si juntas fallan, va ella sola.
+      let sacadas = (await correr(pistas)) ? pistas : [];
+      if (!sacadas.length && pistas.length > 1 && (await correr([streamIndex]))) sacadas = [streamIndex];
+      for (const i of sacadas) await rename(parte(i), cacheDe(i)).catch(() => {});
+      for (const i of pistas) await unlink(parte(i)).catch(() => {});
+    })().finally(() => extracciones.delete(ruta));
+    extracciones.set(ruta, tarea);
+    await tarea;
+  }
+  return readFile(cacheDe(streamIndex), 'utf8').catch(() => '');
 }
 
 export default async function playRoutes(app: FastifyInstance) {
@@ -1044,7 +1064,8 @@ export default async function playRoutes(app: FastifyInstance) {
       const streamIndex = Number(id.slice(9));
       const extra = Number(fileId) < 0 ? fileRow(Number(fileId)) : undefined;
       // SQLite reutiliza el número de un extra borrado: con la ruta en el nombre, el nuevo no hereda sus subtítulos.
-      const cachePath = join(SUBS_CACHE, `${extra ? 'extra-' + createHash('sha1').update(extra.path).digest('hex') : fileId}-${streamIndex}.vtt`);
+      const cacheDe = (i: number) => join(SUBS_CACHE, `${extra ? 'extra-' + createHash('sha1').update(extra.path).digest('hex') : fileId}-${i}.vtt`);
+      const cachePath = cacheDe(streamIndex);
       if (existsSync(cachePath)) {
         const vtt = readFileSync(cachePath, 'utf8');
         return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
@@ -1061,7 +1082,7 @@ export default async function playRoutes(app: FastifyInstance) {
         return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
       }
 
-      const vtt = await extraerSubtituloIncrustado(file.path, streamIndex, cachePath);
+      const vtt = await extraerSubtituloIncrustado(file.path, streamIndex, info.subs.filter((s) => s.textual).map((s) => s.streamIndex), cacheDe);
       return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
     }
 

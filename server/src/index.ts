@@ -226,16 +226,15 @@ app.addHook('onSend', async (req, reply, payload) => {
   // seguiría dando 410 desde la caché del cliente (visto con un 410 de un servidor de pruebas en el mismo puerto).
   if (reply.statusCode >= 400 && req.url.startsWith('/api/') && !reply.getHeader('cache-control')) reply.header('Cache-Control', 'no-store');
   if (String(reply.getHeader('content-type') ?? '').startsWith('text/html') && !req.url.startsWith('/trailer') && !req.url.startsWith('/tv/')) {
-    reply.header('Content-Security-Policy-Report-Only', CSP_WEB);
+    reply.header('Content-Security-Policy', CSP_WEB);
   }
   return payload;
 });
 
 /*
- * Política de seguridad de contenido de la web, de momento SOLO INFORMANDO (no bloquea nada): lo
- * que la incumpla queda en data/csp.log. Cuando el log siga vacío con uso normal, se pasa la
- * cabecera a `Content-Security-Policy` y un script inyectado (como el del buscador por diálogo,
- * 14/10/2026) ya no se ejecutaría. hls.js necesita blob: para su worker y para MSE; el único
+ * Política de seguridad de contenido de la web: un script inyectado (como el del buscador por diálogo,
+ * 14/10/2026) no se ejecuta. Estuvo solo informando del 14/10 al 22/12/2026, sin una sola infracción; desde
+ * entonces bloquea. Lo que la incumpla queda en data/csp.log. hls.js necesita blob: para su worker y para MSE; el único
  * iframe externo es el tráiler de youtube-nocookie.
  */
 const CSP_WEB = [

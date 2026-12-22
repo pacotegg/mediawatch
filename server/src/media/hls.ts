@@ -191,6 +191,7 @@ function ultimoSegmentoEnDisco(dir: string, desde: number): number {
   }
 }
 
+const vivo = (s: Sesion) => s.proc.exitCode === null && s.proc.signalCode === null;
 const rutaSegmento = (dir: string, n: number) => join(dir, `${n}.ts`);
 
 function matar(s: Sesion) {
@@ -347,6 +348,12 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   ];
 }
 
+type Lanzar = (args: string[], opciones: { stdio: ['ignore', 'ignore', 'pipe'] }) => ReturnType<typeof lanzarFfmpeg>;
+const lanzarFfmpeg = (args: string[], opciones: { stdio: ['ignore', 'ignore', 'pipe'] }) => spawn(config.ffmpeg, args, opciones);
+let lanzar: Lanzar = lanzarFfmpeg;
+/** Solo para las pruebas: un ffmpeg que se cae cuando se le dice. */
+export function usarFfmpegDePrueba(otro: Lanzar) { lanzar = otro; }
+
 function arrancar(p: PeticionSegmento, desde: number): Sesion {
   const k = clave(p);
   const anterior = sesiones.get(k);
@@ -355,7 +362,7 @@ function arrancar(p: PeticionSegmento, desde: number): Sesion {
   const dir = join(RAIZ, `${k.replace(/[|]/g, '_')}-${desde}`);
   mkdirSync(dir, { recursive: true });
 
-  const proc = spawn(config.ffmpeg, argumentos(p, desde, dir), { stdio: ['ignore', 'ignore', 'pipe'] });
+  const proc = lanzar(argumentos(p, desde, dir), { stdio: ['ignore', 'ignore', 'pipe'] });
   prioridadDeReproduccion(proc);
   const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo };
 
@@ -384,7 +391,7 @@ function arrancar(p: PeticionSegmento, desde: number): Sesion {
  * alguien ha saltado: se reinicia ffmpeg en ese punto en vez de esperar a que
  * llegue codificando, que podrían ser minutos.
  */
-export async function segmento(p: PeticionSegmento, esperaMs = 40_000): Promise<Buffer> {
+export async function segmento(p: PeticionSegmento, esperaMs = 40_000, reintento = false): Promise<Buffer> {
   const k = clave(p);
   let sesion = sesiones.get(k);
 
@@ -403,7 +410,9 @@ export async function segmento(p: PeticionSegmento, esperaMs = 40_000): Promise<
   // o si va más de ALCANCE trozos por delante de lo que ffmpeg ya ha escrito en disco,
   // es un salto del usuario (seek) y hay que reiniciar ffmpeg directamente en ese punto.
   let sirve = false;
-  if (sesion && !sesion.muerta && p.segmento >= sesion.desde) {
+  // Un ffmpeg que ya termino no va a producir nada mas. Sin mirarlo, una sesion rota contestaba 503 al instante a cada peticion y cada peticion le
+  // renovaba la vida: no se recuperaba nunca (17/12/2026, 31 seguidos en dos minutos).
+  if (sesion && !sesion.muerta && vivo(sesion) && p.segmento >= sesion.desde) {
     const ultimo = ultimoSegmentoEnDisco(sesion.dir, sesion.desde);
     sirve = p.segmento > ultimo && p.segmento <= ultimo + ALCANCE;
   }
@@ -423,11 +432,16 @@ export async function segmento(p: PeticionSegmento, esperaMs = 40_000): Promise<
     }
     // Un `kill()` deja `exitCode` en null y pone `signalCode`: sin mirar los dos (y `muerta`), quien esperaba un trozo de
     // una sesión sustituida por un salto se quedaba los 40 s enteros en vez de fallar al momento.
-    if ((sesion.muerta || sesion.proc.exitCode !== null || sesion.proc.signalCode !== null) && !existsSync(rutaFinal)) {
+    if ((sesion.muerta || !vivo(sesion)) && !existsSync(rutaFinal)) {
+      // Se cayo solo (no lo sustituyo un salto ni lo cerro nadie): un segundo intento limpio antes de rendirse.
+      if (!sesion.muerta && !reintento) return segmento(p, Math.max(5_000, limite - Date.now()), true);
       throw new Error('La conversión terminó sin producir ese trozo');
     }
     await new Promise((r) => setTimeout(r, 120));
   }
+  // Vivo pero atascado: se quita, para que la siguiente peticion empiece de cero en vez de esperar otros 40 s al mismo proceso.
+  console.error(`[hls] fichero ${p.fileId}, ${p.calidad.nombre}, trozo ${p.segmento}: ${Math.round(esperaMs / 1000)} s sin salir (la sesion empezaba en ${sesion.desde})`);
+  if (sesiones.get(k) === sesion) matar(sesion);
   throw new Error('El trozo tardó demasiado en prepararse');
 }
 
