@@ -47,9 +47,14 @@ const FILAS_MINIMAS = 3;
 /** Donde queda pegada arriba la seccion de episodios al entrar en ella. */
 const MARGEN_SECCION = 28;
 
-type Nodo = { el: HTMLElement; x: number; y: number; ancho: number; alto: number; menu: boolean; alfabeto: boolean };
+type Nodo = {
+  el: HTMLElement; x: number; y: number; ancho: number; alto: number; menu: boolean; alfabeto: boolean;
+  // Dentro de qué está. Se mira una vez al medir y no en cada tecla para cada tarjeta.
+  carrusel: HTMLElement | null; acciones: Element | null; heroe: Element | null; primero: boolean;
+};
 
 let indice: Nodo[] = [];
+let porElemento = new Map<HTMLElement, Nodo>();
 
 /** Posición dentro del documento, sin que las transformaciones la falseen. */
 function posicion(el: HTMLElement) {
@@ -64,22 +69,32 @@ function posicion(el: HTMLElement) {
   return { x, y };
 }
 
+function medir(el: HTMLElement) {
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  const p = posicion(el);
+  const carrusel = el.closest('[data-carrusel]') as HTMLElement | null;
+  const nodo: Nodo = {
+    el,
+    x: p.x + el.offsetWidth / 2,
+    y: p.y + el.offsetHeight / 2,
+    ancho: el.offsetWidth,
+    alto: el.offsetHeight,
+    menu: !!el.closest('[data-menu]'),
+    alfabeto: !!el.closest('[data-alfabeto]'),
+    carrusel,
+    acciones: el.closest('.acciones'),
+    heroe: el.closest('[data-heroe-texto]'),
+    primero: !!carrusel && carrusel.querySelector('[data-nav]') === el,
+  };
+  indice.push(nodo);
+  porElemento.set(el, nodo);
+}
+
 /** Se llama una vez tras pintar; navegar después no vuelve a medir nada. */
 export function indexar() {
   indice = [];
-  document.querySelectorAll<HTMLElement>('[data-nav]').forEach((el) => {
-    if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
-    const p = posicion(el);
-    indice.push({
-      el,
-      x: p.x + el.offsetWidth / 2,
-      y: p.y + el.offsetHeight / 2,
-      ancho: el.offsetWidth,
-      alto: el.offsetHeight,
-      menu: !!el.closest('[data-menu]'),
-      alfabeto: !!el.closest('[data-alfabeto]'),
-    });
-  });
+  porElemento = new Map();
+  document.querySelectorAll<HTMLElement>('[data-nav]').forEach(medir);
 }
 
 /**
@@ -91,24 +106,15 @@ export function indexar() {
  * siempre el mismo por pagina.
  */
 export function indexarAdemas(nuevos: HTMLElement[]) {
-  nuevos.forEach((el) => {
-    if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
-    const p = posicion(el);
-    indice.push({
-      el,
-      x: p.x + el.offsetWidth / 2,
-      y: p.y + el.offsetHeight / 2,
-      ancho: el.offsetWidth,
-      alto: el.offsetHeight,
-      menu: !!el.closest('[data-menu]'),
-      alfabeto: !!el.closest('[data-alfabeto]'),
-    });
-  });
+  nuevos.forEach(medir);
 }
 
 export const enfocables = (): HTMLElement[] => indice.map((n) => n.el);
 
+let ultimoFoco: HTMLElement | null = null;
 export function actual(): HTMLElement | null {
+  // El último que se enfocó, si sigue siéndolo; si no, se busca por todo el documento.
+  if (ultimoFoco && ultimoFoco.isConnected && ultimoFoco.classList.contains('enfocado')) return ultimoFoco;
   return document.querySelector<HTMLElement>('.enfocado');
 }
 
@@ -216,7 +222,28 @@ export function anadirPorArriba(pista: HTMLElement, html: string) {
   const y = -(parseFloat((/translateY\((-?[0-9.]+)px\)/.exec(pista.style.transform || '') || ['', '0'])[1]) || 0);
   pista.insertAdjacentHTML('afterbegin', html);
   const crecio = pista.offsetHeight - antes;
-  pista.style.transform = 'translateY(' + -Math.round(y + crecio) + 'px)';
+  colocarSinAnimar(pista, y + crecio);
+}
+
+/** Recoloca una lista de golpe, sin que se vea correr: para cuando lo que cambia es la lista y no el foco. */
+function colocarSinAnimar(pista: HTMLElement, y: number) {
+  pista.style.transition = 'none';
+  pista.style.transform = 'translateY(' + -Math.round(y) + 'px)';
+  void pista.offsetHeight; // que el navegador lo dé por hecho antes de devolverle la transición
+  pista.style.transition = '';
+}
+
+/** A qué altura de la ventana se ve `el`, para dejarlo en el mismo sitio al volver. */
+export function alturaEnVentana(pista: HTMLElement, el: HTMLElement): number {
+  return el.offsetTop + (parseFloat((/translateY\((-?[0-9.]+)px\)/.exec(pista.style.transform || '') || ['', '0'])[1]) || 0);
+}
+
+/** Desplaza la lista para que `el` se vea a esa altura de la ventana. */
+export function situarEnVentana(ventana: HTMLElement, el: HTMLElement, altura: number) {
+  const pista = ventana.firstElementChild as HTMLElement | null;
+  if (!pista) return;
+  const maximo = Math.max(0, pista.offsetHeight - ventana.offsetHeight);
+  colocarSinAnimar(pista, Math.max(0, Math.min(el.offsetTop - altura, maximo)));
 }
 
 /** Coloca la fila de `el` arriba del todo de la ventana, dejando asomar la anterior. */
@@ -224,8 +251,7 @@ export function situarFila(ventana: HTMLElement, el: HTMLElement) {
   const pista = ventana.firstElementChild as HTMLElement | null;
   if (!pista) return;
   const maximo = Math.max(0, pista.offsetHeight - ventana.offsetHeight);
-  const objetivo = Math.max(0, Math.min(el.offsetTop - 56, maximo));
-  pista.style.transform = 'translateY(' + -Math.round(objetivo) + 'px)';
+  colocarSinAnimar(pista, Math.max(0, Math.min(el.offsetTop - 56, maximo)));
 }
 
 /**
@@ -339,14 +365,7 @@ export function alEnfocarEnTodas(fn: (el: HTMLElement) => void) {
 export function enfocar(el: HTMLElement | null | undefined) {
   if (!el) return;
   if (!el.closest('[data-menu]') && !el.closest('[data-alfabeto]')) ultimoDelContenido = el;
-  if (alCambiarFoco) alCambiarFoco(el);
-  if (alEnfocarSiempre) alEnfocarSiempre(el);
-
-  const previo = actual();
-  if (previo) previo.classList.remove('enfocado');
-  el.classList.add('enfocado');
-
-  const nodo = indice.filter((n) => n.el === el)[0];
+  const nodo = porElemento.get(el);
 
   const carrusel = el.closest('[data-carrusel]') as HTMLElement | null;
   if (carrusel) desplazarCarrusel(carrusel, el);
@@ -361,6 +380,14 @@ export function enfocar(el: HTMLElement | null | undefined) {
   if (panelFiltro) el.scrollIntoView({ block: 'nearest' });
 
   desplazarVertical(el, nodo);
+
+  // Al final, con todas las medidas ya leídas: cambiar antes la clase o el rótulo obligaba a recalcular la página en medio.
+  const previo = actual();
+  if (previo) previo.classList.remove('enfocado');
+  el.classList.add('enfocado');
+  ultimoFoco = el;
+  if (alCambiarFoco) alCambiarFoco(el);
+  if (alEnfocarSiempre) alEnfocarSiempre(el);
 }
 
 /**
@@ -390,21 +417,17 @@ function mejorEn(desde: Nodo, direccion: number, excluir?: HTMLElement, soloDent
   const desplazamientos = new Map<Element, number>();
   const xVisible = (n: Nodo) => {
     if (!vertical) return n.x;
-    const c = n.el.closest('[data-carrusel]');
+    const c = n.carrusel;
     if (!c) return n.x;
     let d = desplazamientos.get(c);
     if (d === undefined) { d = desplazamientoDe(n.el); desplazamientos.set(c, d); }
     return n.x + d;
   };
 
-  const esPrimeroDeCarrusel = (el: HTMLElement) => {
-    const c = el.closest('[data-carrusel]');
-    return c ? c.querySelector<HTMLElement>('[data-nav]') === el : false;
-  };
-  const cDesde = desde.el.closest('[data-carrusel]');
-  const aDesde = desde.el.closest('.acciones');
-  const hDesde = desde.el.closest('[data-heroe-texto]');
-  const desdeEsPrimero = vertical && esPrimeroDeCarrusel(desde.el);
+  const cDesde = desde.carrusel;
+  const aDesde = desde.acciones;
+  const hDesde = desde.heroe;
+  const desdeEsPrimero = vertical && desde.primero;
   const desdeSinScroll = cDesde ? desplazamientoDe(desde.el) === 0 : true;
 
   type Candidato = { nodo: Nodo; avance: number; desvio: number };
@@ -417,22 +440,24 @@ function mejorEn(desde: Nodo, direccion: number, excluir?: HTMLElement, soloDent
     if (excluir && excluir.contains(n.el)) continue;
     if (soloDentro && !soloDentro.contains(n.el)) continue;
 
-    const dx = xVisible(n) - xDesde;
+    // Lo que no avanza hacia donde se va se descarta con las medidas, sin mirar nada más.
     const dy = n.y - desde.y;
+    if (direccion === TECLA.ARRIBA ? -dy <= 8 : direccion === TECLA.ABAJO ? dy <= 8 : Math.abs(dy) > 70) continue;
+    const dx = xVisible(n) - xDesde;
 
     // En vertical, nunca considerar elementos del mismo carrusel, barra de acciones o botones del héroe
     if (vertical) {
-      if (cDesde && n.el.closest('[data-carrusel]') === cDesde) continue;
-      if (aDesde && n.el.closest('.acciones') === aDesde) continue;
-      if (hDesde && n.el.closest('[data-heroe-texto]') === hDesde) continue;
+      if (cDesde && n.carrusel === cDesde) continue;
+      if (aDesde && n.acciones === aDesde) continue;
+      if (hDesde && n.heroe === hDesde) continue;
     }
 
     // En horizontal, nunca cruzar a filas superiores o inferiores
     if (!vertical) {
       if (Math.abs(dy) > 70) continue;
-      if (cDesde && n.el.closest('[data-carrusel]') !== cDesde) continue;
-      if (aDesde && n.el.closest('.acciones') !== aDesde) continue;
-      if (hDesde && n.el.closest('[data-heroe-texto]') !== hDesde) continue;
+      if (cDesde && n.carrusel !== cDesde) continue;
+      if (aDesde && n.acciones !== aDesde) continue;
+      if (hDesde && n.heroe !== hDesde) continue;
     }
 
     // Lo que está fuera de la pantalla horizontalmente no es candidato al subir o bajar
@@ -453,8 +478,7 @@ function mejorEn(desde: Nodo, direccion: number, excluir?: HTMLElement, soloDent
       desvio = Math.abs(dy);
     } else if (direccion === TECLA.ARRIBA) {
       avance = -dy;
-      const cDest = n.el.closest('[data-carrusel]');
-      const nEsPrimero = cDest && esPrimeroDeCarrusel(n.el) && desplazamientoDe(n.el) === 0;
+      const nEsPrimero = n.primero && desplazamientoDe(n.el) === 0;
       if (desdeEsPrimero && desdeSinScroll && nEsPrimero) {
         desvio = 0;
       } else {
@@ -463,8 +487,7 @@ function mejorEn(desde: Nodo, direccion: number, excluir?: HTMLElement, soloDent
       }
     } else {
       avance = dy;
-      const cDest = n.el.closest('[data-carrusel]');
-      const nEsPrimero = cDest && esPrimeroDeCarrusel(n.el) && desplazamientoDe(n.el) === 0;
+      const nEsPrimero = n.primero && desplazamientoDe(n.el) === 0;
       if (desdeEsPrimero && desdeSinScroll && nEsPrimero) {
         desvio = 0;
       } else {
@@ -503,7 +526,7 @@ export function siguiente(direccion: number): HTMLElement | null {
   const foco = actual();
   if (!foco) return indice.length ? indice[0].el : null;
 
-  const desde = indice.filter((n) => n.el === foco)[0];
+  const desde = porElemento.get(foco);
   if (!desde) return indice.length ? indice[0].el : null;
 
   const capaModal = foco.closest('.capa') as HTMLElement | null;
@@ -631,7 +654,7 @@ export function siguiente(direccion: number): HTMLElement | null {
       // Salir por abajo: se parte del borde inferior de la ventana, no de donde
       // estaria el episodio si la lista no estuviera recortada.
       const borde = posicion(lista).y + lista.offsetHeight - desde.alto / 2;
-      return mejorEn({ el: desde.el, x: desde.x, y: borde, ancho: desde.ancho, alto: desde.alto, menu: desde.menu, alfabeto: desde.alfabeto }, direccion, lista);
+      return mejorEn(Object.assign({}, desde, { y: borde }), direccion, lista);
     }
   }
 

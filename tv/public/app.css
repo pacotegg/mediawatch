@@ -527,6 +527,11 @@ button {
   opacity: 1;
 }
 
+/* Se puso estando fuera de la pantalla: sin fundido (main.ts, ponerSiguientes). */
+.lamina img.directa {
+  transition: none;
+}
+
 body.rend-rapido .lamina img {
   opacity: 1;
   transition: none;
@@ -4914,4 +4919,132 @@ body.rend-medio .tarjeta.enfocado .lamina {
 @keyframes aparecerLogoArranque {
   from { opacity: 0; transform: scale(0.94); }
   to { opacity: 1; transform: scale(1); }
+}
+
+/*
+ * Cambio de pantalla (22/12/2026). El menú no se rehace; lo que entra es el contenido, desde el lado hacia el que se va en
+ * el menú. Solo opacity y transform.
+ */
+.contenido.entra {
+  animation: entraPantalla 0.26s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.contenido.entra-abajo {
+  animation-name: entraPantallaAbajo;
+}
+
+.contenido.entra-arriba {
+  animation-name: entraPantallaArriba;
+}
+
+@keyframes entraPantalla {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes entraPantallaAbajo {
+  from { opacity: 0; transform: translate3d(0, 44px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes entraPantallaArriba {
+  from { opacity: 0; transform: translate3d(0, -44px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/*
+ * Las bibliotecas y los episodios se deslizan de fila en fila, como las filas de la portada. Saltaban de golpe: era lo único
+ * de la app que se movía sin transición, y se notaba como falta de fluidez al bajar.
+ */
+/* Lejos del foco: el hueco se queda, la carátula no se dibuja (main.ts, dibujarCerca). */
+[data-ventana] .tarjeta {
+  height: 354px;
+}
+
+[data-ventana] .tarjeta.lejos .lamina {
+  display: none;
+}
+
+[data-ventana] > .rejilla,
+.pista-episodios {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* La pantalla que se deja, mientras llega la nueva. */
+.contenido.saliendo {
+  opacity: 0.25;
+  transition: opacity 0.2s ease-out;
+}
+
+/* Recién pintada: se coloca donde toca sin que se vea correr la lista. */
+.contenido.quieto .lienzo,
+.contenido.quieto .pista,
+.contenido.quieto .rejilla,
+.contenido.quieto .pista-episodios,
+.contenido.quieto .lamina {
+  transition: none;
+}
+
+/* Las ventanas (audio, filtros, opciones) suben un poco al abrirse en vez de aparecer de golpe. La caja 3D tiene la suya. */
+.capa:not(.capa-coleccionista) {
+  animation: entraCapa 0.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes entraCapa {
+  from { opacity: 0; transform: translate3d(0, 18px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Portada mientras arranca el vídeo: tapa el negro y se funde sobre la película. */
+.arranque-video {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000;
+  overflow: hidden;
+  transition: opacity 0.5s ease-out;
+  will-change: opacity;
+}
+
+.arranque-video.fuera {
+  opacity: 0;
+}
+
+.arranque-fondo {
+  width: 1920px;
+  height: auto;
+  opacity: 0.3;
+}
+
+.arranque-centro {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1000px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 64px;
+  font-weight: 700;
+  color: #fff;
+  animation: latidoArranque 2.4s ease-in-out infinite;
+}
+
+.arranque-logo {
+  max-width: 640px;
+  max-height: 300px;
+}
+
+.arranque-video ~ .cargando {
+  top: 72%;
+}
+
+@keyframes latidoArranque {
+  0% { opacity: 0.55; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0.55; transform: scale(0.98); }
 }
