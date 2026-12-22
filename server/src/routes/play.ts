@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
-import { claveAnterior, corteLimpio, type ModoCorte } from '../media/claves.ts';
+import { argsColchon, claveAnterior, COLCHON, corteLimpio, type ModoCorte } from '../media/claves.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -545,7 +545,9 @@ export default async function playRoutes(app: FastifyInstance) {
     const t = Math.max(0, Number(q.t ?? 0)) || 0;
     const info = await mediaInfo(fileId);
     if (q.modo === 'reanudar' || q.modo === 'salto' || q.modo === 'exacto') {
-      return { t: await corteLimpio(row.path, info.video?.codec, t, q.modo as ModoCorte, q.desde ? Number(q.desde) : undefined) };
+      const corte = await corteLimpio(row.path, info.video?.codec, t, q.modo as ModoCorte, q.desde ? Number(q.desde) : undefined);
+      // `colchon`: cuánto se retrasará el flujo si se pide con `cero=1` (el AV1 ya va cortado en su clave y no lo necesita).
+      return { t: corte, colchon: corte > COLCHON && info.video?.codec !== 'av1' ? COLCHON : 0 };
     }
     return { t: info.video?.codec === 'av1' ? await claveAnterior(row.path, t) : t };
   });
@@ -632,6 +634,8 @@ export default async function playRoutes(app: FastifyInstance) {
     // Un AV1 que va copiado se corta EN su fotograma clave: con tiempos negativos AVPlay se cuelga (media/claves.ts).
     const corte = raw && start > 0 && info.video?.codec === 'av1' && !av1Recodificar ? await claveAnterior(row.path, start) : start;
 
+    const colchon = argsColchon(q.cero === '1' && corte > 0 && info.video?.codec !== 'av1');
+
     if (raw && pistaElegida && (!audioIntacto || av1Recodificar)) {
       const salida = salidaDeAudio(perfil);
       const origen = pistaElegida.channels ?? 2;
@@ -678,7 +682,7 @@ export default async function playRoutes(app: FastifyInstance) {
         '-max_muxing_queue_size', '4096',
         // Igual que en `copia-desde`: sin esto ffmpeg aplica make_non_negative y el 0 del flujo es el fotograma clave
         // anterior al segundo pedido (el audio convertido empezaba a +10 s), con el reloj de la app y los subtítulos 10 s mal.
-        '-avoid_negative_ts', 'disabled',
+        '-avoid_negative_ts', 'disabled', ...colchon,
         '-f', 'matroska', 'pipe:1',
       ];
       /*
@@ -730,7 +734,7 @@ export default async function playRoutes(app: FastifyInstance) {
         // `disabled`, NO `make_zero`: con copia el corte empieza en el fotograma clave anterior y make_zero lo movia al 0 del flujo,
         // con lo que el segundo pedido caía hasta 10 s dentro del flujo y AVPlay sacaba los subtítulos de texto 10,0 s tarde cuando
         // el primero caía a más de ~8,7 s. Con `disabled` el 0 del flujo ES el segundo pedido y salen en hora (medido en la QN93A, 13/11/2026).
-        '-avoid_negative_ts', 'disabled',
+        '-avoid_negative_ts', 'disabled', ...colchon,
         '-max_muxing_queue_size', '4096',
         '-f', 'matroska', 'pipe:1',
       ];
@@ -790,7 +794,7 @@ export default async function playRoutes(app: FastifyInstance) {
         // `disabled`, NO `make_zero`: con copia el corte empieza en el fotograma clave anterior y make_zero lo movia al 0 del flujo,
         // con lo que el segundo pedido caía hasta 10 s dentro del flujo y AVPlay sacaba los subtítulos de texto 10,0 s tarde cuando
         // el primero caía a más de ~8,7 s. Con `disabled` el 0 del flujo ES el segundo pedido y salen en hora (medido en la QN93A, 13/11/2026).
-        '-avoid_negative_ts', 'disabled',
+        '-avoid_negative_ts', 'disabled', ...colchon,
         '-max_muxing_queue_size', '4096',
         '-f', 'matroska', 'pipe:1',
       ];

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.MEDIAWATCH_DATA_DIR = mkdtempSync(join(tmpdir(), 'corte-limpio-datos-'));
-const { corteLimpio, elegirClave, MARGEN_CORTE } = await import('../src/media/claves.ts');
+const { argsColchon, COLCHON, corteLimpio, elegirClave, MARGEN_CORTE } = await import('../src/media/claves.ts');
 const claves = [0, 10, 20, 30, 40];
 
 test('reanudar va al clave de antes; si queda lejísimos, se deja el punto exacto', () => {
@@ -59,6 +59,20 @@ test('con un vídeo con fotogramas B, el corte limpio no arrastra un tramo enter
   assert.ok(Math.abs(t - (20 + MARGEN_CORTE)) < 0.001);
   assert.ok(sobran(27) > 100, 'como iba antes sí arrastra');
   assert.ok(sobran(t) <= 8, `sobran ${sobran(t)}`);
+});
+
+test('con el colchón, el primer fotograma (el clave) y el audio tienen hora', { skip: !hay && 'sin ffmpeg' }, async () => {
+  const t = await corteLimpio(fichero, 'h264', 27, 'reanudar');
+  const horas = (extra) => {
+    const a = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(t), '-i', fichero, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy',
+      '-avoid_negative_ts', 'disabled', ...extra, '-f', 'matroska', 'pipe:1'], { maxBuffer: 1e8 });
+    const o = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', '-'], { input: a.stdout, encoding: 'utf8' });
+    return o.stdout.split(/\r?\n/).filter(Boolean).map((l) => parseFloat(l));
+  };
+  assert.ok(horas(argsColchon(false)).some((h) => !(h >= 0)), 'sin colchón hay paquetes sin hora');
+  const con = horas(argsColchon(true));
+  assert.ok(con.length > 100 && con.every((h) => h >= 0), 'con colchón, ninguno');
+  assert.ok(Math.abs(con[0] - (COLCHON - MARGEN_CORTE)) < 0.05, `el clave sale en ${con[0]}`);
 });
 
 test('AV1 sigue exactamente en su clave, y un fichero ilegible devuelve lo pedido', { skip: !hay && 'sin ffmpeg' }, async () => {

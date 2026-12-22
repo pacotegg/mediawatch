@@ -716,17 +716,19 @@ export function perfilReproduccion(): string {
 /**
  * Segundo por el que pedir la película para que vídeo y audio empiecen juntos: pegado al fotograma clave que toque según
  * `modo` (ver `corteLimpio` en server/src/media/claves.ts). `desde`: por dónde iba, para que un salto no vaya al revés.
+ * `colchon`: lo que el servidor retrasará el flujo para que su primer fotograma tenga hora (uno sin hora dejaba la imagen
+ * congelada); hay que restarlo del reloj. Un servidor anterior no lo manda.
  * Si no contesta, `t` tal cual: se abre como siempre, solo que tarda más en juntar imagen y sonido.
  */
-export async function corteLimpio(fileId: number, t: number, modo: 'reanudar' | 'salto' | 'exacto', desde?: number): Promise<number> {
+export async function corteLimpio(fileId: number, t: number, modo: 'reanudar' | 'salto' | 'exacto', desde?: number): Promise<{ t: number; colchon: number }> {
   try {
-    const r = await pedir<{ t: number }>(
+    const r = await pedir<{ t: number; colchon?: number }>(
       '/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000 + '&modo=' + modo + (desde === undefined ? '' : '&desde=' + Math.round(desde)),
       undefined, 6000, false,
     );
-    return typeof r.t === 'number' && r.t >= 0 ? r.t : t;
+    return typeof r.t === 'number' && r.t >= 0 ? { t: r.t, colchon: r.colchon || 0 } : { t, colchon: 0 };
   } catch {
-    return t;
+    return { t, colchon: 0 };
   }
 }
 
@@ -761,6 +763,7 @@ export function urlReproduccion(
   desdeSegundos = 0,
   modoAudio: 'normal' | 'night' | 'dialogue' = 'normal',
   compat = false,
+  conColchon = false,
 ): string {
   const t = token();
   return (
@@ -775,6 +778,7 @@ export function urlReproduccion(
     // admite saltos, asi que para moverse hay que volver a pedirlo ya cortado.
     // Con milésimas: el fotograma clave de un AV1 cae en 10,218 s y cortar en 10 lo dejaría con tiempos negativos.
     (desdeSegundos > 0 ? '&t=' + Math.round(desdeSegundos * 1000) / 1000 : '') +
+    (conColchon ? '&cero=1' : '') +
     (t ? '&token=' + encodeURIComponent(t) : '')
   );
 }

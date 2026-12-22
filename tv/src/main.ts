@@ -107,7 +107,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.23';
+const VERSION_APP = '3.68.24';
 
 function versionTizen(): string {
   try {
@@ -5409,14 +5409,14 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       cargando.style.display = 'block';
       const iba = reproductor.reproduciendo() ? reproductor.tiempo() : undefined;
       void corteLimpio(fileId, desdeSegundos, modo, modo === 'salto' ? iba : undefined).then((corte) => {
-        if (mio === pedidoClave && !cerrado) abrirFlujoEn(corte, corte);
+        if (mio === pedidoClave && !cerrado) abrirFlujoEn(corte.t, corte.t, corte.colchon);
       });
       return;
     }
     abrirFlujoEn(desdeSegundos, saltaReabriendo() && desdeSegundos > 1 ? Math.floor(desdeSegundos) : 0);
   };
 
-  const abrirFlujoEn = (desdeSegundos: number, desfase: number) => {
+  const abrirFlujoEn = (desdeSegundos: number, desfase: number, colchon = 0) => {
     // El servidor recorta con `-ss` y copia las pistas: el flujo empieza en ese
     // segundo y su reloj interno vuelve a cero, de ahí el desfase.
     apuntar('abre fichero ' + fileId + ' desde ' + Math.round(desdeSegundos) + ' s' + (convertir ? ' convertido' : porTuberia() ? ' por tuberia' : ' directo') + (audioOrdinal ? ' audio ' + audioOrdinal : '') + (modoAudio !== 'normal' ? ' ' + modoAudio : '') + ' · tecla hace ' + Math.round((Date.now() - ultimaTecla) / 1000) + ' s · iba por ' + Math.round(reproductor.tiempo()) + ' s ' + reproductor.estado());
@@ -5430,7 +5430,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
       ? calcularRectDisplay(v.width, v.height, v.dar, v.sar)
       : (fichero && fichero.width && fichero.height ? calcularRectDisplay(fichero.width, fichero.height) : undefined);
     reproductor.abrir(
-      urlReproduccion(fileId, porTuberia() ? audioId : undefined, desfase, modoAudio, convertir),
+      urlReproduccion(fileId, porTuberia() ? audioId : undefined, desfase, modoAudio, convertir, colchon > 0),
       lienzo,
       desdeSegundos,
       duracionFichero,
@@ -5441,7 +5441,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
             ? subOrdinal
             : -1,
       },
-      desfase,
+      desfase - colchon,
       rect,
     );
     window.setTimeout(() => {
@@ -5722,7 +5722,7 @@ function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: number | n
   const reproductor = new Reproductor({
     onTiempo: (segundos, duracion) => {
       if (segundos > 0) ultimaPosBuena = segundos;
-      if (portadaArranque && reproductor.tiempo() > reproductor.inicioDelFlujo + 0.05) quitarPortadaArranque(true);
+      if (portadaArranque && reproductor.tiempo() > reproductor.inicioDelFlujo + 0.3) quitarPortadaArranque(true);
       if (abiertoA && reproductor.tiempo() > reproductor.inicioDelFlujo + 0.3) {
         apuntar('en marcha a los ' + (Date.now() - abiertoA) + ' ms, en ' + segundos.toFixed(1) + ' s');
         abiertoA = 0;

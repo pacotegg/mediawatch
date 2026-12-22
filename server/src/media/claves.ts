@@ -58,6 +58,14 @@ export async function claveAnterior(ruta: string, t: number): Promise<number> {
  * Con 0,135 s bastaba en ffmpeg 8.1.1 (Windows), pero no en el 8.0.1 de Ubuntu con MKV: caía un clave antes (lo vio el CI).
  */
 export const MARGEN_CORTE = 0.2;
+/*
+ * Lo que se retrasa el flujo cortado para que su fotograma clave tenga hora. Pidiendo el clave + 0,2 s, el clave sale en −0,2 s y
+ * Matroska no admite horas negativas: se leía SIN hora, la tele lo perdía y la imagen quedaba congelada con el audio sonando.
+ * Visto en la QN93A el 22/12/2026 con dos películas: sin retraso se congela en las dos, con él en ninguna. 0,4 y no 0,2 porque el
+ * audio puede empezar 0,32 s antes. Solo si el cliente lo pide (`cero=1`), que tiene que restarlo de su reloj.
+ */
+export const COLCHON = 0.4;
+export const argsColchon = (pedido: boolean) => (pedido ? ['-output_ts_offset', String(COLCHON)] : []);
 /** Más lejos que esto no compensa volver atrás: mejor el punto exacto, como siempre. */
 const MAX_ATRAS = 12;
 /** En los saltos a un punto con sentido (capítulo, fin de la cabecera) solo se mueve si el clave está así de cerca. */
