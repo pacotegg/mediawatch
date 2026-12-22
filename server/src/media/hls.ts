@@ -76,6 +76,18 @@ export function escalera(info: MediaInfo, maxAlto = Infinity): Calidad[] {
   return utiles.length > 0 ? utiles : [CALIDADES[CALIDADES.length - 1]];
 }
 
+/**
+ * Tamaño de salida de un peldaño. El de 1080p cabe entero en 1920x1080: fijar solo el alto daba 2592x1080 y H.264 nivel
+ * 5.0 en una panorámica 4K, anunciado como 4.1, y el Chromecast se quedaba en 720p (22/12/2026).
+ */
+function dimensiones(info: MediaInfo, c: Calidad): { ancho: number; alto: number } {
+  const v = info.video;
+  if (!v) return { ancho: 0, alto: c.alto };
+  const alto = Math.min(c.alto, v.height);
+  const ancho = Math.round((v.width * alto) / v.height / 2) * 2;
+  return ancho > 1920 ? { ancho: 1920, alto: Math.round((v.height * 1920) / v.width / 2) * 2 } : { ancho, alto };
+}
+
 export function numeroDeSegmentos(duracion: number, paso: number) {
   return Math.max(1, Math.ceil(duracion / paso));
 }
@@ -105,9 +117,9 @@ export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, 
   if (envolvente) {
     const codecAudio = envolvente.codec === 'ac3' ? 'ac-3' : 'ec-3';
     for (const c of escalera(info, maxAlto)) {
-      const ancho = info.video ? Math.round((info.video.width * c.alto) / info.video.height / 2) * 2 : 0;
+      const { ancho, alto } = dimensiones(info, c);
       lineas.push(
-        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + SURROUND_BITRATE},RESOLUTION=${ancho}x${c.alto},CODECS="avc1.640029,${codecAudio}",NAME="${c.nombreLegible} 5.1"`,
+        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + SURROUND_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,${codecAudio}",NAME="${c.nombreLegible} 5.1"`,
         `/api/play/${fileId}/hls/${c.nombre}.m3u8${consulta}`,
       );
     }
@@ -118,17 +130,17 @@ export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, 
     paramsSinSurround.delete('surround');
     const qEstereo = paramsSinSurround.toString() ? `?${paramsSinSurround.toString()}` : '';
     for (const c of escalera(info, maxAlto)) {
-      const ancho = info.video ? Math.round((info.video.width * c.alto) / info.video.height / 2) * 2 : 0;
+      const { ancho, alto } = dimensiones(info, c);
       lineas.push(
-        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${c.alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
+        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
         `/api/play/${fileId}/hls/${c.nombre}.m3u8${qEstereo}`,
       );
     }
   } else {
     for (const c of escalera(info, maxAlto)) {
-      const ancho = info.video ? Math.round((info.video.width * c.alto) / info.video.height / 2) * 2 : 0;
+      const { ancho, alto } = dimensiones(info, c);
       lineas.push(
-        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${c.alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
+        `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
         `/api/play/${fileId}/hls/${c.nombre}.m3u8${consulta}`,
       );
     }
@@ -239,8 +251,7 @@ function clave(p: PeticionSegmento) {
 export function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
   const qsv = config.hwaccel === 'qsv';
   const { gop, duracion: paso } = troceado(p.info);
-  const alto = Math.min(p.calidad.alto, p.info.video?.height ?? p.calidad.alto);
-  const ancho = p.info.video ? Math.round((p.info.video.width * alto) / p.info.video.height / 2) * 2 : 0;
+  const { ancho, alto } = dimensiones(p.info, p.calidad);
   const bitrate = String(Math.round(p.calidad.bitrate / 1000)) + 'k';
 
   /*
@@ -268,7 +279,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   } else if (config.hwaccel === 'nvenc') {
     const encoder = isHevc ? 'hevc_nvenc' : 'h264_nvenc';
     video = [
-      '-vf', `scale=-2:${alto}`,
+      '-vf', `scale=${ancho || -2}:${alto}`,
       '-c:v', encoder,
       '-preset', 'p4',
       '-b:v', bitrate,
@@ -280,7 +291,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   } else if (config.hwaccel === 'amf') {
     const encoder = isHevc ? 'hevc_amf' : 'h264_amf';
     video = [
-      '-vf', `scale=-2:${alto}`,
+      '-vf', `scale=${ancho || -2}:${alto}`,
       '-c:v', encoder,
       '-quality', 'speed',
       '-b:v', bitrate,
@@ -291,7 +302,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   } else {
     const encoder = isHevc ? 'libx265' : 'libx264';
     video = [
-      '-vf', `scale=-2:${alto}`,
+      '-vf', `scale=${ancho || -2}:${alto}`,
       '-c:v', encoder,
       '-preset', 'veryfast',
       '-b:v', bitrate,
