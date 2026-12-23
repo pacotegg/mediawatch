@@ -20,7 +20,9 @@ import {
   disposicionCanales, esEtiquetaDePista, menuPistas, nombreCodecAudio, pistaInicial, pistasGuardadas, resolverSerie,
   seleccion, seleccionSerie, textoQueFalta,
 } from './pistas.ts';
-import { generarAvisoEdad, nombreAudio, pantallaReproductor } from './video.ts';
+import { pantallaReproductor } from './video.ts';
+import { generarAvisoEdad } from './video-aviso-edad.ts';
+import { nombreAudio } from './video-audio.ts';
 import { confirmar, dialogoResena, dialogoSinopsis, seCorta } from './dialogos.ts';
 import { dialogoEdicionColeccionista, formatoFisico } from './coleccionista.ts';
 import { extraAlVolver, menuExtras, minutos, ponerExtraAlVolver, puntoExtra, verExtra, verTrailer } from './extras.ts';
