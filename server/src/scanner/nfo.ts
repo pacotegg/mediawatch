@@ -89,13 +89,22 @@ const numPositivo = (v: unknown): number | undefined => {
   return n !== undefined && n > 0 ? n : undefined;
 };
 
+/** Hay `.nfo` con el escape puesto dos veces: 23 sinopsis enseñaban «&#13;» en pantalla (23/12/2026). El retorno de carro sobra. */
+const sinEscapes = (s: string) => s
+  .replace(/&#(x?)([0-9a-f]+);/gi, (todo, hex, n) => {
+    const codigo = parseInt(n, hex ? 16 : 10);
+    if (codigo === 13) return '';
+    return codigo >= 32 && codigo <= 0x10ffff ? String.fromCodePoint(codigo) : codigo === 10 ? '\n' : todo;
+  })
+  .replace(/&amp;/g, '&');
+
 const str = (v: unknown): string | undefined => {
   if (v === undefined || v === null) return undefined;
   if (typeof v === 'object') {
     const t = (v as Record<string, unknown>)['#text'];
-    return t === undefined ? undefined : String(t).trim() || undefined;
+    return t === undefined ? undefined : sinEscapes(String(t)).trim() || undefined;
   }
-  const s = String(v).trim();
+  const s = sinEscapes(String(v)).trim();
   return s || undefined;
 };
 

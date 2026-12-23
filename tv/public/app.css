@@ -1617,6 +1617,129 @@ body.rend-rapido .lamina img {
   margin-bottom: 0;
 }
 
+/* Sinopsis que se corta: se sube a ella desde los botones y OK la abre entera. El fondo va aparte para animar solo la opacidad. */
+.sinopsis-caja {
+  position: relative;
+}
+.sinopsis-caja > div {
+  position: relative;
+}
+.sinopsis-caja::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -10px;
+  left: -22px;
+  right: -22px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 0 4px rgba(240, 165, 74, 0.75);
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.sinopsis-caja.enfocado::before {
+  opacity: 1;
+}
+.sinopsis-ok {
+  position: absolute;
+  right: -8px;
+  bottom: -32px;
+  z-index: 2;
+  padding: 5px 18px;
+  border-radius: 999px;
+  background: var(--acento);
+  color: #16171c;
+  font-size: 18px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.sinopsis-caja.enfocado .sinopsis-ok {
+  opacity: 1;
+}
+
+/* La sinopsis entera, sobre la ficha. */
+.capa.capa-sinopsis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 9, 12, 0.94);
+}
+.capa.capa-sinopsis.cerrando {
+  opacity: 0;
+  transition: opacity 0.14s ease-in;
+}
+.panel-sinopsis {
+  display: flex;
+  align-items: center;
+  width: 1500px;
+}
+.panel-sinopsis.sin-foto {
+  width: 1100px;
+}
+.sinopsis-poster {
+  flex-shrink: 0;
+  width: 400px;
+  height: 600px;
+  margin-right: 76px;
+  border-radius: 20px;
+  object-fit: cover;
+  background: var(--superficie);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+}
+.sinopsis-lado {
+  flex: 1;
+  min-width: 0;
+}
+.sinopsis-lado h3 {
+  margin: 0 0 14px;
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #fff;
+}
+.sinopsis-datos {
+  margin-bottom: 30px;
+  font-size: 23px;
+  color: var(--acento-claro);
+}
+.sinopsis-datos span + span::before {
+  content: '·';
+  margin: 0 12px;
+  color: var(--texto-ter);
+}
+.sinopsis-ventana {
+  position: relative;
+  max-height: 572px;
+  overflow: hidden;
+}
+.sinopsis-texto {
+  font-size: 29px;
+  line-height: 44px;
+  color: var(--texto);
+  white-space: pre-line;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sinopsis-ventana.queda-abajo {
+  -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
+}
+.sinopsis-ventana.queda-arriba {
+  -webkit-mask-image: linear-gradient(to top, #000 82%, transparent 100%);
+}
+.sinopsis-ventana.queda-arriba.queda-abajo {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+.sinopsis-pie {
+  margin-top: 26px;
+  font-size: 23px;
+  color: var(--texto-sec);
+}
+.sinopsis-ayuda {
+  margin-top: 30px;
+  font-size: 19px;
+  color: var(--texto-ter);
+}
+
 /* `position: relative` no es decorativo: sin el, el velo —que es absoluto— se
    pinta por encima de la fila y apaga las fotos de la izquierda. El margen
    izquierdo es el mismo que el de la ficha, para no meterse bajo el menu. */
@@ -4171,8 +4294,9 @@ body.rend-medio .tarjeta.enfocado .lamina {
 }
 
 .pista-ayuda-episodios {
-  margin: 10px 0 4px 0;
-  font-size: 17px;
+  /* 150 px como el título: con 0 la mitad quedaba debajo del menú. */
+  margin: 10px 0 4px 150px;
+  font-size: 19px;
   color: var(--texto-ter);
 }
 
@@ -4239,16 +4363,20 @@ body.rend-medio .tarjeta.enfocado .lamina {
 }
 
 .detalle-ep-sinopsis {
-  font-size: 19px;
-  line-height: 1.5;
+  font-size: 22px;
+  line-height: 33px;
   color: var(--texto-sec);
-  margin-bottom: 24px;
-  max-height: 220px;
-  overflow-y: auto;
-  padding-right: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.panel-detalle-ep .sinopsis-caja {
+  margin: 0 22px 40px;
 }
 
 .detalle-ep-sinopsis.vacia {
+  margin-bottom: 24px;
   font-style: italic;
   color: var(--texto-ter);
 }

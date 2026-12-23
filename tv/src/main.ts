@@ -110,7 +110,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.26';
+const VERSION_APP = '3.68.27';
 
 function versionTizen(): string {
   try {
@@ -1021,6 +1021,7 @@ async function pantallaPortada(volviendo = false) {
       if (turno !== turnoPantalla) return;
       portadaGuardada = { datos, cuando: Date.now() };
       guardarPortada(localStorage, datos, bibliotecas);
+      publicarVistaPrevia(datos.rows);
     } catch (e) {
     if (turno !== turnoPantalla) return;
     if ((e as { status?: number }).status === 401) {
@@ -1114,6 +1115,7 @@ async function pantallaPortada(volviendo = false) {
   refrescarLista = () => api.portada().then((nuevos) => () => {
     portadaGuardada = { datos: nuevos, cuando: Date.now() };
     guardarPortada(localStorage, nuevos, bibliotecas);
+    publicarVistaPrevia(nuevos.rows);
     if (!lienzoPortada) return false;
     const foco = actual();
     const suFila = foco ? foco.closest<HTMLElement>('.fila') : null;
@@ -2936,7 +2938,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
     notasHtml(ficha) +
     (premiosEnEspanol(ficha.premios) ? '<div class="linea-premios">' + esc(premiosEnEspanol(ficha.premios)) + '</div>' : '') +
 
-    (ficha.plot ? '<div class="sinopsis">' + esc(ficha.plot) + '</div>' : '') +
+    (ficha.plot ? '<div class="sinopsis-caja" data-sinopsis><div class="sinopsis">' + esc(ficha.plot) + '</div></div>' : '') +
     (direccion ? '<div class="direccion">Dirigida por ' + esc(direccion) + '</div>' : '') +
 
     // En flujo y no en posicion absoluta: a 730 px fijos acababan encima de
@@ -3063,6 +3065,21 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
       fichaEntrando.classList.remove('animar-entrada');
       fichaEntrando.removeEventListener('animationend', fin);
     });
+  }
+  // Solo se puede enfocar si se corta: parar en un texto que ya se lee entero sería una pulsación de más.
+  const cajaSinopsis = marco.querySelector<HTMLElement>('[data-sinopsis]');
+  if (cajaSinopsis && seCorta(cajaSinopsis.firstElementChild as HTMLElement)) {
+    cajaSinopsis.setAttribute('data-nav', '');
+    cajaSinopsis.setAttribute('role', 'button');
+    cajaSinopsis.insertAdjacentHTML('beforeend', '<span class="sinopsis-ok">OK · leer entera</span>');
+    indexarAdemas([cajaSinopsis]);
+    cajaSinopsis.addEventListener('click', () => dialogoSinopsis({
+      titulo: ficha.title,
+      datos: datos.concat(generos ? [generos] : []),
+      texto: ficha.plot || '',
+      pie: direccion ? 'Dirigida por ' + direccion : '',
+      foto: ficha.has_poster ? imagen.poster(ficha.id, 500) : '',
+    }));
   }
   const cajaLogos = marco.querySelector<HTMLElement>('[data-logos-estudio]');
   if (cajaLogos) void pintarLogosEstudio(ficha.id, cajaLogos);
@@ -3313,7 +3330,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
         '<div class="detalle-ep-estado' + (esVisto ? ' visto' : '') + '">' + (esVisto ? '✓ Marcado como visto' : tieneProgreso ? 'En reproducción (' + reloj(Math.round(pos)) + ')' : 'Pendiente de ver') + '</div>' +
         '</div>' +
         '</div>' +
-        (ep.plot ? '<div class="detalle-ep-sinopsis">' + esc(ep.plot) + '</div>' : '<div class="detalle-ep-sinopsis vacia">Sin sinopsis disponible para este episodio.</div>') +
+        (ep.plot ? '<div class="sinopsis-caja" data-sinopsis><div class="detalle-ep-sinopsis">' + esc(ep.plot) + '</div></div>' : '<div class="detalle-ep-sinopsis vacia">Sin sinopsis disponible para este episodio.</div>') +
         '<div class="detalle-ep-botones">' +
         '<button class="linea enfocado" data-nav data-ep-play>' + (tieneProgreso ? 'Reanudar desde ' + reloj(Math.round(pos)) : 'Reproducir') + '</button>' +
         (tieneProgreso || esVisto ? '<button class="linea" data-nav data-ep-inicio>Reproducir desde el inicio</button>' : '') +
@@ -3323,6 +3340,19 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
         '</div>';
 
       marco.appendChild(capa);
+      const cajaPlot = capa.querySelector<HTMLElement>('[data-sinopsis]');
+      if (cajaPlot && seCorta(cajaPlot.firstElementChild as HTMLElement)) {
+        cajaPlot.setAttribute('data-nav', '');
+        cajaPlot.setAttribute('role', 'button');
+        cajaPlot.insertAdjacentHTML('beforeend', '<span class="sinopsis-ok">OK · leer entera</span>');
+        cajaPlot.addEventListener('click', () => dialogoSinopsis({
+          titulo: ep.title || 'Episodio ' + ep.episode,
+          datos: [ficha.title, 'Temporada ' + ep.season + ' · Episodio ' + ep.episode].concat(durMin ? [durMin] : []),
+          texto: ep.plot || '',
+          pie: '',
+          foto: ficha.has_poster ? imagen.poster(ficha.id, 500) : '',
+        }));
+      }
       indexar();
 
       const cerrar = () => {
@@ -4262,6 +4292,63 @@ const NOMBRE_FUENTE: Record<string, string> = {
   tmdb: 'TMDb',
 };
 
+/** ¿Se queda texto fuera de las líneas que enseña? Los 4 px descartan el redondeo de alturas. */
+function seCorta(el: HTMLElement): boolean {
+  return el.scrollHeight - el.clientHeight > 4;
+}
+
+/**
+ * La sinopsis entera, en grande, sobre la ficha. El 77 % de los títulos (1.452 de 1.889, 23/12/2026) tiene más texto del que
+ * cabe en las tres líneas de la ficha. Si aun así no cabe, arriba y abajo lo deslizan (con `transform`, no a saltos).
+ */
+function dialogoSinopsis(d: { titulo: string; datos: string[]; texto: string; pie: string; foto: string }) {
+  const teclasAntes = manejadorActual();
+  const focoAntes = actual();
+  const capa = document.createElement('div');
+  capa.className = 'capa capa-sinopsis';
+  capa.innerHTML =
+    '<div class="panel-sinopsis' + (d.foto ? '' : ' sin-foto') + '">' +
+    (d.foto ? '<img class="sinopsis-poster" decoding="async" src="' + esc(d.foto) + '" alt="">' : '') +
+    '<div class="sinopsis-lado">' +
+    '<h3>' + esc(d.titulo) + '</h3>' +
+    '<div class="sinopsis-datos">' + d.datos.map((x) => '<span>' + esc(x) + '</span>').join('') + '</div>' +
+    '<div class="sinopsis-ventana"><div class="sinopsis-texto">' + esc(d.texto) + '</div></div>' +
+    (d.pie ? '<div class="sinopsis-pie">' + esc(d.pie) + '</div>' : '') +
+    '<div class="sinopsis-ayuda"></div>' +
+    '</div></div>';
+  marco.appendChild(capa);
+
+  const ventana = capa.querySelector<HTMLElement>('.sinopsis-ventana')!;
+  const texto = capa.querySelector<HTMLElement>('.sinopsis-texto')!;
+  const maximo = Math.max(0, texto.offsetHeight - ventana.offsetHeight);
+  capa.querySelector<HTMLElement>('.sinopsis-ayuda')!.textContent = (maximo ? '▲ ▼ para seguir leyendo · ' : '') + 'OK o Volver para cerrar';
+  let y = 0;
+  const mover = (a: number) => {
+    y = Math.max(0, Math.min(maximo, a));
+    texto.style.transform = 'translate3d(0,' + -y + 'px,0)';
+    ventana.classList.toggle('queda-arriba', y > 0);
+    ventana.classList.toggle('queda-abajo', y < maximo);
+  };
+  mover(0);
+
+  let cerrada = false;
+  const cerrar = () => {
+    if (cerrada) return;
+    cerrada = true;
+    capa.classList.add('cerrando');
+    window.setTimeout(() => { if (capa.parentElement) capa.parentElement.removeChild(capa); }, 150);
+    alPulsar(teclasAntes);
+    if (focoAntes) enfocar(focoAntes);
+  };
+  alPulsar((tecla, e) => {
+    if (tecla === TECLA.ABAJO) mover(y + 132);
+    else if (tecla === TECLA.ARRIBA) mover(y - 132);
+    // Con OK mantenido, la repetición de la tecla cerraba la ventana recién abierta.
+    else if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || (tecla === TECLA.ENTRAR && !e.repeat)) cerrar();
+    return true;
+  });
+}
+
 /** Modal inmersivo para leer la biografía de un actor con su foto grande fija al lado. */
 function dialogoBio(autor: string, fuente: string, contenido: string, fotoUrl?: string) {
   const teclasAntes = manejadorActual();
@@ -4293,7 +4380,8 @@ function dialogoBio(autor: string, fuente: string, contenido: string, fotoUrl?: 
     if (focoAntes) enfocar(focoAntes);
   };
 
-  alPulsar((tecla) => {
+  alPulsar((tecla, e) => {
+    if (tecla === TECLA.ENTRAR && e.repeat) return true; // OK mantenido: la repetición la cerraba nada más abrirse
     if (tecla === TECLA.ABAJO) { scrollEl.scrollTop += 90; return true; }
     if (tecla === TECLA.ARRIBA) { scrollEl.scrollTop -= 90; return true; }
     if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.ENTRAR) {
@@ -4328,7 +4416,8 @@ function dialogoResena(autor: string, fuente: string, contenido: string) {
     if (focoAntes) enfocar(focoAntes);
   };
 
-  alPulsar((tecla) => {
+  alPulsar((tecla, e) => {
+    if (tecla === TECLA.ENTRAR && e.repeat) return true;
     if (tecla === TECLA.ABAJO) { panel.scrollTop += 80; return true; }
     if (tecla === TECLA.ARRIBA) { panel.scrollTop -= 80; return true; }
     if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.ENTRAR) {

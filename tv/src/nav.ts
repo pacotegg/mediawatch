@@ -547,6 +547,9 @@ function mejorEn(desde: Nodo, direccion: number, excluir?: HTMLElement, soloDent
   return mejor;
 }
 
+/** Botón desde el que se subió a la sinopsis. */
+let accionAntes: HTMLElement | null = null;
+
 export function siguiente(direccion: number): HTMLElement | null {
   const foco = actual();
   if (!foco) return indice.length ? indice[0].el : null;
@@ -575,6 +578,12 @@ export function siguiente(direccion: number): HTMLElement | null {
     if (activa) return activa;
   }
 
+  // Carátula 3D: a la izquierda está la ficha, no el menú (la regla de abajo se la llevaba al menú antes de llegar a la suya).
+  if (foco.hasAttribute('data-estuche') && direccion === TECLA.IZQUIERDA) {
+    const botones = raiz.querySelectorAll<HTMLElement>('.acciones [data-nav]');
+    return raiz.querySelector<HTMLElement>('.ficha [data-sinopsis][data-nav]') || botones[botones.length - 1] || null;
+  }
+
   // Cambio de zona: directo, sin medir distancias entre dos sistemas de
   // coordenadas que no se pueden comparar (el menú es fijo, el lienzo se mueve).
   if (!desde.menu && !desde.alfabeto && direccion === TECLA.IZQUIERDA && !mejorEn(desde, direccion)) {
@@ -600,6 +609,20 @@ export function siguiente(direccion: number): HTMLElement | null {
       const ver = raiz.querySelector<HTMLElement>('[data-heroe-ver]') || raiz.querySelector<HTMLElement>('[data-heroe] [data-nav]');
       if (ver) return ver;
     }
+  }
+
+  // Sinopsis cortada: se sube a ella desde cualquier botón y se baja al mismo del que se vino. A la derecha, la carátula.
+  const sinopsis = raiz.querySelector<HTMLElement>('.ficha [data-sinopsis][data-nav]');
+  if (sinopsis && foco.closest('.acciones') && direccion === TECLA.ARRIBA) {
+    accionAntes = foco;
+    return sinopsis;
+  }
+  if (sinopsis && foco === sinopsis) {
+    if (direccion === TECLA.ABAJO) {
+      return accionAntes && accionAntes.isConnected && raiz.contains(accionAntes) ? accionAntes : raiz.querySelector<HTMLElement>('.acciones [data-nav]');
+    }
+    if (direccion === TECLA.DERECHA) return raiz.querySelector<HTMLElement>('[data-estuche]');
+    if (direccion === TECLA.ARRIBA) return null;
   }
 
   // Transición desde la barra de acciones (.acciones) de la ficha hacia ABAJO:

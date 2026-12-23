@@ -31,7 +31,22 @@ function seccion(titulo: string, items: { id: number; title: string }[], posicio
   };
 }
 
+let espera = 0;
+let ultimaEntregada = '';
+
+/**
+ * Se llama cada vez que llega una portada nueva: antes solo al arrancar, y con la app días en segundo plano el menú de la tele
+ * enseñaba un «Continuar viendo» viejo. Espera 3 s (al arrancar llegan dos seguidas: vale la última) y no molesta a un vídeo.
+ */
 export function publicarVistaPrevia(filas: Fila[]) {
+  window.clearTimeout(espera);
+  espera = window.setTimeout(() => {
+    if (document.body.classList.contains('viendo')) publicarVistaPrevia(filas);
+    else entregar(filas);
+  }, 3000);
+}
+
+function entregar(filas: Fila[]) {
   const w = window as unknown as {
     webapis?: { preview?: { setPreviewData: (json: string, ok?: () => void, mal?: (e: { message?: string }) => void) => void } };
     tizen?: any;
@@ -44,6 +59,8 @@ export function publicarVistaPrevia(filas: Fila[]) {
   if (seguir && seguir.items.length) sections.push(seccion('Continuar viendo', seguir.items, sections.length));
   if (recientes && recientes.items.length) sections.push(seccion('Añadido recientemente', recientes.items, sections.length));
   const json = JSON.stringify({ sections: sections });
+  if (json === ultimaEntregada) return;
+  ultimaEntregada = json;
   apuntar('vista previa: ' + sections.length + ' secciones, ' + json.length + ' caracteres');
 
   // 1. Desde la app.
