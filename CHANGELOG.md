@@ -12,6 +12,25 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.0 — 23/12/2026
+
+- La imagen de cada película llega hasta el borde de arriba, y la ficha toma el color de su cartel. Al tocar un cartel, crece hasta convertirse en la ficha.
+- Barra de navegación abajo: Inicio, Buscar, Descargas y Mi lista a un toque.
+- Se adapta al aparato: en tablet, menú fijo y ficha a dos columnas; con el móvil de lado, navegación en columna; en aparatos con poca memoria, menos adornos e imágenes más ligeras.
+- En una serie, el botón grande reproduce el episodio que te toca.
+- En el reproductor: brillo deslizando por la izquierda, volumen por la derecha, pellizcar para llenar la pantalla y mantener pulsado para ir al doble.
+- Velocidad, temporizador de apagado, modo noche y realzar voces, en las opciones del reproductor.
+- La app abre con la última portada mientras llega la de hoy, también sin conexión.
+- Los vídeos descargados siguen por donde los dejaste, y lo que ves sin conexión se apunta en tu cuenta al volver la red.
+- Opcional, en Ajustes: al acabar un episodio descargado, baja el siguiente y borra del móvil el que ya has visto.
+- Las descargas en marcha se ven con su porcentaje y se pueden cancelar.
+- Aviso cuando llega un episodio de una serie que estás viendo, y «Continuar viendo» como widget para la pantalla de inicio.
+- Entrar con la huella en vez del PIN, si quieres.
+- Ya se puede descargar «Alien³» teniendo «Aliens»: la app los confundía cuando un título contenía al otro.
+- Los vídeos descargados con Dolby o DTS suenan también en móviles sin Dolby, y si el aparato lo tiene, se usa el suyo. Si algo no suena, se apaga en Opciones, «Dolby y DTS del aparato».
+- La hora y la batería se ven siempre: con el móvil en modo claro salían en negro sobre negro.
+- Gasta menos batería y pesa menos.
+
 ## 4.7 — 22/12/2026
 
 - Para actualizar: pulsa Instalar. Si se abre una página web, descarga el primer botón, «Descargar Media Watch», y abre el fichero.

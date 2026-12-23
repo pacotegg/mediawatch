@@ -1,5 +1,9 @@
 package casa.tvwatch.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -45,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -77,7 +82,7 @@ import casa.tvwatch.datos.Titulo
  * líneas.
  */
 @Composable
-fun Cartel(t: Titulo, ancho: Int = 128, alPulsar: (Int) -> Unit) {
+fun Cartel(t: Titulo, ancho: Int = formato().cartel, alPulsar: (Int) -> Unit) {
   val pulsacion = remember { MutableInteractionSource() }
   val pulsada by pulsacion.collectIsPressedAsState()
   val escala by animateFloatAsState(
@@ -86,14 +91,30 @@ fun Cartel(t: Titulo, ancho: Int = 128, alPulsar: (Int) -> Unit) {
     label = "escala del cartel",
   )
 
+  // Al tocarlo, este cartel crece hasta ser la cabecera de la ficha. Se marca dos fotogramas antes de salir: la animación
+  // necesita saber dónde estaba.
+  val viaja = LocalCompartido.current != null
+  val ambito = rememberCoroutineScope()
+  val marca = rememberSaveable { java.util.UUID.randomUUID().toString() }
+  val pulsar: () -> Unit = {
+    if (viaja) {
+      CartelesPulsados[t.id] = marca
+      ambito.launch { repeat(2) { withFrameNanos {} }; alPulsar(t.id) }
+    } else {
+      alPulsar(t.id)
+    }
+  }
+
   Column(
     Modifier
-      .width(ancho.dp)
+      // 0: lo que mida la celda. Con un ancho fijo en una rejilla que reparte lo que sobra, quedaban huecos desiguales.
+      .then(if (ancho > 0) Modifier.width(ancho.dp) else Modifier.fillMaxWidth())
       .scale(escala)
-      .pulsable(pulsacion) { alPulsar(t.id) },
+      .pulsable(pulsacion, pulsar),
   ) {
     Box(
       Modifier
+        .compartido(marca.takeIf { CartelesPulsados[t.id] == it })
         .fillMaxWidth()
         .aspectRatio(2f / 3f)
         .clip(RoundedCornerShape(Esquinas.tarjeta))
@@ -102,7 +123,7 @@ fun Cartel(t: Titulo, ancho: Int = 128, alPulsar: (Int) -> Unit) {
       contentAlignment = Alignment.Center,
     ) {
       if (t.tienePoster == 1) {
-        Imagen(recordarUrl(t.id, "poster", 360), t.title, Modifier.fillMaxSize())
+        Imagen(recordarUrl(t.id, "poster", formato().poster), t.title, Modifier.fillMaxSize())
       } else {
         Text(
           t.title,
@@ -173,6 +194,9 @@ fun Modifier.pulsable(fuente: MutableInteractionSource, alPulsar: () -> Unit): M
 fun recordarUrl(id: Int, tipo: String, ancho: Int): String =
   remember(id, tipo, ancho, Api.selloDe(id)) { Api.imagen(id, tipo, ancho) }
 
+/** Sin la dirección del servidor: con ella, cada cartel se bajaba dos veces, una en casa y otra al salir a la calle. */
+internal fun claveDeImagen(url: String) = url.substringAfter("/api/")
+
 /**
  * Carga de imágenes con la sesión puesta.
  *
@@ -189,17 +213,22 @@ fun Imagen(
   escala: ContentScale = ContentScale.Crop,
   /** Con `Fit`, dónde se apoya lo que sobra. Un logotipo se apoya abajo. */
   alineacion: Alignment = Alignment.Center,
+  /** Para poner otra cosa en su sitio si no llega: sin red, un logotipo que falta dejaba la película sin nombre. */
+  alFallar: (() -> Unit)? = null,
 ) {
   val ctx = LocalContext.current
+  val modesto = formato().modesto
   val peticion = remember(url) {
     ImageRequest.Builder(ctx)
       .data(url)
-      .memoryCacheKey(url)
-      .diskCacheKey(url)
+      .memoryCacheKey(claveDeImagen(url))
+      .diskCacheKey(claveDeImagen(url))
       .apply { Ajustes.token?.let { addHeader("Authorization", "Bearer $it") } }
       // Aparecer en 180 ms en vez de dar un salto: es lo que quita la sensación
       // de que la rejilla «parpadea» al bajar.
-      .crossfade(180)
+      .crossfade(if (modesto) 0 else 180)
+      // Sin transparencia, la mitad de memoria por imagen; Coil no lo aplica a las que sí la llevan (logotipos, discos).
+      .allowRgb565(modesto)
       .memoryCachePolicy(CachePolicy.ENABLED)
       .diskCachePolicy(CachePolicy.ENABLED)
       /*
@@ -215,6 +244,7 @@ fun Imagen(
     contentScale = escala,
     alignment = alineacion,
     modifier = modifier,
+    onError = alFallar?.let { f -> { _ -> f() } },
   )
 }
 
@@ -228,8 +258,8 @@ fun precargarImagen(url: String) {
   LaunchedEffect(url) {
     val peticion = ImageRequest.Builder(ctx)
       .data(url)
-      .memoryCacheKey(url)
-      .diskCacheKey(url)
+      .memoryCacheKey(claveDeImagen(url))
+      .diskCacheKey(claveDeImagen(url))
       .apply { Ajustes.token?.let { addHeader("Authorization", "Bearer $it") } }
       .memoryCachePolicy(CachePolicy.ENABLED)
       .diskCachePolicy(CachePolicy.ENABLED)
@@ -270,6 +300,7 @@ fun Fila(titulo: String, items: List<Titulo>, alPulsar: (Int) -> Unit) {
  */
 @Composable
 fun BrilloDeCarga(): Brush {
+  if (formato().modesto) return SolidColor(FondoTarjeta)
   val transicion = rememberInfiniteTransition(label = "brillo")
   val x by transicion.animateFloat(
     initialValue = -600f,
@@ -315,7 +346,7 @@ fun EsqueletoDeRejilla(columnas: Int = 3, filas: Int = 4) {
 fun EsqueletoDePortada() {
   val brillo = BrilloDeCarga()
   Column(Modifier.fillMaxSize()) {
-    Box(Modifier.fillMaxWidth().height(420.dp).background(brillo))
+    Box(Modifier.fillMaxWidth().height(formato().altoDestacado).background(brillo))
     Spacer(Modifier.height(20.dp))
     Row(
       Modifier.padding(horizontal = Aire.borde),
@@ -348,6 +379,34 @@ fun EsqueletoDePortada() {
             .background(brillo),
         )
       }
+    }
+  }
+}
+
+/** El oscurecido de la cabecera de una ficha, que acaba en el mismo color que el resto de la pantalla. */
+fun sombraDeCabecera(fondo: Color) = Brush.verticalGradient(
+  0f to Color(0x8C000000),
+  0.4f to Color(0x22000000),
+  0.78f to fondo.copy(alpha = 0.8f),
+  1f to fondo,
+)
+
+/** El de la ficha: la cabecera y unas líneas, en el sitio de lo que va a salir. */
+@Composable
+fun EsqueletoDeFicha(itemId: Int) {
+  val brillo = BrilloDeCarga()
+  val tinte = tinteDeFicha(itemId)
+  Column(Modifier.fillMaxSize().background(tinte)) {
+    // La imagen no hace falta esperarla: su dirección sale del número de la ficha.
+    Box(Modifier.compartido(CartelesPulsados[itemId]).fillMaxWidth().height(formato().altoCabecera).background(brillo)) {
+      Imagen(recordarUrl(itemId, "fanart", formato().fanart), null, Modifier.fillMaxSize().padding(bottom = 1.dp))
+      Box(Modifier.fillMaxSize().background(sombraDeCabecera(tinte)))
+    }
+    Column(Modifier.padding(horizontal = Aire.borde, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      for ((ancho, alto) in listOf(0.45f to 16, 0.6f to 26, 0.35f to 16)) {
+        Box(Modifier.fillMaxWidth(ancho).height(alto.dp).clip(RoundedCornerShape(5.dp)).background(brillo))
+      }
+      Box(Modifier.widthIn(max = 480.dp).fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).background(brillo))
     }
   }
 }

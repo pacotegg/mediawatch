@@ -195,6 +195,19 @@ object Api {
 
   fun portada(): Portada = pedir("/api/home")
   fun bibliotecas(): List<Biblioteca> = pedir("/api/libraries")
+  fun novedades(): Novedades = pedir("/api/novedades")
+
+  /** Una imagen suelta, para lo que se pinta fuera de la app (avisos y widget). Nula si no la hay. */
+  fun bitmap(id: Int, tipo: String, ancho: Int): android.graphics.Bitmap? = try {
+    Servidor.base()
+    val b = Request.Builder().url(imagen(id, tipo, ancho))
+    Ajustes.token?.let { b.header("Authorization", "Bearer $it") }
+    httpTexto.newCall(b.build()).execute().use { r ->
+      if (r.isSuccessful) r.body?.byteStream()?.let { android.graphics.BitmapFactory.decodeStream(it) } else null
+    }
+  } catch (e: Exception) {
+    null
+  }
   fun favoritos(): List<Titulo> = pedir("/api/favorites")
   fun watchlist(): List<Titulo> = pedir("/api/watchlist")
   fun titulos(
@@ -702,6 +715,12 @@ data class DesfaseGuardado(val offsetMs: Int = 0, val method: String = "manual")
 
 @Serializable
 data class ListaDePerfiles(val users: List<Perfil> = emptyList(), val setupNeeded: Boolean = false)
+
+@Serializable
+data class Novedades(val items: List<Novedad> = emptyList())
+
+@Serializable
+data class Novedad(val id: Int, val title: String = "", val kind: String = "", @SerialName("added_at") val anadido: String = "")
 
 @Serializable
 data class Biblioteca(val id: Int, val name: String, val kind: String, val count: Int = 0)

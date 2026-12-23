@@ -75,7 +75,7 @@ fun PantallaAjustes(
   var informesTecnicos by remember { mutableStateOf(Ajustes.informesTecnicos) }
   var musicaCabecera by remember { mutableStateOf(Ajustes.musicaCabecera) }
   var estuche3D by remember { mutableStateOf(Ajustes.estuche3D) }
-  var idiomaInterfaz by remember { mutableStateOf(Ajustes.idiomaInterfaz) }
+  var dolbyDelAparato by remember { mutableStateOf(Ajustes.dolbyDelAparato) }
 
   // Diálogo selector genérico
   var dialogoOpciones by remember { mutableStateOf<DialogoConfig?>(null) }
@@ -223,6 +223,19 @@ fun PantallaAjustes(
         },
       )
 
+      val contextoAvisos = androidx.compose.ui.platform.LocalContext.current
+      var avisar by remember { mutableStateOf(Ajustes.avisarEpisodios) }
+      FilaInterruptor(
+        titulo = "Avisar de episodios nuevos",
+        subtitulo = "Cuando llega un episodio de una serie que estás viendo.",
+        activo = avisar,
+        alCambiar = {
+          avisar = it
+          Ajustes.avisarEpisodios = it
+          casa.tvwatch.Tareas.programar(contextoAvisos)
+        },
+      )
+
       FilaInterruptor(
         titulo = "Chromecast: sonido 5.1",
         subtitulo = "Actívalo solo si la tele o barra descodifica Dolby Surround.",
@@ -268,6 +281,17 @@ fun PantallaAjustes(
         alCambiar = {
           descargasSoloWifi = it
           Ajustes.descargasSoloWifi = it
+        },
+      )
+
+      var siguiente by remember { mutableStateOf(Ajustes.descargaSiguiente) }
+      FilaInterruptor(
+        titulo = "Descargar solo el siguiente episodio",
+        subtitulo = "Al acabar un episodio descargado, baja el siguiente y borra del móvil el que ya has visto.",
+        activo = siguiente,
+        alCambiar = {
+          siguiente = it
+          Ajustes.descargaSiguiente = it
         },
       )
 
@@ -320,6 +344,16 @@ fun PantallaAjustes(
           },
         )
       }
+
+      FilaInterruptor(
+        titulo = "Dolby y DTS del aparato",
+        subtitulo = "Usa el sonido Dolby de este aparato si lo tiene (Atmos, barra de sonido). Apágalo si alguna película no suena.",
+        activo = dolbyDelAparato,
+        alCambiar = {
+          dolbyDelAparato = it
+          Ajustes.dolbyDelAparato = it
+        },
+      )
     }
 
     Spacer(Modifier.height(16.dp))
@@ -344,24 +378,6 @@ fun PantallaAjustes(
           Ajustes.estuche3D = it
         },
       )
-      val opcionesIdiomaInterfaz = listOf(
-        "en" to "English",
-        "es" to "Español",
-      )
-      FilaSeleccion(
-        titulo = if (idiomaInterfaz == "es") "Idioma de la interfaz" else "Interface language",
-        valor = if (idiomaInterfaz == "es") "Español" else "English",
-      ) {
-        dialogoOpciones = DialogoConfig(
-          titulo = if (idiomaInterfaz == "es") "Idioma de la interfaz" else "Interface language",
-          seleccionado = idiomaInterfaz,
-          opciones = opcionesIdiomaInterfaz,
-          alElegir = {
-            idiomaInterfaz = it
-            Ajustes.idiomaInterfaz = it
-          },
-        )
-      }
     }
 
     Spacer(Modifier.height(16.dp))

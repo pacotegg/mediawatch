@@ -24,8 +24,10 @@ android {
      * `versionCode` sube siempre en uno: es lo que Android mira para instalar
      * encima. El nombre se ve al pie del menú lateral.
      */
-    versionCode = 110
-    versionName = "4.7"
+    versionCode = 112
+    versionName = "5.0"
+    // Las bibliotecas traen sus textos en 90 idiomas: 1 MB de los 7,6 del APK. La app solo se usa en español.
+    resourceConfigurations += listOf("es", "en")
   }
 
   buildFeatures { compose = true }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.border
@@ -107,6 +108,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun PantallaFicha(
+  estadoScroll: androidx.compose.foundation.lazy.LazyListState,
   itemId: Int,
   alReproducir: (fileId: Int, episodioId: Int?, desde: Double) -> Unit,
   alCambiarImagenes: (kind: String, titulo: String, anio: Int?) -> Unit,
@@ -246,19 +248,16 @@ fun PantallaFicha(
 
   val f = ficha
   if (fallo.isNotEmpty()) { Aviso(fallo, "Reintentar") { intento++ }; return }
-  if (f == null) { EsqueletoDeRejilla(columnas = 2, filas = 3); return }
+  if (f == null || abriendose(itemId)) { EsqueletoDeFicha(itemId); return }
+  val tinte = tinteDeFicha(itemId)
 
   val esSerie = f.kind == "show"
   val ficheroPelicula = f.files.firstOrNull { it.episodioId == null }
 
   // Las pistas del fichero, para poder elegir audio y subtítulos antes de reproducir (como en la tele).
   // En una serie se enseñan las pistas del próximo episodio por ver (o el primero); lo elegido vale, por idioma, para todos.
-  val idFicheroDePistas = if (esSerie) {
-    val conFichero = f.episodes.filter { it.ficheroId != null }.sortedWith(compareBy({ it.season }, { it.episode }))
-    (conFichero.firstOrNull { e -> f.progress.none { it.episodioId == e.id && it.watched == 1 } } ?: conFichero.firstOrNull())?.ficheroId
-  } else {
-    ficheroPelicula?.id
-  }
+  val proximo = remember(f) { if (esSerie) casa.tvwatch.datos.proximoEpisodio(f) else null }
+  val idFicheroDePistas = if (esSerie) proximo?.ficheroId else ficheroPelicula?.id
   LaunchedEffect(idFicheroDePistas) {
     if (idFicheroDePistas == null) return@LaunchedEffect
     val info = try {
@@ -313,14 +312,231 @@ fun PantallaFicha(
    */
   val reanudarEn = if (!estaVista && progresoPelicula != null && progresoPelicula.watched == 0) progresoPelicula.position else 0.0
 
+  val forma = formato()
   val temporadas = remember(f) { f.episodes.map { it.season }.distinct().sorted() }
   // La primera temporada por defecto es la 1; los especiales (0) son una pestaña destacada.
   val temporadaActiva = temporada ?: temporadas.firstOrNull { it > 0 } ?: temporadas.firstOrNull()
-  val estadoScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+
+  /*
+   * En piezas para poder ponerlas debajo (móvil) o en la columna de al lado del estuche (tablet y móvil de lado). El botón de
+   * reproducir va antes que la sinopsis: detrás quedaba fuera de la pantalla en todos los aparatos menos en un móvil alto.
+   */
+  val accionesYSinopsis: @Composable () -> Unit = {
+    Column {
+      Spacer(Modifier.height(18.dp))
+      if (!esSerie && ficheroPelicula != null) {
+        BotonReproducirIos(
+          texto = if (reanudarEn > 0) {
+            // Dónde se quedó y cuánto falta: con el total del fichero, o la duración de la ficha si no la trae.
+            val total = ficheroPelicula.duration ?: f.runtime?.times(60)
+            val faltan = total?.let { (it - reanudarEn) / 60 }?.takeIf { it >= 1 }
+            "Reanudar · ${reloj(reanudarEn)}" + (faltan?.let { " · faltan ${duracionLegible(it)}" } ?: "")
+          } else {
+            "Reproducir"
+          },
+          alPulsar = {
+            prepararPistas(ficheroPelicula.id)
+            alReproducir(ficheroPelicula.id, null, reanudarEn)
+          },
+        )
+      }
+      // En una serie, el episodio que toca: antes había que bajar a la lista y acordarse de por cuál se iba.
+      if (proximo != null) {
+        val punto = posicionDe(f, proximo.id)
+        val numero = if (f.sinTemporadas == 1) "episodio ${proximo.episode}" else "T${proximo.season} E${proximo.episode}"
+        BotonReproducirIos(
+          texto = if (punto > 30) "Reanudar $numero · ${reloj(punto)}" else "Reproducir $numero",
+          alPulsar = { alReproducir(proximo.ficheroId!!, proximo.id, punto) },
+        )
+      }
+      Spacer(Modifier.height(14.dp))
+      /*
+       * Como en la app de la tele: «Reproducir» es el único botón con texto; el
+       * resto, iconos redondos con su nombre debajo (`BotonIcono`, en
+       * AccionesDeFicha.kt).
+       */
+      Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (!esSerie && ficheroPelicula != null && reanudarEn > 0) {
+          BotonIcono("Desde el principio", "reiniciar") {
+            prepararPistas(ficheroPelicula.id)
+            alReproducir(ficheroPelicula.id, null, 0.0)
+          }
+        }
+        if (idFicheroDePistas != null) {
+          BotonIcono("Audio", "audio", activo = audioElegido != null) { dialogoPistas = "audio" }
+          BotonIcono("Subtítulos", "subtitulos", activo = subElegido != null) { dialogoPistas = "subs" }
+        }
+        /*
+         * El tráiler se abre en la app de YouTube (o en el navegador si no
+         * está): en el móvil no hay el problema de la tele, y Atrás vuelve
+         * aquí. Nunca se descarga nada.
+         */
+        trailer?.let { t ->
+          BotonIcono("Tráiler", "trailer") {
+            val app = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("vnd.youtube:" + t.youtube))
+            val web = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=" + t.youtube))
+            try {
+              contexto.startActivity(app)
+            } catch (_: android.content.ActivityNotFoundException) {
+              try { contexto.startActivity(web) } catch (_: Exception) {
+                Toast.makeText(contexto, "No hay nada con que abrir el tráiler", Toast.LENGTH_LONG).show()
+              }
+            }
+          }
+        }
+        // Solo si los hay: extras disponibles
+        if (extras.isNotEmpty()) {
+          BotonIcono("Extras (${extras.size})", "extras") {
+            ambito.launch {
+              estadoScroll.animateScrollToItem(estadoScroll.layoutInfo.totalItemsCount - 1)
+            }
+          }
+        }
+        // «También en tu suscripción»
+        for (p in dondeVer) {
+          BotonIcono("En ${p.nombre}", "plataforma") {
+            ambito.launch {
+              val enlace = try {
+                withContext(Dispatchers.IO) { Api.enlaceDeTitulo(itemId, p.clave) }
+              } catch (e: Exception) {
+                null
+              }
+              val fallo = AppsDePlataforma.abrirConRespaldo(contexto, p.clave, p.nombre, enlace) {
+                Toast.makeText(contexto, it, Toast.LENGTH_LONG).show()
+              }
+              if (fallo != null) Toast.makeText(contexto, fallo, Toast.LENGTH_LONG).show()
+            }
+          }
+        }
+        BotonIcono("Favorita", if (esFavorita) "favoritoSi" else "favorito", activo = esFavorita) {
+          val nuevo = !esFavorita
+          esFavorita = nuevo
+          ambito.launch {
+            try {
+              withContext(Dispatchers.IO) { Api.favorito(itemId, nuevo) }
+              Cache.olvidarFicha(itemId)
+            } catch (e: Exception) {
+              esFavorita = !nuevo
+            }
+          }
+        }
+        BotonIcono(if (enWatchlist) "En ver más tarde" else "Ver más tarde", if (enWatchlist) "marcadorSi" else "marcador", activo = enWatchlist) {
+          val nuevo = !enWatchlist
+          enWatchlist = nuevo
+          ambito.launch {
+            try {
+              withContext(Dispatchers.IO) { Api.watchlist(itemId, nuevo) }
+              Cache.olvidarFicha(itemId)
+            } catch (e: Exception) {
+              enWatchlist = !nuevo
+            }
+          }
+        }
+        BotonIcono(if (estaVista) "Vista" else "Marcar vista", if (estaVista) "vistaSi" else "vista", activo = estaVista) {
+          val nuevo = !estaVista
+          estaVista = nuevo
+          ambito.launch {
+            try {
+              withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo) }
+              Cache.olvidarFicha(itemId)
+            } catch (e: Exception) {
+              estaVista = !nuevo
+            }
+          }
+        }
+        if (!esSerie && ficheroPelicula != null) {
+          BotonIcono("Descargar", "descargar") { fileIdDescargaDialogo = ficheroPelicula.id }
+          BotonIcono("App de la tele", "tele") { mandarALaTele(ficheroPelicula.id, null, reanudarEn) }
+        }
+        // Acciones de administración: editar metadatos y eliminar (el último en rojo)
+        if (Ajustes.esAdmin) {
+          BotonIcono("Editar", "metadatos") { dialogoEditar = true }
+          BotonIcono("Eliminar", "eliminar", peligro = true) { dialogoBorrar = true }
+        }
+      }
+
+      // Lo que se pondrá al reproducir, con lo elegido en ámbar (como en la tele).
+      if (idFicheroDePistas != null) {
+        val i = infoPistas
+        if (i != null && i.audio.isNotEmpty()) {
+          Spacer(Modifier.height(10.dp))
+          val a = Pistas.elegirAudio(i.audio, audioElegido)
+          val s = i.subtitles.firstOrNull { it.id == subElegido }
+          EtiquetasDePistas(
+            audio = (a?.let { etiquetaAudio(it) } ?: "Sin audio") + (if (a != null && !a.compatible) " · se convertirá" else ""),
+            subtitulos = when {
+              s != null -> "Subtítulos: " + etiquetaSubtitulo(s)
+              i.subtitles.isNotEmpty() -> "Subtítulos: desactivados (${i.subtitles.size})"
+              else -> "Sin subtítulos"
+            },
+            subtitulosActivos = s != null,
+          )
+        }
+      }
+
+      f.plot?.let { sinopsis ->
+        Spacer(Modifier.height(12.dp))
+        Text(
+          sinopsis,
+          color = TextoSuave,
+          fontSize = 14.sp,
+          lineHeight = 21.sp,
+          maxLines = if (sinopsisAbierta) Int.MAX_VALUE else 4,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.clickable { sinopsisAbierta = !sinopsisAbierta },
+        )
+        if (sinopsis.length > 220) {
+          Text(
+            if (sinopsisAbierta) "Menos" else "Más",
+            color = TextoTenue,
+            fontSize = 13.sp,
+            modifier = Modifier
+              .clickable { sinopsisAbierta = !sinopsisAbierta }
+              .padding(top = 4.dp),
+          )
+        }
+      }
+
+      casa.tvwatch.datos.Premios.enEspanol(f.premios)?.let {
+        Spacer(Modifier.height(8.dp))
+        Text("Premios: $it", color = TextoTenue, fontSize = 13.sp)
+      }
+
+      val directores = remember(f) { f.cast.filter { it.role.equals("director", ignoreCase = true) } }
+      if (directores.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text("Dirección: ", color = TextoTenue, fontSize = 13.sp)
+          directores.forEachIndexed { idx, d ->
+            Text(
+              d.name + if (idx < directores.size - 1) ", " else "",
+              color = Texto,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
+              modifier = Modifier.clickable { alAbrirPersona(d.id) },
+            )
+          }
+        }
+      }
+    }
+  }
+  val logosDeEstudio: @Composable () -> Unit = {
+    // A todo el ancho y centrados, no en la columna del estuche: ahí iban apilados y dejaban un hueco vacío a la
+    // izquierda (28/10/2026). También sin estuche, como en la tele.
+    if (!f.studio.isNullOrBlank()) {
+      // Menos aire arriba que abajo: con los 12 de la sinopsis quedan 12 encima y 20 debajo, que a la vista cuadra.
+      Spacer(Modifier.height(12.dp))
+      LogosDeEstudios(f.id, Modifier.fillMaxWidth())
+      Spacer(Modifier.height(8.dp))
+    }
+  }
 
   LazyColumn(
     state = estadoScroll,
-    modifier = Modifier.fillMaxSize().background(Fondo),
+    modifier = Modifier.fillMaxSize().background(tinte),
     contentPadding = PaddingValues(bottom = 36.dp),
   ) {
     /*
@@ -332,20 +548,11 @@ fun PantallaFicha(
      * con el degradado llegando hasta el fondo, la cabecera es una sola cosa.
      */
     item {
-      Box(Modifier.fillMaxWidth().height(400.dp)) {
+      Box(Modifier.compartido(CartelesPulsados[itemId]).fillMaxWidth().height(forma.altoCabecera)) {
         if (f.tieneFondo == 1) {
-          Imagen(recordarUrl(f.id, "fanart", 1280), f.title, Modifier.fillMaxSize())
+          Imagen(recordarUrl(f.id, "fanart", forma.fanart), f.title, Modifier.fillMaxSize().padding(bottom = 1.dp))
         }
-        Box(
-          Modifier.fillMaxSize().background(
-            Brush.verticalGradient(
-              0f to Color(0x55000000),
-              0.4f to Color(0x22000000),
-              0.78f to Color(0xCC09090C),
-              1f to Fondo,
-            ),
-          ),
-        )
+        Box(Modifier.fillMaxSize().background(sombraDeCabecera(tinte)))
         Row(
           Modifier
             .align(Alignment.BottomStart)
@@ -361,7 +568,7 @@ fun PantallaFicha(
               Imagen(
                 recordarUrl(f.id, "logo", 560),
                 f.title,
-                Modifier.heightIn(max = 68.dp).fillMaxWidth(0.86f),
+                Modifier.heightIn(max = if (forma.bajo) 48.dp else 68.dp).widthIn(max = 420.dp).fillMaxWidth(0.86f),
                 escala = ContentScale.Fit,
                 alineacion = Alignment.BottomStart,
               )
@@ -370,7 +577,7 @@ fun PantallaFicha(
             } else {
               Text(f.title, color = Texto, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth(anchoTexto))
             }
-            f.tagline?.takeIf { it.isNotBlank() }?.let {
+            f.tagline?.takeIf { it.isNotBlank() && !forma.bajo }?.let {
               Spacer(Modifier.height(8.dp))
               Text(it, color = TextoSuave, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(anchoTexto))
             }
@@ -434,38 +641,18 @@ fun PantallaFicha(
               Text(f.genres.take(4).joinToString(", "), color = TextoTenue, fontSize = 13.sp)
             }
 
-            casa.tvwatch.datos.Premios.enEspanol(f.premios)?.let {
-              Spacer(Modifier.height(8.dp))
-              Text("Premios: $it", color = TextoTenue, fontSize = 13.sp)
-            }
-
-            val directores = remember(f) { f.cast.filter { it.role.equals("director", ignoreCase = true) } }
-            if (directores.isNotEmpty()) {
-              Spacer(Modifier.height(8.dp))
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Dirección: ", color = TextoTenue, fontSize = 13.sp)
-                directores.forEachIndexed { idx, d ->
-                  Text(
-                    d.name + if (idx < directores.size - 1) ", " else "",
-                    color = Texto,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable { alAbrirPersona(d.id) },
-                  )
-                }
-              }
-            }
+            if (forma.dosColumnas) accionesYSinopsis()
           }
 
           if (mostrarEstuche) {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(if (forma.dosColumnas) 32.dp else 10.dp))
             /*
              * Sube hasta la altura del título (28/10/2026): empezaba en la línea del año y a la derecha del título quedaba
              * un hueco. 44 dp sin eslogan, 72 con él. Se recoloca y además se descuenta de su alto, para no dejar debajo el
              * mismo hueco que se quita arriba (un `offset` a secas lo dejaría).
              */
             val subida = with(androidx.compose.ui.platform.LocalDensity.current) {
-              (if (f.tagline.isNullOrBlank()) 44.dp else 72.dp).roundToPx()
+              (if (f.tagline.isNullOrBlank() || forma.bajo) 44.dp else 72.dp).roundToPx()
             }
             Column(
               modifier = Modifier.layout { medible, limites ->
@@ -481,186 +668,13 @@ fun PantallaFicha(
                 alAbrirColeccionista = { mostrarColeccionista = true },
                 modifier = Modifier.padding(top = 2.dp),
               )
+              if (forma.dosColumnas) Box(Modifier.width(260.dp)) { logosDeEstudio() }
             }
           }
         }
 
-        // A todo el ancho y centrados, no en la columna del estuche: ahí iban apilados y dejaban un hueco vacío a la
-        // izquierda (28/10/2026). También sin estuche, como en la tele.
-        if (!f.studio.isNullOrBlank()) {
-          // Menos aire arriba que abajo: con los 12 de la sinopsis quedan 12 encima y 20 debajo, que a la vista cuadra.
-          Spacer(Modifier.height(12.dp))
-          LogosDeEstudios(f.id, Modifier.fillMaxWidth())
-          Spacer(Modifier.height(8.dp))
-        }
-
-        f.plot?.let { sinopsis ->
-          Spacer(Modifier.height(12.dp))
-          Text(
-            sinopsis,
-            color = TextoSuave,
-            fontSize = 14.sp,
-            lineHeight = 21.sp,
-            maxLines = if (sinopsisAbierta) Int.MAX_VALUE else 4,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable { sinopsisAbierta = !sinopsisAbierta },
-          )
-          if (sinopsis.length > 220) {
-            Text(
-              if (sinopsisAbierta) "Menos" else "Más",
-              color = TextoTenue,
-              fontSize = 13.sp,
-              modifier = Modifier
-                .clickable { sinopsisAbierta = !sinopsisAbierta }
-                .padding(top = 4.dp),
-            )
-          }
-        }
-
-        Spacer(Modifier.height(18.dp))
-        if (!esSerie && ficheroPelicula != null) {
-          BotonReproducirIos(
-            texto = if (reanudarEn > 0) {
-              // Dónde se quedó y cuánto falta: con el total del fichero, o la duración de la ficha si no la trae.
-              val total = ficheroPelicula.duration ?: f.runtime?.times(60)
-              val faltan = total?.let { (it - reanudarEn) / 60 }?.takeIf { it >= 1 }
-              "Reanudar · ${reloj(reanudarEn)}" + (faltan?.let { " · faltan ${duracionLegible(it)}" } ?: "")
-            } else {
-              "Reproducir"
-            },
-            alPulsar = {
-              prepararPistas(ficheroPelicula.id)
-              alReproducir(ficheroPelicula.id, null, reanudarEn)
-            },
-          )
-        }
-        Spacer(Modifier.height(14.dp))
-        /*
-         * Como en la app de la tele: «Reproducir» es el único botón con texto; el
-         * resto, iconos redondos con su nombre debajo (`BotonIcono`, en
-         * AccionesDeFicha.kt).
-         */
-        Row(
-          Modifier.horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (!esSerie && ficheroPelicula != null && reanudarEn > 0) {
-            BotonIcono("Desde el principio", "reiniciar") {
-              prepararPistas(ficheroPelicula.id)
-              alReproducir(ficheroPelicula.id, null, 0.0)
-            }
-          }
-          if (idFicheroDePistas != null) {
-            BotonIcono("Audio", "audio", activo = audioElegido != null) { dialogoPistas = "audio" }
-            BotonIcono("Subtítulos", "subtitulos", activo = subElegido != null) { dialogoPistas = "subs" }
-          }
-          /*
-           * El tráiler se abre en la app de YouTube (o en el navegador si no
-           * está): en el móvil no hay el problema de la tele, y Atrás vuelve
-           * aquí. Nunca se descarga nada.
-           */
-          trailer?.let { t ->
-            BotonIcono("Tráiler", "trailer") {
-              val app = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("vnd.youtube:" + t.youtube))
-              val web = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=" + t.youtube))
-              try {
-                contexto.startActivity(app)
-              } catch (_: android.content.ActivityNotFoundException) {
-                try { contexto.startActivity(web) } catch (_: Exception) {
-                  Toast.makeText(contexto, "No hay nada con que abrir el tráiler", Toast.LENGTH_LONG).show()
-                }
-              }
-            }
-          }
-          // Solo si los hay: extras disponibles
-          if (extras.isNotEmpty()) {
-            BotonIcono("Extras (${extras.size})", "extras") {
-              ambito.launch {
-                estadoScroll.animateScrollToItem(estadoScroll.layoutInfo.totalItemsCount - 1)
-              }
-            }
-          }
-          // «También en tu suscripción»
-          for (p in dondeVer) {
-            BotonIcono("En ${p.nombre}", "plataforma") {
-              ambito.launch {
-                val enlace = try {
-                  withContext(Dispatchers.IO) { Api.enlaceDeTitulo(itemId, p.clave) }
-                } catch (e: Exception) {
-                  null
-                }
-                val fallo = AppsDePlataforma.abrirConRespaldo(contexto, p.clave, p.nombre, enlace) {
-                  Toast.makeText(contexto, it, Toast.LENGTH_LONG).show()
-                }
-                if (fallo != null) Toast.makeText(contexto, fallo, Toast.LENGTH_LONG).show()
-              }
-            }
-          }
-          BotonIcono("Favorita", if (esFavorita) "favoritoSi" else "favorito", activo = esFavorita) {
-            val nuevo = !esFavorita
-            esFavorita = nuevo
-            ambito.launch {
-              try {
-                withContext(Dispatchers.IO) { Api.favorito(itemId, nuevo) }
-                Cache.olvidarFicha(itemId)
-              } catch (e: Exception) {
-                esFavorita = !nuevo
-              }
-            }
-          }
-          BotonIcono(if (enWatchlist) "En ver más tarde" else "Ver más tarde", if (enWatchlist) "marcadorSi" else "marcador", activo = enWatchlist) {
-            val nuevo = !enWatchlist
-            enWatchlist = nuevo
-            ambito.launch {
-              try {
-                withContext(Dispatchers.IO) { Api.watchlist(itemId, nuevo) }
-                Cache.olvidarFicha(itemId)
-              } catch (e: Exception) {
-                enWatchlist = !nuevo
-              }
-            }
-          }
-          BotonIcono(if (estaVista) "Vista" else "Marcar vista", if (estaVista) "vistaSi" else "vista", activo = estaVista) {
-            val nuevo = !estaVista
-            estaVista = nuevo
-            ambito.launch {
-              try {
-                withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo) }
-                Cache.olvidarFicha(itemId)
-              } catch (e: Exception) {
-                estaVista = !nuevo
-              }
-            }
-          }
-          if (!esSerie && ficheroPelicula != null) {
-            BotonIcono("Descargar", "descargar") { fileIdDescargaDialogo = ficheroPelicula.id }
-            BotonIcono("App de la tele", "tele") { mandarALaTele(ficheroPelicula.id, null, reanudarEn) }
-          }
-          // Acciones de administración: editar metadatos y eliminar (el último en rojo)
-          if (Ajustes.esAdmin) {
-            BotonIcono("Editar", "metadatos") { dialogoEditar = true }
-            BotonIcono("Eliminar", "eliminar", peligro = true) { dialogoBorrar = true }
-          }
-        }
-
-        // Lo que se pondrá al reproducir, con lo elegido en ámbar (como en la tele).
-        if (idFicheroDePistas != null) {
-          val i = infoPistas
-          if (i != null && i.audio.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            val a = Pistas.elegirAudio(i.audio, audioElegido)
-            val s = i.subtitles.firstOrNull { it.id == subElegido }
-            EtiquetasDePistas(
-              audio = (a?.let { etiquetaAudio(it) } ?: "Sin audio") + (if (a != null && !a.compatible) " · se convertirá" else ""),
-              subtitulos = when {
-                s != null -> "Subtítulos: " + etiquetaSubtitulo(s)
-                i.subtitles.isNotEmpty() -> "Subtítulos: desactivados (${i.subtitles.size})"
-                else -> "Sin subtítulos"
-              },
-              subtitulosActivos = s != null,
-            )
-          }
-        }
+        if (!forma.dosColumnas) accionesYSinopsis()
+        if (!forma.dosColumnas || !mostrarEstuche) logosDeEstudio()
 
         Spacer(Modifier.height(24.dp))
       }
@@ -881,13 +895,12 @@ fun PantallaFicha(
                   fileIdDescargaDialogo = null
                   ambito.launch {
                     try {
+                      Ajustes.recordarTituloDeFichero(targetFileId, itemId)
                       val d = withContext(Dispatchers.IO) { Api.pedirDescarga(targetFileId, perfil, codecDescarga) }
                       Toast.makeText(contexto, if (d.estado == "lista") "Descarga lista" else "Preparando copia en el servidor...", Toast.LENGTH_SHORT).show()
                       if (d.estado == "lista") {
-                        val url = "${Api.urlFicheroDescarga(d.id)}?token=${Ajustes.token ?: ""}"
-                        val ext = if (d.perfil == "original") ".mkv" else ".mp4"
-                        val nombreFichero = "${d.titulo.replace(Regex("[^a-zA-Z0-9.-]"), "_")}_${d.perfil}$ext"
-                        iniciarDescargaEnAndroid(contexto, url, d.titulo, nombreFichero)
+                        val fallo = withContext(Dispatchers.IO) { encolarDescarga(contexto, d, itemId) }
+                        if (fallo != null) Toast.makeText(contexto, fallo, Toast.LENGTH_SHORT).show()
                       }
                     } catch (e: Exception) {
                       Toast.makeText(contexto, "Error: ${e.message}", Toast.LENGTH_LONG).show()

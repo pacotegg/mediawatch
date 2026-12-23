@@ -171,15 +171,15 @@ fun BotonIcono(
     else -> Color(0x1FFFFFFF)
   }
 
-  Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+  // Se pulsa entero: con solo el círculo, tocar el nombre de debajo no hacía nada.
+  Column(Modifier.width(72.dp).pulsable(pulsacion, alPulsar), horizontalAlignment = Alignment.CenterHorizontally) {
     Box(
       Modifier
         .size(54.dp)
         .scale(escala)
         .clip(CircleShape)
         .background(fondo)
-        .border(1.dp, borde, CircleShape)
-        .pulsable(pulsacion, alPulsar),
+        .border(1.dp, borde, CircleShape),
       contentAlignment = Alignment.Center,
     ) {
       IconoAccion(icono, color)

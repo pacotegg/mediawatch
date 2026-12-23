@@ -8,6 +8,9 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Que la comprobación de episodios nuevos siga encargada tras reiniciar el móvil. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <!--
     Instalar la versión nueva desde la propia app: en Google TV no hay navegador
     y «Instalar» no podía abrir instalar.html. La primera vez Android pide además
@@ -109,5 +112,22 @@
         <action android:name="androidx.media3.session.MediaSessionService" />
       </intent-filter>
     </service>
+
+    <!-- Lo que se hace sin la app abierta: avisos, descargas del siguiente episodio y widget. -->
+    <service
+        android:name=".Tareas"
+        android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver
+        android:name=".WidgetContinuar"
+        android:exported="false"
+        android:label="@string/widget_nombre">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/widget_continuar" />
+    </receiver>
   </application>
 </manifest>

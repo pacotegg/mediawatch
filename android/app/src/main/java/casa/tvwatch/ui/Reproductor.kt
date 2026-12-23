@@ -195,7 +195,7 @@ fun PantallaReproductor(
     onDispose {
       // Salir de la pantalla es dejar de ver: se para y se suelta el mando.
       // El servicio sigue vivo por si se vuelve a dar a reproducir.
-      mando?.let { it.stop(); it.clearMediaItems() }
+      mando?.let { it.setPlaybackSpeed(1f); it.stop(); it.clearMediaItems() }
       MediaController.releaseFuture(futuro)
       mando = null
     }
@@ -335,6 +335,8 @@ private fun Reproduciendo(
   /** En la tele: el mando maneja el reproductor (ver `teclaTele`). */
   val esTele = remember { casa.tvwatch.tele.Tele.es(contexto) }
   val focoVideo = remember { FocusRequester() }
+  val gestos = remember { EstadoDeGestos(contexto) }
+  VigilarTemporizador(reproductor)
   /** En la tele, OK pulsa «Saltar cabecera» mientras este está enfocado. */
   var tramoEnfocado by remember { mutableStateOf(false) }
 
@@ -730,11 +732,14 @@ private fun Reproduciendo(
    * red no pasa nada.
    */
   var mensajeAdmin by remember { mutableStateOf("") }
+  val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(fileId) {
     // Sin red la espera se dobla hasta 2 min: viendo una descarga sin conexión, una tablet dejó 2.400 fallos en dos días.
     var espera = 5_000L
     while (true) {
       delay(espera)
+      // En pausa y con la app fuera de la vista no hay a quién avisar: una tablet estuvo preguntando toda una noche.
+      if (!reproductor.isPlaying && !ciclo.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) continue
       try {
         val a = withContext(Dispatchers.IO) { Api.avisos() }
         espera = 5_000L
@@ -923,11 +928,19 @@ private fun Reproduciendo(
         // Solo si lo que ha terminado es este fichero: al encadenar, el
         // «terminado» del anterior puede llegar con el siguiente ya puesto.
         val esEste = reproductor.currentMediaItem?.localConfiguration?.uri?.toString()?.contains("/play/$fileId/") == true
-        if (estado == Player.STATE_ENDED && esEste && siguiente != null && cuentaAtras == null) cuentaAtras = 5
-        if (estado == Player.STATE_ENDED && esEste && saga != null) finDeSaga = true
+        if (estado == Player.STATE_ENDED && esEste && siguiente != null && cuentaAtras == null && !Temporizador.alAcabar) cuentaAtras = 5
+        if (estado == Player.STATE_ENDED && esEste && saga != null && !Temporizador.alAcabar) finDeSaga = true
+        // «Al acabar»: ni siguiente ni nada, y la pantalla se puede apagar.
+        if (estado == Player.STATE_ENDED && esEste && Temporizador.alAcabar) {
+          Temporizador.poner(null)
+          actividad?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         if (estado == Player.STATE_ENDED && esEste && fileId < 0) finDeExtra = true
       }
-      override fun onIsPlayingChanged(isPlaying: Boolean) { enMarcha = isPlaying }
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        enMarcha = isPlaying
+        if (isPlaying) actividad?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
       /*
        * Un salto mueve la barra en el acto, sin esperar al siguiente tic del
        * reloj. Son 250 ms de nada, pero al arrastrar se notan: sueltas el dedo
@@ -1112,9 +1125,21 @@ private fun Reproduciendo(
           detectTapGestures(
             onTap = { if (controlesVisibles) controlesVisibles = false else tocar() },
             onDoubleTap = { punto -> saltar(atras = punto.x < size.width / 2f) },
+            // Dedo quieto encima: al doble mientras no se levante.
+            onLongPress = { if (reproductor.isPlaying) { gestos.rapido = true; reproductor.setPlaybackSpeed(2f) } },
+            onPress = {
+              val antes = reproductor.playbackParameters.speed
+              tryAwaitRelease()
+              if (gestos.rapido) { gestos.rapido = false; reproductor.setPlaybackSpeed(antes) }
+            },
           )
+        }
+        .gestosDeVideo(gestos) { rellenar ->
+          encaje = if (rellenar) Encaje.RELLENAR else Encaje.AJUSTAR
+          Encaje.recordar(encaje)
         },
     )
+    AvisoDeGesto(gestos)
 
     indicadorSalto?.let { (atras, segundos) ->
       LaunchedEffect(indicadorSalto) {
@@ -2054,29 +2079,7 @@ private fun MenuDePistas(
         }
       }
 
-      Spacer(Modifier.height(14.dp))
-      Text("Modo de escucha", color = Texto, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-      Spacer(Modifier.height(6.dp))
-      listOf(
-        "normal" to "Normal (mezcla original)",
-        "night" to "Nocturno (comprime explosiones)",
-        "dialogue" to "Voces claras (realza centro)",
-      ).forEach { (clave, etiqueta) ->
-        val activo = Ajustes.modoAudio == clave
-        Text(
-          (if (activo) "✓  " else "     ") + etiqueta,
-          color = if (activo) Realce else Texto,
-          fontSize = 14.sp,
-          modifier = Modifier
-            .fillMaxWidth()
-            .resaltarFoco()
-            .clickable {
-              Ajustes.modoAudio = clave
-              alElegirAudio(pistaAudioActual ?: 0, false)
-            }
-            .padding(vertical = 9.dp),
-        )
-      }
+      OpcionesDeEscucha(reproductor)
 
       if (!info?.chapters.isNullOrEmpty()) {
         Spacer(Modifier.height(14.dp))
@@ -2260,11 +2263,34 @@ fun PantallaReproductorLocal(
   val contexto = LocalContext.current
   val actividad = contexto as? Activity
 
+  val fichero = remember(uri) { uri.lastPathSegment?.substringAfterLast('/') ?: uri.toString() }
   val player = remember {
-    androidx.media3.exoplayer.ExoPlayer.Builder(contexto).build().apply {
-      setMediaItem(MediaItem.fromUri(uri))
-      prepare()
-      playWhenReady = true
+    // Con los mismos decodificadores y el mismo trato del sonido que el reproductor de red. Iba pelado: en un móvil sin
+    // Dolby una descarga original no tenía con qué sonar, y una llamada no la paraba.
+    androidx.media3.exoplayer.ExoPlayer.Builder(contexto)
+      .setRenderersFactory(casa.tvwatch.decodificadores(contexto))
+      .setAudioAttributes(
+        androidx.media3.common.AudioAttributes.Builder()
+          .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+        true,
+      )
+      .setHandleAudioBecomingNoisy(true)
+      .build().apply {
+        setMediaItem(MediaItem.fromUri(uri), (casa.tvwatch.datos.Ajustes.posicionDescarga(fichero) * 1000).toLong())
+        prepare()
+        playWhenReady = true
+      }
+  }
+
+  /** Guarda por dónde va. Casi al final (o acabado) se borra la marca: la próxima vez, desde el principio. */
+  fun recordarPosicion() {
+    val d = player.duration
+    val acabado = player.playbackState == Player.STATE_ENDED || (d != C.TIME_UNSET && d > 0 && player.currentPosition > d * 0.95)
+    val donde = player.currentPosition / 1000.0
+    casa.tvwatch.datos.Ajustes.guardarPosicionDescarga(fichero, if (acabado) 0.0 else donde)
+    // Y se apunta para contárselo al servidor en cuanto haya red: así sigue en la tele por donde se dejó en el avión.
+    if (d != C.TIME_UNSET && d > 0 && Ajustes.origenDescarga(fichero) != null) {
+      Ajustes.guardarVisto(casa.tvwatch.datos.VistoSinConexion(fichero, donde, d / 1000.0, acabado))
     }
   }
 
@@ -2275,6 +2301,9 @@ fun PantallaReproductorLocal(
   var cargando by remember { mutableStateOf(true) }
   var posicionUi by remember { mutableStateOf(0.0) }
   var duracion by remember { mutableStateOf(0.0) }
+  var fallo by remember { mutableStateOf("") }
+  val gestos = remember { EstadoDeGestos(contexto) }
+  VigilarTemporizador(player)
   var arrastre by remember { mutableStateOf<Double?>(null) }
   var menuAbierto by remember { mutableStateOf(false) }
   var indicadorSalto by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
@@ -2307,14 +2336,20 @@ fun PantallaReproductorLocal(
       ventana?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       actividad?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
       controlador?.show(WindowInsetsCompat.Type.systemBars())
+      recordarPosicion()
       player.release()
+      if (Ajustes.vistosSinConexion.isNotEmpty()) casa.tvwatch.Tareas.sinConexion(contexto)
     }
   }
 
   DisposableEffect(player) {
     val oyente = object : Player.Listener {
       override fun onPlaybackStateChanged(estado: Int) { cargando = estado == Player.STATE_BUFFERING }
-      override fun onIsPlayingChanged(isPlaying: Boolean) { enMarcha = isPlaying }
+      override fun onIsPlayingChanged(isPlaying: Boolean) { enMarcha = isPlaying; if (!isPlaying) recordarPosicion() }
+      override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        casa.tvwatch.datos.Registro.e("local", "no se pudo reproducir la descarga", error)
+        fallo = "Este vídeo descargado no se puede reproducir (${error.errorCodeName})."
+      }
       // Un salto mueve la barra en el acto, sin esperar al siguiente tic del reloj.
       override fun onPositionDiscontinuity(
         anterior: Player.PositionInfo,
@@ -2331,10 +2366,13 @@ fun PantallaReproductorLocal(
   // El reloj de la barra, y de paso la duración: ExoPlayer no la sabe hasta
   // haber leído las cabeceras, y `C.TIME_UNSET` mientras tanto.
   LaunchedEffect(Unit) {
+    var vueltas = 0
     while (true) {
       if (arrastre == null) posicionUi = player.currentPosition / 1000.0
       val d = player.duration
       if (d != C.TIME_UNSET && d > 0) duracion = d / 1000.0
+      // Cada diez segundos, por si Android cierra la app sin avisar.
+      if (++vueltas % 40 == 0 && player.isPlaying) recordarPosicion()
       delay(250)
     }
   }
@@ -2381,9 +2419,21 @@ fun PantallaReproductorLocal(
           detectTapGestures(
             onTap = { if (controlesVisibles) controlesVisibles = false else tocar() },
             onDoubleTap = { punto -> saltar(atras = punto.x < size.width / 2f) },
+            // Dedo quieto encima: al doble mientras no se levante.
+            onLongPress = { if (player.isPlaying) { gestos.rapido = true; player.setPlaybackSpeed(2f) } },
+            onPress = {
+              val antes = player.playbackParameters.speed
+              tryAwaitRelease()
+              if (gestos.rapido) { gestos.rapido = false; player.setPlaybackSpeed(antes) }
+            },
           )
+        }
+        .gestosDeVideo(gestos) { rellenar ->
+          encaje = if (rellenar) Encaje.RELLENAR else Encaje.AJUSTAR
+          Encaje.recordar(encaje)
         },
     )
+    AvisoDeGesto(gestos)
 
     indicadorSalto?.let { (atras, segundos) ->
       LaunchedEffect(indicadorSalto) {
@@ -2473,6 +2523,18 @@ fun PantallaReproductorLocal(
           )
         }
       }
+    }
+
+    // Sin esto se quedaba parado sin decir nada.
+    if (fallo.isNotEmpty()) {
+      Text(
+        "$fallo Toca para volver a intentarlo.",
+        color = Color.White,
+        fontSize = 15.sp,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.align(Alignment.Center).background(Color(0xE6000000), RoundedCornerShape(14.dp))
+          .clickable { fallo = ""; player.prepare(); player.play() }.padding(24.dp),
+      )
     }
 
     if (menuAbierto) {
@@ -2599,6 +2661,7 @@ private fun MenuLocal(
             .padding(vertical = 9.dp),
         )
       }
+      OpcionesDeEscucha(reproductor)
     }
   }
 }

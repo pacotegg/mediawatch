@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,8 @@ fun PantallaBuscar(
   alPerderSesion: () -> Unit,
   alAbrirPersona: (Int) -> Unit = {},
 ) {
-  var consulta by remember { mutableStateOf("") }
+  // Guardado: al volver de una ficha, la búsqueda sigue donde estaba.
+  var consulta by rememberSaveable { mutableStateOf("") }
   var titulos by remember { mutableStateOf<List<Titulo>>(emptyList()) }
   var personas by remember { mutableStateOf<List<PersonaBusqueda>>(emptyList()) }
   var frases by remember { mutableStateOf<List<Dialogo>>(emptyList()) }
@@ -125,8 +127,8 @@ fun PantallaBuscar(
     }
   }
 
-  // El teclado, abierto desde el principio: si entras a buscar es para escribir.
-  LaunchedEffect(Unit) { foco.requestFocus() }
+  // El teclado, abierto desde el principio: si entras a buscar es para escribir. Al volver con algo ya buscado, no.
+  LaunchedEffect(Unit) { if (consulta.isEmpty()) foco.requestFocus() }
 
   Column(Modifier.fillMaxSize().background(Fondo).imePadding()) {
     OutlinedTextField(

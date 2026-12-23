@@ -2,6 +2,7 @@ package casa.tvwatch.datos
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.serialization.encodeToString
 
 /**
  * Lo poco que la aplicación guarda en el teléfono: dónde está el servidor y la
@@ -30,6 +31,7 @@ object Ajustes {
     enMemoriaFuera = prefs.getString("servidorFuera", "") ?: ""
     enMemoriaToken = prefs.getString("token", null)
     enMemoriaPerfil = prefs.getString("perfil", "") ?: ""
+    modoAudioVivo = modoAudio
   }
 
   var servidor: String
@@ -156,10 +158,74 @@ object Ajustes {
     get() = prefs.getString("idiomaAudioPreferido", "spa") ?: "spa"
     set(v) = prefs.edit().putString("idiomaAudioPreferido", v).apply()
 
+  /**
+   * El Dolby y el DTS, con el decodificador del aparato cuando lo tiene (y con él, Atmos o la salida directa a la barra de
+   * sonido). Apagado, siempre el propio de la app, que saca PCM: es lo que se hacía hasta la 4.7 y la salida si algo no suena.
+   */
+  var dolbyDelAparato: Boolean
+    get() = prefs.getBoolean("dolbyDelAparato", true)
+    set(v) = prefs.edit().putBoolean("dolbyDelAparato", v).apply()
+
+  /** Por dónde se quedó un vídeo descargado, por nombre de fichero. 0 borra la marca. */
+  fun posicionDescarga(fichero: String): Double = prefs.getFloat("pos:$fichero", 0f).toDouble()
+
+  fun guardarPosicionDescarga(fichero: String, segundos: Double) {
+    val e = prefs.edit()
+    if (segundos < 5) e.remove("pos:$fichero") else e.putFloat("pos:$fichero", segundos.toFloat())
+    e.apply()
+  }
+
+  /** Al acabar un episodio descargado, bajar el siguiente y quitar el visto. Apagado mientras nadie lo pida: borra cosas. */
+  var descargaSiguiente: Boolean
+    get() = prefs.getBoolean("descargaSiguiente", false)
+    set(v) = prefs.edit().putBoolean("descargaSiguiente", v).apply()
+
+  /** Avisar cuando llega un episodio de una serie que se está viendo. */
+  var avisarEpisodios: Boolean
+    get() = prefs.getBoolean("avisarEpisodios", true)
+    set(v) = prefs.edit().putBoolean("avisarEpisodios", v).apply()
+
+  var episodiosAvisados: Set<String>
+    get() = prefs.getStringSet("episodiosAvisados", null) ?: emptySet()
+    set(v) = prefs.edit().putStringSet("episodiosAvisados", v).apply()
+
+  /** De qué título es un fichero pedido para descargar: la copia tarda en prepararse y se baja después, desde otra pantalla. */
+  fun tituloDeFichero(fileId: Int): Int? = prefs.getInt("item:$fileId", -1).takeIf { it >= 0 }
+
+  fun recordarTituloDeFichero(fileId: Int, itemId: Int) = prefs.edit().putInt("item:$fileId", itemId).apply()
+
+  fun origenDescarga(fichero: String): OrigenDescarga? =
+    // Android le añade «-1» si ya había un fichero con ese nombre.
+    (prefs.getString("de:$fichero", null) ?: prefs.getString("de:" + fichero.replace(Regex("-\\d+(?=\\.\\w+$)"), ""), null))?.let { runCatching { Api.json.decodeFromString<OrigenDescarga>(it) }.getOrNull() }
+
+  fun guardarOrigenDescarga(fichero: String, o: OrigenDescarga?) =
+    prefs.edit().apply { if (o == null) remove("de:$fichero") else putString("de:$fichero", Api.json.encodeToString(o)) }.apply()
+
+  /** Lo que este perfil ha visto sin conexión y el servidor aún no sabe. */
+  val vistosSinConexion: List<VistoSinConexion>
+    get() = prefs.all.filterKeys { it.startsWith("visto:") }.values
+      .mapNotNull { runCatching { Api.json.decodeFromString<VistoSinConexion>(it as String) }.getOrNull() }
+      .filter { it.perfilUsuario == perfil }
+
+  fun guardarVisto(v: VistoSinConexion) =
+    prefs.edit().putString("visto:" + v.fichero, Api.json.encodeToString(v.copy(perfilUsuario = perfil))).apply()
+
+  fun olvidarVisto(fichero: String) = prefs.edit().remove("visto:$fichero").apply()
+
+  /** El PIN cifrado por `Huella`; sin la huella no se puede leer. */
+  fun pinCifrado(perfil: Int): String? = prefs.getString("huella:$perfil", null)
+
+  fun guardarPinCifrado(perfil: Int, v: String?) =
+    prefs.edit().apply { if (v == null) remove("huella:$perfil") else putString("huella:$perfil", v) }.apply()
+
   /** Modo de audio ("normal", "dialogue", "night"). */
   var modoAudio: String
     get() = prefs.getString("modoAudio", "normal") ?: "normal"
-    set(v) = prefs.edit().putString("modoAudio", v).apply()
+    set(v) { modoAudioVivo = v; prefs.edit().putString("modoAudio", v).apply() }
+
+  /** El mismo, a mano para la salida de sonido, que lo mira cientos de veces por segundo. */
+  @Volatile var modoAudioVivo: String = "normal"
+    private set
 
   /** Música de cabecera en la ficha del título. */
   var musicaCabecera: Boolean
@@ -178,19 +244,6 @@ object Ajustes {
   var estuche3D: Boolean
     get() = prefs.getBoolean("estuche3D", true)
     set(v) = prefs.edit().putBoolean("estuche3D", v).apply()
-
-  /** Idioma de la interfaz ("en" o "es"). "en" por defecto para nuevas instalaciones, "es" para las existentes. */
-  var idiomaInterfaz: String
-    get() {
-      if (prefs.contains("idiomaInterfaz")) {
-        return prefs.getString("idiomaInterfaz", "en") ?: "en"
-      }
-      if (prefs.contains("servidor") || prefs.contains("token")) {
-        return "es"
-      }
-      return "en"
-    }
-    set(v) = prefs.edit().putString("idiomaInterfaz", v).apply()
 
   /*
    * Subtítulos: sin ajuste por defecto, a propósito. Se eligen en la ficha o durante

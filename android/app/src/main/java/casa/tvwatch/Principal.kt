@@ -1,5 +1,11 @@
 package casa.tvwatch
 
+import casa.tvwatch.ui.Tintes
+import casa.tvwatch.ui.LocalLienzo
+import casa.tvwatch.ui.LocalCompartido
+import casa.tvwatch.ui.Compartido
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.os.Build
@@ -10,13 +16,35 @@ import androidx.compose.runtime.setValue
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
+import androidx.navigation.NavBackStackEntry
+import casa.tvwatch.ui.BarraDeNavegacion
+import casa.tvwatch.ui.formato
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +69,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -129,9 +158,22 @@ class Principal : AppCompatActivity() {
     EstadoPip.activo = isInPictureInPictureMode
   }
 
+  /** Se ha tocado un aviso o un cartel del widget: hay que abrir esa ficha. */
+  private fun atender(i: android.content.Intent?) {
+    i?.getIntExtra("ficha", -1)?.takeIf { it >= 0 }?.let { FichaPedida.id = it }
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    atender(intent)
+  }
+
   override fun onCreate(estado: Bundle?) {
     super.onCreate(estado)
-    enableEdgeToEdge()
+    // La app es siempre oscura. Sin decirlo, con el móvil en modo claro Android ponía la hora y la batería en negro
+    // sobre negro (visto en el emulador el 23/12/2026).
+    val barraOscura = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+    enableEdgeToEdge(barraOscura, barraOscura)
     Ajustes.iniciar(this)
     Capacidades.iniciar(this)
     Registro.iniciar(this)
@@ -146,6 +188,11 @@ class Principal : AppCompatActivity() {
     try { com.google.android.gms.cast.framework.CastContext.getSharedInstance(this) } catch (e: Exception) { /* sin Cast */ }
 
     val esTele = Tele.es(this)
+    if (!esTele) {
+      Tareas.programar(this)
+      if (Ajustes.token != null && Ajustes.vistosSinConexion.isNotEmpty()) Tareas.sinConexion(this)
+      if (estado == null) atender(intent)
+    }
     setContent {
       TemaTvWatch {
         // En una tele, la interfaz de mando (paquete `tele`); en lo demás, la del móvil.
@@ -171,6 +218,11 @@ object EstadoPip {
   var activo by mutableStateOf(false)
 }
 
+/** La ficha que se ha pedido desde fuera de la app; la navegación la abre y la quita. */
+object FichaPedida {
+  var id by mutableStateOf<Int?>(null)
+}
+
 private object Rutas {
   const val CONEXION = "conexion"
   const val PORTADA = "portada"
@@ -191,6 +243,9 @@ private object Rutas {
   const val ACTIVIDAD = "actividad"
   const val HISTORIAL = "historial"
   const val REPRODUCTOR_LOCAL = "ver_local/{uriEncoded}/{tituloEncoded}"
+
+  /** Las que llevan la barra de navegación: a las que se llega desde ella o desde el menú. */
+  val CON_BARRA = setOf(PORTADA, BIBLIOTECA, BUSCAR, FAVORITAS, WATCHLIST, DESCARGAS, SAGAS, PLATAFORMAS, AJUSTES)
 
   fun saga(nombre: String) = "saga/" + URLEncoder.encode(nombre, "UTF-8")
 
@@ -277,12 +332,25 @@ private fun Navegacion(nav: NavHostController) {
     nav.navigate(Rutas.reproductor(fileId, itemId, episodioId, desde))
   }
 
+  LaunchedEffect(FichaPedida.id, rutaActual == null) {
+    val id = FichaPedida.id ?: return@LaunchedEffect
+    if (rutaActual == null) return@LaunchedEffect
+    FichaPedida.id = null
+    if (Ajustes.configurado) nav.navigate(Rutas.ficha(id)) { popUpTo(Rutas.PORTADA) }
+  }
+
+  val f = formato()
+  // Con qué rutas no hay navegación alrededor: el vídeo y la de entrar.
+  val sinMarco = rutaActual == null || rutaActual == Rutas.REPRODUCTOR || rutaActual == Rutas.REPRODUCTOR_LOCAL || rutaActual == Rutas.CONEXION
+  val conBarra = !f.menuFijo && rutaActual in Rutas.CON_BARRA
+
   ModalNavigationDrawer(
     drawerState = cajon,
     // Ni viendo una película ni antes de entrar: ahí el borde no es un menú.
-    gesturesEnabled = rutaActual != Rutas.REPRODUCTOR && rutaActual != Rutas.REPRODUCTOR_LOCAL && rutaActual != Rutas.CONEXION,
+    gesturesEnabled = !sinMarco && !f.menuFijo,
     scrimColor = Color(0x99000000),
-    drawerContent = { Menu(rutaActual, bibliotecaActual, ::irA) },
+    // Con el menú fijo, un hueco del mismo ancho: vacío, el cajón no sabía cuánto mide y al girar la tablet aparecía abierto.
+    drawerContent = { if (f.menuFijo) Spacer(Modifier.width(300.dp).fillMaxHeight()) else Menu(rutaActual, bibliotecaActual, alIr = ::irA) },
   ) {
   Box(Modifier.fillMaxSize().background(Fondo)) {
     /*
@@ -297,16 +365,29 @@ private fun Navegacion(nav: NavHostController) {
      * Al volver, lo mismo del revés y más rápido: volver siempre tiene que
      * parecer más ligero que entrar.
      */
+    fun AnimatedContentTransitionScope<NavBackStackEntry>.soloFundido() = f.modesto ||
+      (initialState.destination.route in Rutas.CON_BARRA && targetState.destination.route in Rutas.CON_BARRA)
+    ConLienzo(!f.modesto) {
     NavHost(
       navController = nav,
       startDestination = inicio,
+      // Entre pantallas de la barra, y en aparatos justos, solo el fundido: ahí no se «entra» en nada.
       enterTransition = {
-        fadeIn(Movimiento.aparecer(260)) +
-          scaleIn(initialScale = 0.96f, animationSpec = Movimiento.aparecer(320))
+        if (soloFundido()) fadeIn(Movimiento.aparecer(200))
+        else fadeIn(Movimiento.aparecer(260)) + scaleIn(initialScale = 0.96f, animationSpec = Movimiento.aparecer(320))
       },
-      exitTransition = { fadeOut(Movimiento.aparecer(180)) + scaleOut(targetScale = 1.02f, animationSpec = Movimiento.aparecer(220)) },
-      popEnterTransition = { fadeIn(Movimiento.aparecer(200)) + scaleIn(initialScale = 1.015f, animationSpec = Movimiento.aparecer(240)) },
-      popExitTransition = { fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 0.97f, animationSpec = Movimiento.aparecer(200)) },
+      exitTransition = {
+        if (soloFundido()) fadeOut(Movimiento.aparecer(160))
+        else fadeOut(Movimiento.aparecer(180)) + scaleOut(targetScale = 1.02f, animationSpec = Movimiento.aparecer(220))
+      },
+      popEnterTransition = {
+        if (soloFundido()) fadeIn(Movimiento.aparecer(200))
+        else fadeIn(Movimiento.aparecer(200)) + scaleIn(initialScale = 1.015f, animationSpec = Movimiento.aparecer(240))
+      },
+      popExitTransition = {
+        if (soloFundido()) fadeOut(Movimiento.aparecer(160))
+        else fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 0.97f, animationSpec = Movimiento.aparecer(200))
+      },
     ) {
 
       composable(Rutas.CONEXION) {
@@ -316,11 +397,12 @@ private fun Navegacion(nav: NavHostController) {
       }
 
       composable(Rutas.PORTADA) {
-        Pantalla(titulo = "Media Watch", nav = nav, conVolver = false, alMenu = ::abrirMenu) {
+        val lista = rememberLazyListState()
+        Pantalla(titulo = "Media Watch", nav = nav, conVolver = false, alMenu = ::abrirMenu, sobreImagen = lista) {
           PantallaPortada(
+            lista = lista,
             alAbrirFicha = { nav.navigate(Rutas.ficha(it)) },
             alAbrirBiblioteca = { id, nombre -> nav.navigate(Rutas.biblioteca(id, nombre)) },
-            alBuscar = { nav.navigate(Rutas.BUSCAR) },
             alPerderSesion = { aConexion() },
             alAbrirDescargas = { nav.navigate(Rutas.DESCARGAS) },
           )
@@ -436,9 +518,11 @@ private fun Navegacion(nav: NavHostController) {
         arguments = listOf(navArgument("id") { type = NavType.IntType }),
       ) { entrada ->
         val id = entrada.arguments?.getInt("id") ?: 0
-        Pantalla(titulo = "", nav = nav) {
+        val lista = rememberLazyListState()
+        Pantalla(titulo = "", nav = nav, sobreImagen = lista, fondo = { Tintes[id] }) {
           PantallaFicha(
             itemId = id,
+            estadoScroll = lista,
             alReproducir = { fileId, episodioId, desde -> reproducir(fileId, id, episodioId, desde) },
             alCambiarImagenes = { kind, titulo, anio -> nav.navigate(Rutas.arte(id, kind, titulo, anio)) },
             alPerderSesion = { aConexion() },
@@ -519,7 +603,7 @@ private fun Navegacion(nav: NavHostController) {
       }
 
       composable(Rutas.MANDO) {
-        Pantalla(titulo = "Mando de la tele", nav = nav, alMenu = ::abrirMenu) {
+        Pantalla(titulo = "Mando de la tele", nav = nav, alMenu = ::abrirMenu, conBarra = false) {
           PantallaMandoVirtual()
         }
       }
@@ -539,6 +623,20 @@ private fun Navegacion(nav: NavHostController) {
           alSalir = { nav.popBackStack() },
         )
       }
+    }
+    }
+
+    // Encima de las pantallas y fuera de ellas: así no se mueve al cambiar de una a otra. Ellas le dejan el sitio (`Pantalla`).
+    if (f.menuFijo && !sinMarco) {
+      Box(Modifier.align(Alignment.CenterStart)) { Menu(rutaActual, bibliotecaActual, fijo = true, alIr = ::irA) }
+    }
+    AnimatedVisibility(
+      visible = conBarra,
+      enter = fadeIn(Movimiento.aparecer(200)),
+      exit = fadeOut(Movimiento.aparecer(120)),
+      modifier = Modifier.align(if (f.bajo) Alignment.CenterStart else Alignment.BottomCenter),
+    ) {
+      BarraDeNavegacion(rutaActual, vertical = f.bajo, alIr = ::irA)
     }
   }
   }
@@ -562,19 +660,43 @@ private fun Navegacion(nav: NavHostController) {
  * La ficha va sin título porque ya lleva el logotipo de la película dentro;
  * poner el nombre otra vez arriba sería decirlo dos veces.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun Pantalla(
+private fun androidx.compose.animation.AnimatedVisibilityScope.Pantalla(
   titulo: String,
   nav: NavHostController,
   conVolver: Boolean = true,
   alMenu: (() -> Unit)? = null,
+  conBarra: Boolean = alMenu != null,
+  /**
+   * La pantalla empieza con una imagen a sangre: la barra de título va transparente encima y se oscurece al desplazar esta
+   * lista. Sin esto quedaba una franja negra arriba y la película empezaba a un tercio de la pantalla.
+   */
+  sobreImagen: LazyListState? = null,
+  /** El color de la pantalla, si no es el de siempre: la barra se oscurece hacia él. */
+  fondo: () -> Color = { Fondo },
   contenido: @Composable () -> Unit,
 ) {
+  val f = formato()
+  val lienzo = LocalLienzo.current
+  val compartido = remember(lienzo) { lienzo?.let { Compartido(it, this) } }
+  val izquierda = if (f.menuFijo || conBarra) f.margenIzquierdo else 0.dp
+  val abajo = if (conBarra) f.margenInferior else 0.dp
   Scaffold(
     containerColor = Fondo,
+    modifier = Modifier
+      .padding(start = izquierda)
+      // Con el móvil de lado, el recorte de la cámara o los botones de Android caen a los lados. A la izquierda ya los
+      // esquiva la columna de navegación.
+      .windowInsetsPadding(WindowInsets.safeDrawing.only(if (izquierda > 0.dp && !f.bajo) WindowInsetsSides.End else WindowInsetsSides.Horizontal)),
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
       TopAppBar(
+        modifier = if (sobreImagen == null) Modifier else Modifier.drawBehind {
+          val tapado = if (sobreImagen.firstVisibleItemIndex > 0) 1f
+          else (sobreImagen.firstVisibleItemScrollOffset / 150.dp.toPx()).coerceIn(0f, 1f)
+          drawRect(fondo().copy(alpha = tapado * 0.97f))
+        },
         title = {
           Text(
             titulo,
@@ -589,24 +711,39 @@ private fun Pantalla(
               // no compite con el contenido.
               Text("‹", color = Texto, fontSize = 32.sp)
             }
-          } else if (alMenu != null) {
+          } else if (alMenu != null && !f.menuFijo) {
             BotonDeMenu(alMenu)
           }
         },
         actions = {
           BotonDeCast(Modifier.size(40.dp))
-          if (conVolver && alMenu != null) BotonDeMenu(alMenu)
+          if (conVolver && alMenu != null && !f.menuFijo) BotonDeMenu(alMenu)
         },
         colors = TopAppBarDefaults.topAppBarColors(
           containerColor = Color.Transparent,
+          scrolledContainerColor = Color.Transparent,
           titleContentColor = Texto,
         ),
       )
     },
   ) { relleno ->
-    Box(Modifier.fillMaxSize().padding(top = relleno.calculateTopPadding())) {
-      contenido()
+    val margenes = PaddingValues(
+      top = if (sobreImagen == null) relleno.calculateTopPadding() else 0.dp,
+      bottom = if (abajo > 0.dp) abajo + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
+    )
+    Box(Modifier.fillMaxSize().padding(margenes).consumeWindowInsets(margenes)) {
+      CompositionLocalProvider(LocalCompartido provides compartido) { contenido() }
     }
+  }
+}
+
+/** Envuelve la navegación para que un cartel pueda viajar de una pantalla a otra; en aparatos justos no se monta. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ConLienzo(puesto: Boolean, contenido: @Composable () -> Unit) {
+  if (!puesto) return contenido()
+  androidx.compose.animation.SharedTransitionLayout {
+    CompositionLocalProvider(LocalLienzo provides this) { contenido() }
   }
 }
 

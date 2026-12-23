@@ -70,6 +70,8 @@ fun mismoTitulo(t1: String, t2: String): Boolean {
   val n2 = t2.lowercase().replace(Regex("[^a-z0-9]"), "")
   if (n1.isEmpty() || n2.isEmpty()) return false
   if (n1 == n2) return true
+  // Iguales de verdad, sin contar el perfil del nombre del fichero. «Uno contiene al otro» confundía «Alien³» con «Aliens»
+  // (134 películas de la biblioteca): no dejaba bajar una teniendo la otra y borraba su copia preparada en el servidor.
   val perfiles = listOf("baja", "movil", "tablet", "fhd", "original")
   var p1 = n1
   var p2 = n2
@@ -77,35 +79,62 @@ fun mismoTitulo(t1: String, t2: String): Boolean {
     if (p1.endsWith(perf)) p1 = p1.removeSuffix(perf)
     if (p2.endsWith(perf)) p2 = p2.removeSuffix(perf)
   }
-  if (p1 == p2) return true
-  if (p1.length >= 5 && p2.length >= 5 && (p1.contains(p2) || p2.contains(p1))) return true
-  return false
+  return p1.isNotEmpty() && p1 == p2
 }
 
-fun iniciarDescargaEnAndroid(contexto: Context, url: String, titulo: String, nombreFichero: String) {
-  try {
-    val yaLocales = obtenerDescargasLocales(contexto)
-    if (yaLocales.any { mismoTitulo(it.titulo, titulo) }) {
-      Toast.makeText(contexto, "El vídeo ya está descargado en el teléfono", Toast.LENGTH_SHORT).show()
-      return
-    }
+/**
+ * Manda una copia lista al gestor de descargas de Android. Devuelve el motivo si no se puede, o `null` si ya está en camino.
+ * Fuera del hilo principal: puede tener que averiguar por dónde se llega al servidor.
+ */
+fun encolarDescarga(contexto: Context, d: Descarga, itemId: Int?): String? {
+  return try {
+    if (obtenerDescargasLocales(contexto).any { mismoTitulo(it.titulo, d.titulo) }) return "El vídeo ya está descargado en el teléfono"
+    if (descargasEnCurso(contexto).any { mismoTitulo(it.titulo, d.titulo) }) return "Ya se está bajando"
+    val fichero = "${d.titulo.replace(Regex("[^a-zA-Z0-9.-]"), "_")}_${d.perfil}" + if (d.perfil == "original") ".mkv" else ".mp4"
     val soloWifi = Ajustes.descargasSoloWifi
-    val request = DownloadManager.Request(Uri.parse(url))
-      .setTitle(titulo)
+    val request = DownloadManager.Request(Uri.parse(Api.urlFicheroDescarga(d.id)))
+      // En la cabecera y no en la dirección: ahí se quedaba escrita en los registros por los que pasa.
+      .addRequestHeader("Authorization", "Bearer ${Ajustes.token ?: ""}")
+      .setTitle(d.titulo)
       .setDescription("Media Watch - Ver sin conexión")
       .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-      .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nombreFichero)
+      .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fichero)
       .setAllowedOverMetered(!soloWifi)
       .setAllowedOverRoaming(!soloWifi)
-    if (soloWifi) {
-      request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
-    }
-    val manager = contexto.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    manager.enqueue(request)
-    Toast.makeText(contexto, "Descarga iniciada en el teléfono", Toast.LENGTH_SHORT).show()
+    if (soloWifi) request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
+    (contexto.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+    if (itemId != null) Ajustes.guardarOrigenDescarga(fichero, casa.tvwatch.datos.OrigenDescarga(d.file_id, itemId, d.perfil, d.codec))
+    null
   } catch (e: Exception) {
-    Toast.makeText(contexto, "Error al iniciar descarga: ${e.message}", Toast.LENGTH_LONG).show()
+    "Error al iniciar descarga: ${e.message}"
   }
+}
+
+data class DescargaEnCurso(val id: Long, val titulo: String, val porciento: Int, val esperando: Boolean)
+
+/** Lo que Android está bajando ahora. Sin enseñarlo, un vídeo a medias no salía en ningún sitio y se pedía dos veces. */
+fun descargasEnCurso(contexto: Context): List<DescargaEnCurso> = try {
+  val m = contexto.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+  val q = DownloadManager.Query()
+    .setFilterByStatus(DownloadManager.STATUS_PENDING or DownloadManager.STATUS_RUNNING or DownloadManager.STATUS_PAUSED)
+  m.query(q).use { c ->
+    buildList {
+      while (c.moveToNext()) {
+        val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+        val hecho = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+        add(
+          DescargaEnCurso(
+            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)),
+            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) ?: "",
+            if (total > 0) (hecho * 100 / total).toInt() else 0,
+            c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_RUNNING,
+          ),
+        )
+      }
+    }
+  }
+} catch (e: Exception) {
+  emptyList()
 }
 
 data class DescargaLocal(
@@ -195,6 +224,8 @@ fun borrarDescargaLocal(contexto: Context, descarga: DescargaLocal) {
       if (loc.path != null) {
         val f = java.io.File(loc.path)
         if (f.exists()) f.delete()
+        Ajustes.guardarPosicionDescarga(f.name, 0.0)
+        Ajustes.guardarOrigenDescarga(f.name, null)
       }
     }
   } catch (e: Exception) {
@@ -211,11 +242,13 @@ fun PantallaDescargas(
   val ambito = rememberCoroutineScope()
   var descargasServidor by remember { mutableStateOf<List<Descarga>>(emptyList()) }
   var descargasLocales by remember { mutableStateOf<List<DescargaLocal>>(emptyList()) }
+  var enCurso by remember { mutableStateOf<List<DescargaEnCurso>>(emptyList()) }
   var cargando by remember { mutableStateOf(true) }
   var falloServidor by remember { mutableStateOf("") }
 
   fun refrescarLocales() {
     descargasLocales = obtenerDescargasLocales(contexto)
+    enCurso = descargasEnCurso(contexto)
   }
 
   fun cargar() {
@@ -309,6 +342,35 @@ fun PantallaDescargas(
       }
     }
 
+    if (enCurso.isNotEmpty()) {
+      item {
+        Spacer(Modifier.height(6.dp))
+        Text("Bajando ahora", color = Realce, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+      }
+      items(enCurso, key = { "curso" + it.id }) { d ->
+        Column(
+          Modifier.fillMaxWidth().clip(RoundedCornerShape(Esquinas.tarjeta)).background(FondoTarjeta).padding(14.dp),
+        ) {
+          Text(d.titulo, color = Texto, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+          Spacer(Modifier.height(4.dp))
+          Text(
+            if (d.esperando) "Esperando" + (if (Ajustes.descargasSoloWifi) " a tener Wi-Fi" else " a tener red") + " · ${d.porciento} %" else "${d.porciento} %",
+            color = TextoTenue,
+            fontSize = 12.sp,
+          )
+          Spacer(Modifier.height(8.dp))
+          Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(FondoAlto)) {
+            Box(Modifier.fillMaxWidth(d.porciento / 100f).height(4.dp).background(Realce))
+          }
+          Spacer(Modifier.height(10.dp))
+          OutlinedButton(onClick = {
+            (contexto.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(d.id)
+            refrescarLocales()
+          }) { Text("Cancelar", fontSize = 13.sp) }
+        }
+      }
+    }
+
     item {
       Spacer(Modifier.height(6.dp))
       Text("En el servidor", color = TextoSuave, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -372,10 +434,11 @@ fun PantallaDescargas(
             if (d.estado == "lista") {
               Button(
                 onClick = {
-                  val url = "${Api.urlFicheroDescarga(d.id)}?token=${Ajustes.token ?: ""}"
-                  val ext = if (d.perfil == "original") ".mkv" else ".mp4"
-                  val nombreFichero = "${d.titulo.replace(Regex("[^a-zA-Z0-9.-]"), "_")}_${d.perfil}$ext"
-                  iniciarDescargaEnAndroid(contexto, url, d.titulo, nombreFichero)
+                  ambito.launch {
+                    val fallo = withContext(Dispatchers.IO) { encolarDescarga(contexto, d, Ajustes.tituloDeFichero(d.file_id)) }
+                    Toast.makeText(contexto, fallo ?: "Descarga iniciada en el teléfono", Toast.LENGTH_SHORT).show()
+                    refrescarLocales()
+                  }
                 },
               ) {
                 Text("Bajar al móvil", fontSize = 13.sp)

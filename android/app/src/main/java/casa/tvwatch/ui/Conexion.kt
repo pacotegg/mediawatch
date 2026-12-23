@@ -99,7 +99,11 @@ fun PantallaConexion(alEntrar: () -> Unit) {
     }
   }
 
-  fun entrar(p: Perfil) {
+  val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+  /** Quien acaba de entrar con su PIN y puede ahorrárselo la próxima vez. */
+  var ofrecerHuella by remember { mutableStateOf<Perfil?>(null) }
+
+  fun entrar(p: Perfil, conHuella: Boolean = false) {
     ocupado = true
     estado = ""
     ambito.launch {
@@ -107,9 +111,13 @@ fun PantallaConexion(alEntrar: () -> Unit) {
         withContext(Dispatchers.IO) { Api.entrar(p.id, pin.ifBlank { null }) }
         Ajustes.perfil = p.name
         Ajustes.esAdmin = p.esAdmin == 1
-        alEntrar()
+        if (pin.isNotBlank() && !conHuella && actividad != null && casa.tvwatch.Huella.disponible(actividad)) ofrecerHuella = p
+        else alEntrar()
       } catch (e: Exception) {
         estado = e.message ?: "No se pudo entrar."
+        // El PIN ha cambiado: el guardado ya no sirve.
+        if (conHuella && estado == "PIN incorrecto") casa.tvwatch.Huella.olvidar(p.id)
+        if (conHuella) pin = ""
       } finally {
         ocupado = false
       }
@@ -162,6 +170,9 @@ fun PantallaConexion(alEntrar: () -> Unit) {
             .clickable {
               perfilElegido = p
               if (p.tienePin == 0) entrar(p)
+              else if (android.os.Build.VERSION.SDK_INT >= 30 && actividad != null && casa.tvwatch.Huella.guardada(p.id)) {
+                casa.tvwatch.Huella.leer(actividad, p.id, p.name) { pin = it; entrar(p, conHuella = true) }
+              }
             }
             .padding(14.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -178,7 +189,7 @@ fun PantallaConexion(alEntrar: () -> Unit) {
           Spacer(Modifier.width(14.dp))
           Column {
             Text(p.name, color = Texto, fontSize = 16.sp)
-            if (p.tienePin == 1) Text("Pide PIN", color = TextoTenue, fontSize = 12.sp)
+            if (p.tienePin == 1) Text(if (casa.tvwatch.Huella.guardada(p.id)) "Con la huella o el PIN" else "Pide PIN", color = TextoTenue, fontSize = 12.sp)
           }
         }
         Spacer(Modifier.height(10.dp))
@@ -209,11 +220,31 @@ fun PantallaConexion(alEntrar: () -> Unit) {
       }
     }
 
+    ofrecerHuella?.let { p ->
+      PreguntaDeHuella { si ->
+        ofrecerHuella = null
+        if (si && android.os.Build.VERSION.SDK_INT >= 30 && actividad != null) casa.tvwatch.Huella.guardar(actividad, p.id, pin, alAcabar = alEntrar)
+        else alEntrar()
+      }
+    }
+
     if (estado.isNotEmpty()) {
       Spacer(Modifier.height(20.dp))
       Text(estado, color = Realce, fontSize = 14.sp)
     }
   }
+}
+
+@Composable
+private fun PreguntaDeHuella(alDecir: (Boolean) -> Unit) {
+  androidx.compose.material3.AlertDialog(
+    onDismissRequest = { alDecir(false) },
+    containerColor = Color(0xFF14141A),
+    title = { Text("Entrar con la huella", color = Texto, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+    text = { Text("La próxima vez, sin teclear el PIN. Se guarda cifrado en este móvil y solo lo abre tu huella o tu cara.", color = TextoSuave, fontSize = 14.sp) },
+    confirmButton = { androidx.compose.material3.TextButton(onClick = { alDecir(true) }) { Text("Usar la huella", color = Realce) } },
+    dismissButton = { androidx.compose.material3.TextButton(onClick = { alDecir(false) }) { Text("Ahora no", color = TextoSuave) } },
+  )
 }
 
 private fun colorDePerfil(hex: String?): Color =

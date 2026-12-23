@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_nombre">Media Watch</string>
+  <string name="widget_nombre">Continuar viendo</string>
+  <string name="widget_explicacion">Lo que dejaste a medias, a un toque.</string>
 </resources>

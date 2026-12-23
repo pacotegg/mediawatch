@@ -46,13 +46,13 @@ fun PantallaWatchlist(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
     lista == null -> EsqueletoDeRejilla()
     lista.isEmpty() -> Aviso("Todavía no has guardado nada para ver más tarde.")
     else -> LazyVerticalGrid(
-      columns = GridCells.Adaptive(minSize = 100.dp),
+      columns = GridCells.Adaptive(minSize = formato().rejilla),
       modifier = Modifier.fillMaxSize().background(Fondo),
       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
       horizontalArrangement = Arrangement.spacedBy(Aire.entreTarjetas),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      items(lista, key = { it.id }) { t -> Cartel(t, ancho = 100, alPulsar = alAbrirFicha) }
+      items(lista, key = { it.id }) { t -> Cartel(t, ancho = 0, alPulsar = alAbrirFicha) }
     }
   }
 }

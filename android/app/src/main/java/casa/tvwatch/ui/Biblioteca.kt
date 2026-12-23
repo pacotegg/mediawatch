@@ -302,7 +302,7 @@ fun PantallaBiblioteca(
         items.isEmpty() && total == 0 -> Aviso("Nada con este filtro.")
         items.isEmpty() -> EsqueletoDeRejilla()
         else -> LazyVerticalGrid(
-          columns = GridCells.Adaptive(minSize = 100.dp),
+          columns = GridCells.Adaptive(minSize = formato().rejilla),
           state = rejilla,
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -310,7 +310,7 @@ fun PantallaBiblioteca(
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
           items(items, key = { it.id }) { t ->
-            Cartel(t, ancho = 100, alPulsar = alAbrirFicha)
+            Cartel(t, ancho = 0, alPulsar = alAbrirFicha)
           }
         }
       }

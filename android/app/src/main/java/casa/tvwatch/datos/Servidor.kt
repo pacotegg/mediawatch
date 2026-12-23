@@ -28,6 +28,9 @@ object Servidor {
 
   private const val VALIDEZ_MS = 30_000L
 
+  /** Con la de fuera ya contestando, lo que se espera a la de casa antes de darla por ausente. */
+  private const val VENTAJA_DE_CASA_MS = 250L
+
   /** Poca paciencia a propósito: en casa contesta en milisegundos. */
   private val sondeo: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(700, TimeUnit.MILLISECONDS)
@@ -75,16 +78,53 @@ object Servidor {
       return casa
     }
 
-    val ahora = System.currentTimeMillis()
-    elegido?.let { if (ahora - cuando < VALIDEZ_MS) return it }
+    elegido?.let {
+      if (System.currentTimeMillis() - cuando < VALIDEZ_MS) return it
+      /*
+       * Caducada estando fuera: se sigue con ella y se repasa por detrás. Preguntando antes, cada medio minuto de uso
+       * fuera de casa costaba 0,7 s de espera (medido en el registro del móvil, 23/12/2026). Al revés no: si se estaba
+       * en casa y ya no se está, seguir a ciegas costaría los 6 s de una conexión que no llega.
+       */
+      if (it == fuera) {
+        if (repasando.compareAndSet(false, true)) {
+          Thread {
+            try { decidir(casa, fuera) } finally { repasando.set(false) }
+          }.apply { isDaemon = true }.start()
+        }
+        return it
+      }
+    }
+    // Una sola a la vez: la portada lanza varias peticiones juntas y cada una hacía su propia comprobación.
+    synchronized(this) {
+      elegido?.let { if (System.currentTimeMillis() - cuando < VALIDEZ_MS) return it }
+      return decidir(casa, fuera)
+    }
+  }
 
-    val bueno = if (responde(casa)) casa else fuera
+  private val repasando = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  private fun decidir(casa: String, fuera: String): String {
+    val bueno = if (contestaCasa(casa, fuera)) casa else fuera
     if (bueno != elegido) {
       Registro.i("servidor", "se usa la dirección de ${if (bueno == casa) "casa" else "fuera"}: $bueno")
     }
     elegido = bueno
-    cuando = ahora
+    cuando = System.currentTimeMillis()
     return bueno
+  }
+
+  /**
+   * ¿Se llega a la de casa? Con datos móviles no hace falta preguntar. Con lo demás se prueban las dos a la vez: si la de
+   * fuera ya ha contestado y la de casa no lo hace enseguida, es que no estamos en casa y no hay por qué agotar los 700 ms.
+   */
+  private fun contestaCasa(casa: String, fuera: String): Boolean {
+    if (Registro.red() == "datos móviles") return false
+    val respuestaCasa = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+    val porFuera = java.util.concurrent.CountDownLatch(1)
+    Thread { respuestaCasa.add(responde(casa)); porFuera.countDown() }.apply { isDaemon = true }.start()
+    Thread { if (responde(fuera)) porFuera.countDown() }.apply { isDaemon = true }.start()
+    porFuera.await(2, java.util.concurrent.TimeUnit.SECONDS)
+    return respuestaCasa.poll(VENTAJA_DE_CASA_MS, java.util.concurrent.TimeUnit.MILLISECONDS) ?: false
   }
 
   /**

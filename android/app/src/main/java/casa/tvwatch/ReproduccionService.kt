@@ -12,6 +12,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
@@ -22,6 +24,28 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.MoreExecutors
 import java.util.concurrent.Executors
 import com.google.common.util.concurrent.ListenableFuture
+
+/**
+ * Los decodificadores: los del aparato y los propios (AAR de FFmpeg: AC3, DD+, TrueHD y DTS).
+ *
+ * Con `ON`, el propio entra solo donde el aparato no sabe: un móvil sin licencia Dolby lo descodifica la aplicación, y uno
+ * que sí la tiene usa la suya, que es la que saca Atmos o manda el Dolby entero a la barra. Con `PREFER` (hasta la 4.7) el
+ * propio iba siempre delante y ese sonido se perdía. Sin `ON` ni `PREFER` el AAR viajaría en el APK sin usarse. Lo busca
+ * por reflexión: si el `.so` no estuviera, se queda con los del sistema.
+ */
+@UnstableApi
+fun decodificadores(contexto: android.content.Context): DefaultRenderersFactory =
+  object : DefaultRenderersFactory(contexto) {
+    override fun buildAudioSink(c: android.content.Context, conDecimales: Boolean, velocidadDelSistema: Boolean): AudioSink =
+      DefaultAudioSink.Builder(c)
+        .setEnableFloatOutput(conDecimales)
+        .setEnableAudioTrackPlaybackParams(velocidadDelSistema)
+        .setAudioProcessors(arrayOf(ProcesadorDeEscucha()))
+        .build()
+  }.setExtensionRendererMode(
+    if (Ajustes.dolbyDelAparato) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+    else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
+  )
 
 /**
  * El reproductor de verdad.
@@ -86,19 +110,7 @@ class ReproduccionService : MediaSessionService() {
 
     val reproductor = ExoPlayer.Builder(this)
       .setLoadControl(controlBuffer)
-      /*
-       * Los decodificadores propios por delante de los del sistema.
-       *
-       * Sin esto el AAR de FFmpeg viaja en el APK sin usarse: `PREFER` es lo
-       * que hace que AC3, DD+, TrueHD y DTS los descodifique la aplicación en
-       * un móvil sin licencia Dolby, en vez de que el servidor tenga que
-       * convertir el audio. Lo busca por reflexión, así que si el `.so` no
-       * estuviera, se queda con los del sistema y no se rompe nada.
-       */
-      .setRenderersFactory(
-        DefaultRenderersFactory(this)
-          .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER),
-      )
+      .setRenderersFactory(decodificadores(this))
       .setMediaSourceFactory(
         DefaultMediaSourceFactory(fuente)
           .setLoadErrorHandlingPolicy(politicaReintentos),

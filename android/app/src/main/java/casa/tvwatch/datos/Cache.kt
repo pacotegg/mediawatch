@@ -1,5 +1,7 @@
 package casa.tvwatch.datos
 
+import kotlinx.serialization.encodeToString
+
 /**
  * Lo último que contestó el servidor, guardado mientras la aplicación viva.
  *
@@ -41,6 +43,31 @@ object Cache {
     portada = p
     bibliotecas = b
     cuando = System.currentTimeMillis()
+  }
+
+  /* La última portada, en disco: es lo que hace que la app abra con algo que ver, también sin conexión. Una por perfil. */
+  @kotlinx.serialization.Serializable
+  private data class EnDisco(val portada: Portada, val bibliotecas: List<Biblioteca>)
+
+  private fun ficheroDePortada(c: android.content.Context) =
+    java.io.File(c.filesDir, "portada-" + Ajustes.perfil.hashCode().toUInt() + ".json")
+
+  fun portadaDeDisco(c: android.content.Context): Pair<Portada, List<Biblioteca>>? = try {
+    ficheroDePortada(c).takeIf { it.exists() }
+      ?.let { Api.json.decodeFromString<EnDisco>(it.readText()) }
+      ?.let { it.portada to it.bibliotecas }
+  } catch (e: Exception) {
+    null
+  }
+
+  /** A un lado y se cambia el nombre: un corte a mitad no deja la portada rota. */
+  fun portadaADisco(c: android.content.Context, p: Portada, b: List<Biblioteca>) {
+    try {
+      val f = ficheroDePortada(c)
+      val nuevo = java.io.File(f.path + ".nuevo")
+      nuevo.writeText(Api.json.encodeToString(EnDisco(p, b)))
+      nuevo.renameTo(f)
+    } catch (e: Exception) { /* sin sitio: se abre como siempre */ }
   }
 
   /**
