@@ -190,6 +190,17 @@ test('un 4K marcado como nivel 6.0 va original con la etiqueta corregida; un 8K,
   assert.ok((await peldanyos(ruta, 1e8, ocho, todo)).every((x) => !x.original));
 });
 
+test('un 4K pesado ofrece también un 4K más ligero antes del 1080p; uno que ya es ligero, no', { skip: !hayFfmpeg }, async () => {
+  const ruta = join(datos, 'prueba.mkv');
+  const i = { ...info({ hdr: 'HDR10' }), duration: 20 };
+  const con = async (mbps) => (await peldanyos(ruta, (mbps * 1e6 * 20) / 8, i, todo)).map((p) => [p.nombre, p.ancho, p.tasa]);
+  const pesado = await con(12);
+  assert.deepEqual(pesado.map((x) => x[0]), ['original', '2160', '1080', '720', '480']);
+  assert.deepEqual(pesado[1].slice(1), [3840, 8_400_000]);
+  assert.ok(pesado.slice(1).every((x, n, l) => n === 0 || x[2] < l[n - 1][2]), 'cada una pesa menos que la anterior');
+  assert.deepEqual((await con(7)).map((x) => x[0]), ['original', '1080', '720', '480']);
+});
+
 test('el AV1 va original solo al aparato que dice que lo lee', { skip: !hayFfmpeg }, async () => {
   const ruta = join(datos, 'prueba.mkv');
   const i = { ...info({ codec: 'av1', profile: 'Main', nivel: 12, hdr: 'HDR10' }), duration: 20 };

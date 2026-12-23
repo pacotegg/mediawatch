@@ -791,11 +791,12 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
         video.load();
         video.play().catch(() => undefined);
       }, 800 * n);
-    } else if (maxHeight <= 0 && info?.calidades?.some((c) => c.nombre === '1080' || c.nombre === '720')) {
-      setAvisoVideo('El original no se puede ver en este aparato: se pasa a una calidad menor.');
+    } else if (maxHeight <= 0 && info?.calidades?.some((c) => c.nombre !== 'original')) {
+      setAvisoVideo('El original no se puede ver en este aparato: se pasa a una versión convertida.');
       window.setTimeout(() => setAvisoVideo(''), 6000);
       setOffset(donde);
-      setMaxHeight(info.calidades.some((c) => c.nombre === '1080') ? 1080 : 720);
+      // Van de mejor a peor: la primera convertida es la que más se parece.
+      setMaxHeight(Number(info.calidades.find((c) => c.nombre !== 'original')!.nombre));
     } else {
       setBuffering(false);
       setAvisoVideo(local ? 'Este navegador no puede abrir esta copia. Pide otra «para aparatos antiguos».' : 'No se puede reproducir este vídeo aquí.');

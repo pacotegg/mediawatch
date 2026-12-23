@@ -169,21 +169,22 @@ export async function peldanyos(ruta: string, bytes: number, info: MediaInfo, ca
   const paso = pasoFijo(info);
   const total = Math.max(1, Math.ceil(info.duration / paso.dura - 0.001));
   for (const e of ESCALONES) {
-    // Con el original disponible, por encima de 1080p no hace falta nada: es él.
-    if (e.alto > 1080 && salida.length > 0 && salida[0].original) continue;
+    const orig = salida[0]?.original ? salida[0] : null;
+    // Entre el original y 1080p solo hay sitio para un 4K más ligero, y solo si el original pesa: por debajo, el 1080p ya va casi igual
+    // (de 987 películas 4K, unas 300 pasan de 8,5 Mb/s; 23/12/2026). La gráfica lo hace a 5-7 veces la velocidad de reproducción.
+    if (orig && e.alto > 1080 && (e.alto !== 2160 || orig.media < 8_500_000)) continue;
     const m = medidas(v, e.alto);
     // No se agranda. Con margen: 1920x1036 es un 1080p a todos los efectos.
     if (v.height * 1.08 < e.alto && v.width * 1.08 < (e.alto * 16) / 9 && e.nombre !== '480') continue;
     let tasa = hevc ? e.hevc : e.h264;
-    const orig = salida[0]?.original ? salida[0] : null;
     if (orig) {
       // Recodificar al mismo tamaño y con más datos que el original solo lo empeora (un 1080p de la biblioteca va a 3 Mb/s).
       // La última se queda siempre, por si el aparato no puede con el original.
-      if (m.ancho >= orig.ancho * 0.95 && tasa > orig.media * 0.75 && e.nombre !== '480') continue;
-      tasa = Math.max(600_000, Math.min(tasa, Math.round(orig.media * 0.75)));
+      if (m.ancho >= orig.ancho * 0.95 && tasa > orig.media * 0.75 && e.nombre !== '480' && e.nombre !== '2160') continue;
+      tasa = Math.max(600_000, Math.min(tasa, Math.round(orig.media * (e.nombre === '2160' ? 0.7 : 0.75))));
     }
     salida.push({
-      nombre: e.nombre, legible: `${e.nombre}p`, original: false, codec: hevc ? 'hevc' : 'h264', ...m, tasa, media: tasa,
+      nombre: e.nombre, legible: e.alto === 2160 ? (salida[0]?.original ? '4K ligera' : '4K') : `${e.nombre}p`, original: false, codec: hevc ? 'hevc' : 'h264', ...m, tasa, media: tasa,
       codecs: hevc ? `hvc1.${hdr ? '2.4' : '1.6'}.L${e.alto > 1080 ? 153 : 123}.B0` : 'avc1.640029',
       rango: hdr ? 'PQ' : 'SDR',
       trozos: Array.from({ length: total }, (_, i) => ({ t: i * paso.dura, dura: Math.min(paso.dura, info.duration - i * paso.dura), desde: i, hasta: i + 1 })),
