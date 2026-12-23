@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
@@ -48,6 +48,8 @@ function caps(req: FastifyRequest): ClientCaps {
     hdr10: q.hdr10 === '1',
   };
 }
+
+const capsDeTrozos = (req: FastifyRequest): CapsApple => ({ ...caps(req), nivel6: (req.query as { nivel6?: string }).nivel6 === '1' }) as CapsApple;
 
 /**
  * La pista de audio que pide el cliente (`?audio=`), como entero. `undefined` si no la pide; `null` si manda algo que
@@ -493,7 +495,7 @@ export default async function playRoutes(app: FastifyInstance) {
       enCasa: await enCasa(req),
       // Las calidades para iPhone, iPad y Safari; solo si las pide, que leer el índice toca el disco.
       ...((req.query as { apple?: string }).apple === '1'
-        ? { calidades: (await peldanyos(row.path, statFichero.size, info, caps(req) as CapsApple)).map((p) => ({ nombre: p.nombre, legible: p.legible, ancho: p.ancho, alto: p.alto, rango: p.rango, tasa: p.media })) }
+        ? { calidades: (await peldanyos(row.path, statFichero.size, info, capsDeTrozos(req))).map((p) => ({ nombre: p.nombre, legible: p.legible, ancho: p.ancho, alto: p.alto, rango: p.rango, tasa: p.media })) }
         : {}),
       audio: info.audio.map((a) => ({
         id: a.streamIndex,
@@ -1018,6 +1020,10 @@ export default async function playRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** Datos al azar (no se comprimen) para que la web mida la línea antes de elegir con qué calidad empezar. */
+  const relleno = randomBytes(4_000_000);
+  app.get('/api/linea', async (_req, reply) => reply.header('Content-Type', 'application/octet-stream').header('Cache-Control', 'no-store').send(relleno));
+
   /*
    * HLS para aparatos de Apple: el vídeo original troceado sin recodificar (4K, HDR, Dolby) y calidades menores por si la
    * línea no da. Ver media/hls-apple.ts. Las cuatro rutas repiten la comprobación de permiso: se pueden pedir sueltas.
@@ -1036,7 +1042,7 @@ export default async function playRoutes(app: FastifyInstance) {
     if (!st) { reply.code(410).send({ error: 'El fichero ya no está en disco' }); return null; }
     const info = await mediaInfo(fileId);
     const audioStreamIndex = pedida ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
-    const c = caps(req) as CapsApple;
+    const c = capsDeTrozos(req);
     const canales = info.audio.find((a) => a.streamIndex === audioStreamIndex)?.channels ?? 2;
     const retardo = Math.max(-10_000, Math.min(10_000, Number(q.audiodelay ?? 0) || 0));
     return {
@@ -1048,7 +1054,7 @@ export default async function playRoutes(app: FastifyInstance) {
   };
   const arrastrarApple = (req: FastifyRequest, fileId: number, q: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    for (const k of ['audio', 'audiomode', 'normalize', 'audiodelay', 'hdr10', 'ac3', 'eac3', 'av1']) if (q[k] !== undefined) p.set(k, String(q[k]));
+    for (const k of ['audio', 'audiomode', 'normalize', 'audiodelay', 'hdr10', 'ac3', 'eac3', 'av1', 'nivel6']) if (q[k] !== undefined) p.set(k, String(q[k]));
     const pase = paseDeVideo(req, fileId);
     if (pase) p.set('pase', pase);
     const s = p.toString();
@@ -1072,7 +1078,7 @@ export default async function playRoutes(app: FastifyInstance) {
       });
     }
     return reply.header('Content-Type', 'application/vnd.apple.mpegurl').header('Cache-Control', 'no-store')
-      .send(maestra(a.fileId, a.info, elegidas, a.audio, arrastrarApple(req, a.fileId, a.q), desde));
+      .send(maestra(a.fileId, a.info, elegidas, a.audio, arrastrarApple(req, a.fileId, a.q), desde, a.q.nav === '1'));
   });
 
   app.get('/api/play/:fileId/apple/:calidad.m3u8', async (req, reply) => {

@@ -6,7 +6,6 @@
  */
 import { config } from '../config.ts';
 import { entradaQsv } from './decodificador.ts';
-import { CORREGIR_NIVEL, nivelExagerado } from './hls-apple.ts';
 import type { MediaInfo } from './probe.ts';
 
 export type Opciones = { audio?: number; subs?: boolean; hdr?: boolean };
@@ -31,7 +30,8 @@ export function sePuedeCopiar(info: MediaInfo): boolean {
   if (!v) return false;
   if (v.codec === 'h264') return !v.pixFmt || v.pixFmt === 'yuv420p';
   // Dolby Vision 5 no lleva HDR10 debajo: en una pantalla sin Dolby Vision se vería verde y morado.
-  return v.codec === 'hevc' && !(v.dolby && v.dolby.perfil === 5);
+  // Nivel 6: no se sabe que ningún iPhone o iPad lo abra (ver codecOriginal en hls-apple.ts).
+  return v.codec === 'hevc' && (v.nivel ?? 0) <= 156 && !(v.dolby && v.dolby.perfil === 5);
 }
 
 export function argumentosConOpciones(p: {
@@ -50,7 +50,7 @@ export function argumentosConOpciones(p: {
   let video: string[];
   if (copia) {
     // `unofficial` es lo que deja escribir la caja de Dolby Vision en un MP4.
-    video = ['-c:v', 'copy', ...(v!.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...(nivelExagerado(v) ? CORREGIR_NIVEL : []), '-strict', 'unofficial'];
+    video = ['-c:v', 'copy', ...(v!.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), '-strict', 'unofficial'];
   } else {
     const hdr = v?.hdr === 'HDR10' && opciones.hdr === true && p.codec === 'h265';
     const factor = v && v.height > 0 ? Math.min(1, ajustes.alto / v.height, (ajustes.alto * 16) / 9 / v.width) : 1;

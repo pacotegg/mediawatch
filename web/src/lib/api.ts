@@ -422,7 +422,7 @@ export const api = {
   stats: () => request<{ movies: number; shows: number; episodes: number; users: number; bytes: number }>('/api/stats'),
   sessions: () => request<{ id: string; title: string; mode: string; reasons: string[]; startedAt: string }[]>('/api/sessions'),
 
-  playInfo: (fileId: number) => request<PlayInfo>(`/api/play/${fileId}/info?${esApple() ? `apple=1&${capsApple()}&` : ''}${capsQuery()}`),
+  playInfo: (fileId: number) => request<PlayInfo>(`/api/play/${fileId}/info?${esApple() || leeHevc() ? `apple=1&${capsApple()}&` : ''}${capsQuery()}`),
   saveProgress: (body: { itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null; cuando?: number }) =>
     post<{ ok: true }>('/api/progress', body),
   /** El punto de un extra va aparte: en `/api/progress` movería el de su película. */
@@ -1116,6 +1116,29 @@ function supports(type: string): boolean {
   return probe.canPlayType(type) === 'probably';
 }
 
+/** Navegador que no es de Apple pero lee HEVC por trozos: puede con la misma lista que el iPad, con el 4K original incluido. */
+export function leeHevc(): boolean {
+  return typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="hvc1.2.4.L153.B0"');
+}
+
+/** Velocidad de bajada en b/s, midiendo 1,2 s como mucho. Si no se puede medir, una prudente. */
+export async function medirLinea(): Promise<number> {
+  const corte = new AbortController();
+  const tope = window.setTimeout(() => corte.abort(), 1200);
+  let primero = 0, ultimo = 0, bytes = 0;
+  try {
+    const lector = (await fetch('/api/linea', { signal: corte.signal, cache: 'no-store' })).body!.getReader();
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      ultimo = performance.now();
+      // El primer bloque marca la salida: lo de antes es lo que tarda en contestar, no la línea.
+      if (primero) bytes += value.length; else primero = ultimo;
+    }
+  } catch { /* se acabó el tiempo: vale lo medido hasta aquí */ } finally { window.clearTimeout(tope); }
+  return bytes > 50_000 && ultimo > primero ? Math.min(500_000_000, (bytes * 8000) / (ultimo - primero)) : 5_000_000;
+}
+
 let cachedCaps: string | null = null;
 
 /** The server needs to know what this browser can decode before choosing copy vs encode. */
@@ -1158,6 +1181,11 @@ export function esApple(): boolean {
 
 function capsApple(): string {
   const p = new URLSearchParams();
+  // Los demás navegadores adaptan ellos el HDR a la pantalla, como ya hacen con el original en casa.
+  if (!esApple()) {
+    p.set('hdr10', '1');
+    if (MediaSource.isTypeSupported('video/mp4; codecs="hvc1.2.4.L180.B0"')) p.set('nivel6', '1');
+  }
   // `video-dynamic-range` es la del vídeo; las versiones anteriores solo conocen la general.
   if (matchMedia('(video-dynamic-range: high)').matches || matchMedia('(dynamic-range: high)').matches) p.set('hdr10', '1');
   const v = document.createElement('video');
@@ -1177,6 +1205,7 @@ export function appleUrl(
   if (opts.audioMode && opts.audioMode !== 'normal') params.set('audiomode', opts.audioMode);
   if (opts.audioDelayMs) params.set('audiodelay', String(Math.round(opts.audioDelayMs)));
   if (opts.calidad) params.set('calidad', opts.calidad);
+  if (!esApple()) params.set('nav', '1');
   return `/api/play/${fileId}/apple/master.m3u8?${params}`;
 }
 

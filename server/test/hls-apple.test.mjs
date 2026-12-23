@@ -180,14 +180,24 @@ test('la lista anuncia Dolby Vision 8.1 como suplemento y el HEVC como hvc1', { 
   assert.ok((await peldanyos(ruta, 1e8, cinco, todo)).every((p) => !p.original));
 });
 
-test('un 4K marcado como nivel 6.0 va original con la etiqueta corregida; un 8K, no', { skip: !hayFfmpeg }, async () => {
+test('un 4K de nivel 6 va original, con su etiqueta, solo a quien lee ese nivel', { skip: !hayFfmpeg }, async () => {
   const ruta = join(datos, 'prueba.mkv');
   const i = { ...info({ nivel: 180 }), duration: 20 };
-  const [p] = await peldanyos(ruta, 1e8, i, todo);
+  const [p] = await peldanyos(ruta, 1e8, i, { ...todo, nivel6: true });
   assert.ok(p.original);
-  assert.equal(p.codecs, 'hvc1.2.4.L153.B0');
-  const ocho = { ...i, video: { ...i.video, width: 7680, height: 4320 } };
-  assert.ok((await peldanyos(ruta, 1e8, ocho, todo)).every((x) => !x.original));
+  assert.equal(p.codecs, 'hvc1.2.4.L180.B0');
+  const sin = await peldanyos(ruta, 1e8, i, todo);
+  assert.ok(sin.every((x) => !x.original));
+  assert.equal(sin[0].ancho, 3840, 'el iPad lo recibe convertido, pero en 4K');
+});
+
+test('al navegador se le anuncia el original por su media, no por su peor trozo', { skip: !hayFfmpeg }, async () => {
+  const i = { ...info({ hdr: 'HDR10' }), duration: 20 };
+  const ps = await peldanyos(join(datos, 'prueba.mkv'), 3e7, i, todo);
+  ps[0].tasa = 63e6;
+  const ancho = (m) => Number(/BANDWIDTH=(\d+)/.exec(m)[1]);
+  assert.equal(ancho(maestra(1, i, ps, null, '')), 63e6);
+  assert.equal(ancho(maestra(1, i, ps, null, '', 0, true)), 18e6);
 });
 
 test('un 4K pesado ofrece también un 4K más ligero antes del 1080p; uno que ya es ligero, no', { skip: !hayFfmpeg }, async () => {

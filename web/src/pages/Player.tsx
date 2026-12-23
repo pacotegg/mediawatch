@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type HlsInstancia from 'hls.js';
 import { AUTOMATICA, ORIGINAL, pistaDeEntrada } from '../lib/calidad.ts';
-import { api, appleUrl, enRedLocal, esApple, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
+import { api, appleUrl, enRedLocal, esApple, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay, leeHevc, medirLinea } from '../lib/api.ts';
 import { escritorio } from '../lib/escritorio.ts';
 import { clock, languageName } from '../lib/format.ts';
 import { subtitleCss, usePreferences } from '../lib/preferences.tsx';
@@ -548,8 +548,10 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
   const apple = !conMpv && !local && esApple();
   const usaApple = apple && !directoApple;
   // En casa, un tope de altura va por la tubería: la línea sobra y se ahorra trocear.
-  const usaHls = !apple && !local && (maxHeight === AUTOMATICA || (maxHeight > 0 && !casa));
-  const calidades = opcionesDeCalidad(info, apple);
+  // Si lee HEVC, el resto de navegadores usa la misma lista que el iPad: original, 4K ligera, 1080p… Los demás se quedan en H.264 hasta 1080p.
+  const hls4k = !apple && !conMpv && !local && leeHevc() && Boolean(info?.calidades?.length);
+  const usaHls = !apple && !local && (maxHeight === AUTOMATICA || (maxHeight > 0 && (!casa || hls4k)));
+  const calidades = opcionesDeCalidad(info, apple || hls4k);
   const vaOriginal = maxHeight <= 0 && info?.calidades?.[0]?.nombre === 'original';
 
   // Con HLS la lista cubre la película entera, así que saltar es instantáneo y
@@ -600,7 +602,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
 
   const src = local ? local.video :
     info && audioTrack !== null
-      ? usaApple
+      ? usaApple || (usaHls && hls4k)
         ? appleUrl(fileId, {
             audio: audioTrack,
             normalize: prefs.audio.normalize,
@@ -689,8 +691,8 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
       video.play().catch(() => undefined);
     };
 
-    import('hls.js')
-      .then(({ default: Hls }) => {
+    Promise.all([import('hls.js'), hls4k ? medirLinea().catch(() => 5_000_000) : 0])
+      .then(([{ default: Hls }, linea]) => {
         if (cancelado) return;
         // Safari y iOS reproducen HLS de fábrica y lo hacen mejor que la biblioteca.
         if (!Hls.isSupported()) {
@@ -708,13 +710,22 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
           // Empezar por abajo y subir: es preferible que arranque enseguida a que
           // se quede pensando para acabar bajando igual.
           startLevel: -1,
+          // Con el original en la lista se empieza por lo mejor que dé la línea recién medida, no por abajo.
+          ...(hls4k ? { abrEwmaDefaultEstimate: linea, abrEwmaDefaultEstimateMax: linea, testBandwidth: false } : {}),
           maxBufferLength: 30,
           startPosition: inicio > 1 ? inicio : -1,
         });
         hls = h;
 
+        let fallos = 0;
         h.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
+          // El navegador dice que lee el original y luego no puede con él: a la siguiente calidad, no a reintentar sin fin.
+          if (hls4k && data.type === Hls.ErrorTypes.MEDIA_ERROR && ++fallos > 2) {
+            const actual = h.levels[h.currentLevel]?.height ?? Infinity;
+            const menor = info?.calidades?.find((c) => c.nombre !== 'original' && (maxHeight <= 0 || Number(c.nombre) < maxHeight) && c.alto <= actual);
+            if (menor) { setOffset(video.currentTime || inicio); setMaxHeight(Number(menor.nombre)); return; }
+          }
           // Un fallo de red no debe tumbar la reproducción: se reintenta, que es
           // justamente para lo que se trocea.
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) h.startLoad();
@@ -722,6 +733,16 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
           else h.destroy();
         });
 
+        if (hls4k) {
+          // Lo que tarda el servidor en preparar un trozo no es línea lenta: contado como tal, bajaba de calidad con la red libre.
+          h.on(Hls.Events.FRAG_LOADED, (_e, { frag }) => { const l = frag.stats.loading; l.start = Math.max(l.start, l.first - 30); });
+          // Los trozos van 0,2 s adelantados (ADELANTO en hls-apple.ts). Sin decírselo, hls.js lo deduce mal y la imagen iba 0,14 s
+          // detrás de los subtítulos.
+          h.on(Hls.Events.MANIFEST_PARSED, () => {
+            const c = (h as unknown as { streamController?: { initPTS?: unknown[] } }).streamController;
+            if (c?.initPTS) c.initPTS[0] = { baseTime: 200, timescale: 1000, trackId: -1 };
+          });
+        }
         h.loadSource(src);
         h.attachMedia(video);
         h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => undefined));
@@ -738,7 +759,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
       // Libera la GPU en el servidor en cuanto se cierra el reproductor.
       navigator.sendBeacon?.(`/api/play/${fileId}/hls/cerrar`);
     };
-  }, [src, usaHls, usaApple, fileId, conMpv]);
+  }, [src, usaHls, usaApple, hls4k, fileId, conMpv]);
 
   /*
    * En una copia guardada todos los idiomas van dentro del mismo fichero y se cambia sin recargar. Solo lo sabe hacer Safari: los demás
@@ -1687,7 +1708,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
                 {info && (
                   <div className="mt-0.5 text-[11px] text-mist-400 flex flex-wrap items-center gap-x-2">
                     <span>
-                      {local ? 'Guardada en este dispositivo' : usaApple ? (vaOriginal ? 'Original' : 'Convertido') : info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
+                      {local ? 'Guardada en este dispositivo' : usaApple || (usaHls && hls4k) ? (vaOriginal ? 'Original' : 'Convertido') : info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
                       {info.video ? ` · ${info.video.width}×${info.video.height} ${info.video.codec.toUpperCase()}` : ''}
                     </span>
                     {finishTime && (
@@ -2054,7 +2075,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
                       {info?.bitrate ? <div className="flex justify-between text-mist-400"><span>Bitrate</span><span className="text-white">{Math.round(info.bitrate / 1000000)} Mb/s</span></div> : null}
                       {info?.video ? <div className="flex justify-between text-mist-400"><span>Vídeo</span><span className="text-white">{info.video.codec.toUpperCase()} · {info.video.width}×{info.video.height} {info.video.hdr || ''}</span></div> : null}
                       {info?.size ? <div className="flex justify-between text-mist-400"><span>Tamaño</span><span className="text-white">{(info.size / (1024**3)).toFixed(2)} GB</span></div> : null}
-                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaApple ? (maxHeight === ORIGINAL && vaOriginal ? 'Original (HLS)' : maxHeight > 0 ? `HLS ${maxHeight}p` : 'HLS automático') : usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
+                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaApple || (usaHls && hls4k) ? (maxHeight === ORIGINAL && vaOriginal ? 'Original (HLS)' : maxHeight > 0 ? `HLS ${maxHeight}p` : 'HLS automático') : usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
                     </div>
                   </Menu>
                 </div>

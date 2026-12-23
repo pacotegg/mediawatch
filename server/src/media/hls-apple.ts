@@ -35,7 +35,7 @@ const HUECO_MAXIMO = 12.5;
 /** Con fotogramas B, el primero se descodifica antes de mostrarse: su hora saldría negativa en el segundo cero. */
 const ADELANTO = 0.2;
 
-export type CapsApple = { hdr10: boolean; ac3: boolean; eac3: boolean; av1?: boolean };
+export type CapsApple = { hdr10: boolean; ac3: boolean; eac3: boolean; av1?: boolean; nivel6?: boolean };
 type Trozo = { t: number; dura: number; desde: number; hasta: number };
 export type Peldanyo = {
   nombre: string;
@@ -89,15 +89,6 @@ export function trozosDeClaves(claves: Clave[], total: number): Trozo[] | null {
   return trozos;
 }
 
-/**
- * Un 4K normal marcado como nivel 6.0 (8K): los aparatos lo rechazan por la etiqueta. Un 1 % de la biblioteca (7 de 700, 23/12/2026).
- * Se corrige en lo que se envía; el fichero no se toca.
- */
-export function nivelExagerado(v: { codec: string; nivel?: number | null; width: number; height: number; fps?: number | null } | null | undefined): boolean {
-  return v?.codec === 'hevc' && (v.nivel ?? 0) > 156 && v.width * v.height <= 8_912_896 && v.width <= 8444 && v.height <= 4320 && (v.fps ?? 24) <= 60.5;
-}
-export const CORREGIR_NIVEL = ['-bsf:v', 'hevc_metadata=level=153'];
-
 /** Códec del vídeo original tal como lo pide Apple en la lista, o `null` si sus aparatos no lo leen tal cual. */
 function codecOriginal(info: MediaInfo, caps: CapsApple): { codecs: string; suplemento?: string } | null {
   const v = info.video;
@@ -105,9 +96,10 @@ function codecOriginal(info: MediaInfo, caps: CapsApple): { codecs: string; supl
   if (v.codec === 'hevc') {
     const diez = v.profile === 'Main 10';
     if (!diez && v.profile !== 'Main') return null;
-    const nivel = nivelExagerado(v) ? 153 : v.nivel;
-    if (nivel > 156) return null;
-    const codecs = `hvc1.${diez ? '2.4' : '1.6'}.L${nivel}.B0`;
+    // Los 4K de nivel 6 (1 de cada 100) lo son de verdad: usan 7 imágenes de referencia y el 5.1 admite 6. Rebajarles la etiqueta
+    // los estropeaba («error de decodificación» en 6 de 6; 23/12/2026), así que van solo a quien dice que lee ese nivel.
+    if (v.nivel > (caps.nivel6 ? 186 : 156)) return null;
+    const codecs = `hvc1.${diez ? '2.4' : '1.6'}.L${v.nivel}.B0`;
     if (!v.dolby) return { codecs };
     // El perfil 8.1 lleva un HDR10 completo debajo. El 5 no: sin Dolby Vision se ve verde y morado.
     if (v.dolby.compatible !== 1) return null;
@@ -228,13 +220,15 @@ export function salidaAudio(info: MediaInfo, indice: number, caps: CapsApple, op
 
 // --- Listas ------------------------------------------------------------------
 
-export function maestra(fileId: number, info: MediaInfo, ps: Peldanyo[], audio: SalidaAudio | null, consulta: string, desde = 0): string {
+export function maestra(fileId: number, info: MediaInfo, ps: Peldanyo[], audio: SalidaAudio | null, consulta: string, desde = 0, navegador = false): string {
   const lineas = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
   if (desde > 0) lineas.push(`#EXT-X-START:TIME-OFFSET=${desde.toFixed(3)},PRECISE=YES`);
   for (const p of ps) {
     const a = audio?.tasa ?? 0;
     // La tasa del original ya cuenta todas sus pistas de audio.
-    const pico = p.original ? p.tasa : Math.round(p.tasa * 1.1) + a;
+    // hls.js solo mira el pico, y el de un original es el de su peor trozo (63 Mb/s en una película de 10): nunca lo elegiría.
+    // Guarda 30 s por delante, así que le basta con la media y margen.
+    const pico = p.original ? (navegador ? Math.min(p.tasa, Math.round(p.media * 1.5)) : p.tasa) : Math.round(p.tasa * 1.1) + a;
     lineas.push(
       `#EXT-X-STREAM-INF:BANDWIDTH=${pico},AVERAGE-BANDWIDTH=${p.original ? p.media : p.media + a},CODECS="${[p.codecs, audio?.codecs].filter(Boolean).join(',')}"`
         + (p.suplemento ? `,SUPPLEMENTAL-CODECS="${p.suplemento}"` : '')
@@ -425,7 +419,7 @@ function argumentos(p: PeticionApple, fichero: number, dir: string, prueba: bool
   const hevc = peldanyo.codec === 'hevc';
   let video: string[];
   if (copia) {
-    video = ['-c:v', 'copy', ...(info.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...(nivelExagerado(info.video) ? CORREGIR_NIVEL : []), '-strict', 'unofficial'];
+    video = ['-c:v', 'copy', ...(info.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), '-strict', 'unofficial'];
   } else if (esQsv) {
     const tono = info.video?.hdr && !hdr && config.tonemap ? ':tonemap=1' : '';
     video = [
