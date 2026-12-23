@@ -158,7 +158,8 @@ function topeDeTasa(plan: PlaybackPlan): string[] {
   return ['-maxrate', `${plan.maxKbps}k`, '-bufsize', `${plan.maxKbps * 2}k`];
 }
 
-export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
+/** `exacta`: igual que en la entrada, que tiene que casar con el filtro (ver decodificador.ts). */
+export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): string[] {
   if (plan.videoAction === 'copy') return ['-c:v', 'copy'];
 
   const filters: string[] = [];
@@ -181,7 +182,7 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo): string[] {
       if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
       vpp.push('format=nv12');
     }
-    filters.push(`${entradaQsv(info.video?.codec).filtro}vpp_qsv=${vpp.join(':')}`);
+    filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}vpp_qsv=${vpp.join(':')}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     return [
@@ -316,7 +317,7 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
   const { plan, info, startSeconds, audioStreamIndex } = opts;
   const hwDecode =
     plan.videoAction === 'encode' && config.hwaccel === 'qsv'
-      ? entradaQsv(info.video?.codec).antes
+      ? entradaQsv(info.video?.codec, startSeconds > 0).antes
       : [];
 
   const seek = startSeconds > 0 ? ['-ss', String(startSeconds)] : [];
@@ -331,7 +332,7 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
     '-map', `0:${audioStreamIndex}`,
     '-sn', '-dn',
     '-map_chapters', '-1',
-    ...videoArgs(plan, info),
+    ...videoArgs(plan, info, startSeconds > 0),
     ...audioArgs(plan, opts.audioOptions, opts.audioDelayMs ?? 0),
     '-max_muxing_queue_size', '4096',
     '-avoid_negative_ts', 'make_zero',

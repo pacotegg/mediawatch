@@ -7,13 +7,16 @@
  * opcional: sin él los Simpsons (AV1 1080p) dieron 229 fotogramas de 360 («get_buffer() failed»); con él, 360.
  * `exacta`: al saltar a mitad, hevc_qsv pone a cada imagen la hora de unas cuantas antes (3-4 fotogramas, 125 ms tarde respecto al
  * sonido; medido el 23/12/2026 contra la CPU). Por D3D11VA sale clavada y va casi igual de rápido (19x contra 22x).
- * El resto de códecs sigue como siempre (`-hwaccel qsv`), que está medido y va más rápido.
+ * Medido después en la biblioteca con vpp_qsv: tarde en 13 de 24 HEVC (hasta 3 fotogramas) y en 6 de 10 H.264 (hasta 6); con
+ * `exacta`, ninguno. Cuesta unos 0,35 s más al arrancar y luego va a la misma velocidad. D3D11VA solo existe en Windows, y se pide
+ * la gráfica de Intel (0x8086) porque la primera del equipo puede ser otra.
+ * Desde el principio, sin salto, todo sigue como siempre (`-hwaccel qsv`).
  */
 export function entradaQsv(codec: string | undefined, exacta = false): { antes: string[]; filtro: string } {
-  if (codec === 'av1' || exacta) {
+  if (codec === 'av1' || (exacta && process.platform === 'win32')) {
     return {
       antes: [
-        '-init_hw_device', 'd3d11va=d3:0',
+        '-init_hw_device', 'd3d11va=d3,vendor_id=0x8086',
         '-init_hw_device', 'qsv=hw@d3',
         '-hwaccel', 'd3d11va',
         '-hwaccel_device', 'd3',

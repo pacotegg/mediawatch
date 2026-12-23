@@ -23,8 +23,8 @@ const conCodec = (codec) => ({
 });
 const plan = { mode: 'transcode', videoAction: 'encode', audioAction: 'encode', reasons: [], targetHeight: 1080, maxKbps: 0, outputCodec: 'hevc' };
 const audioOptions = { mode: 'normal', downmixStereo: true, normalize: false };
-const directo = (codec) => buildFfmpegArgs({ plan, info: conCodec(codec), startSeconds: 120, audioStreamIndex: 1, path: 'x.mkv', audioOptions });
-const trozos = (codec) => argumentos({ fileId: 1, path: 'x.mkv', info: conCodec(codec), calidad: CALIDADES[0], segmento: 3, audioStreamIndex: 1, audioOptions }, 3, 'dir');
+const directo = (codec, inicio = 120) => buildFfmpegArgs({ plan, info: conCodec(codec), startSeconds: inicio, audioStreamIndex: 1, path: 'x.mkv', audioOptions });
+const trozos = (codec, inicio = 3) => argumentos({ fileId: 1, path: 'x.mkv', info: conCodec(codec), calidad: CALIDADES[0], segmento: inicio, audioStreamIndex: 1, audioOptions }, inicio, 'dir');
 const vf = (a) => a[a.indexOf('-vf') + 1];
 const antesDeEntrada = (a) => a.slice(0, a.indexOf('-i'));
 
@@ -51,8 +51,17 @@ for (const [nombre, args] of [['flujo directo', directo], ['HLS', trozos]]) {
     assert.match(vf(a), /^hwmap=derive_device=qsv,vpp_qsv=/);
   });
 
-  test(`${nombre}: HEVC sigue con -hwaccel qsv y sin hwmap`, () => {
-    const a = args('hevc');
+  // hevc_qsv y h264_qsv ponen a cada imagen la hora de unas anteriores tras un `-ss` (23/12/2026: tarde en 19 de 34 vídeos).
+  test(`${nombre}: tras un salto, HEVC y H.264 entran por D3D11VA y el filtro casa`, { skip: process.platform !== 'win32' }, () => {
+    for (const codec of ['hevc', 'h264']) {
+      const a = args(codec);
+      assert.equal(antesDeEntrada(a)[antesDeEntrada(a).indexOf('-hwaccel') + 1], 'd3d11va');
+      assert.match(vf(a), /^hwmap=derive_device=qsv,vpp_qsv=/);
+    }
+  });
+
+  test(`${nombre}: HEVC desde el principio sigue con -hwaccel qsv y sin hwmap`, () => {
+    const a = args('hevc', 0);
     const entrada = antesDeEntrada(a);
     assert.equal(entrada[entrada.indexOf('-hwaccel') + 1], 'qsv');
     assert.ok(!entrada.includes('-init_hw_device'));

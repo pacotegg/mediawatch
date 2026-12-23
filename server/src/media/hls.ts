@@ -260,7 +260,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
    * casaban con lo anunciado (Chromecast HD «receptor parado por error», 20/11/2026).
    */
   const isHevc = false;
-  const entrada = entradaQsv(p.info.video?.codec);
+  const entrada = entradaQsv(p.info.video?.codec, desde > 0);
   let video: string[];
   if (qsv) {
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';

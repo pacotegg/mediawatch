@@ -9,12 +9,19 @@ const KBPS: Record<Exclude<PerfilDescarga, 'original' | 'apple'>, { techo: numbe
   uhd: { techo: 7000, audio: 640 }, fhd: { techo: 3500, audio: 192 }, tablet: { techo: 1800, audio: 160 }, movil: { techo: 900, audio: 128 }, baja: { techo: 500, audio: 96 },
 };
 
+/** Los que van dentro: en las copias ligeras una pista por idioma, cuatro como mucho (`descarga-apple.ts`); en las demás, todas. */
+function idiomas(info: PlayInfo, pista: number | null, perfil: PerfilDescarga): string[] {
+  const primero = info.audio.find((a) => a.id === pista);
+  const l = [...new Set([...(primero ? [primero] : []), ...info.audio].map((a) => a.language ?? ''))];
+  return (perfil === 'original' || perfil === 'apple' ? l : l.slice(0, 4)).map((x) => (x ? languageName(x) : 'Sin idioma'));
+}
+
 function estimar(perfil: PerfilDescarga, codec: CodecDescarga, info: PlayInfo): number | null {
   if (perfil === 'original' || perfil === 'apple') return info.size ?? null;
   const { techo, audio } = KBPS[perfil];
   const original = info.size && info.duration ? (info.size * 8) / info.duration / 1000 : Infinity;
   const video = Math.max(400, Math.min(techo * (codec === 'h264' ? 1.1 : 0.75), perfil === 'uhd' ? original * 0.7 : Infinity));
-  return ((video + audio) * 1000 * info.duration) / 8;
+  return ((video + audio * Math.min(4, new Set(info.audio.map((a) => a.language ?? '')).size || 1)) * 1000 * info.duration) / 8;
 }
 
 function Interruptor({ texto, pie, activo, cambiar }: { texto: string; pie?: string; activo: boolean; cambiar: () => void }) {
@@ -125,7 +132,10 @@ export default function MenuDescarga({ fileId, titulo, alCerrar }: { fileId: num
                     <div className="mt-3 border-t border-white/8 pt-2">
                       {info.audio.length > 1 && (
                         <label className="flex min-h-11 items-center gap-3 px-3 text-[13.5px]">
-                          <span className="flex-1">{elegido === 'apple' ? 'Idioma al empezar' : 'Idioma'}</span>
+                          <span className="flex-1">
+                            Idioma al empezar
+                            <span className="block text-[11.5px] text-mist-600">Se bajan todos: {idiomas(info, pista, elegido).join(', ')}</span>
+                          </span>
                           <select value={pista ?? ''} onChange={(e) => setAudio(Number(e.target.value))} className="max-w-[60%] rounded-lg bg-white/8 px-3 py-2 text-[16px] sm:text-[13px]">
                             {info.audio.map((a) => (
                               <option key={a.id} value={a.id} className="bg-ink-900">{[a.language ? languageName(a.language) : 'Sin idioma', a.title].filter(Boolean).join(' · ')}</option>
