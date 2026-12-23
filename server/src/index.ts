@@ -377,7 +377,7 @@ let siguientePeticion = 0;
  * meses guardado. Misma regla que las claves de API, que ya no se registran.
  */
 export function sinToken(url: string): string {
-  return url.replace(/([?&]token=)[^&]*/gi, '$1oculto');
+  return url.replace(/([?&](?:token|pase)=)[^&]*/gi, '$1oculto');
 }
 
 app.addHook('onRequest', async (req) => {

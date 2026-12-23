@@ -1261,7 +1261,9 @@ export default async function libraryRoutes(app: FastifyInstance) {
 
   app.post('/api/progress', async (req, reply) => {
     const user = requireUser(req);
-    const { itemId, episodeId, position, duration, watched, audio, subtitle } = (req.body ?? {}) as {
+    const { itemId, episodeId, position, duration, watched, audio, subtitle, cuando } = (req.body ?? {}) as {
+      /** Momento (ms) en que se vio sin conexión, cuando el aviso llega más tarde. */
+      cuando?: number;
       itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean;
       audio?: number | string | null; subtitle?: string | null;
     };
@@ -1277,9 +1279,12 @@ export default async function libraryRoutes(app: FastifyInstance) {
      * los monólogos, la recodificación y la espera de un reinicio (19-20/10/2026). Cuenta: el primer informe, terminar y
      * cualquier avance de un segundo o más.
      */
-    const anterior = db.prepare('SELECT position, watched FROM progress WHERE user_id = ? AND item_id = ? AND episode_id IS ?')
-      .get(user.id, itemId, episodeId ?? null) as { position: number; watched: number } | undefined;
-    if (!anterior || watched || Math.abs(position - anterior.position) >= 1) marcarActividad();
+    const anterior = db.prepare('SELECT position, watched, updated_at FROM progress WHERE user_id = ? AND item_id = ? AND episode_id IS ?')
+      .get(user.id, itemId, episodeId ?? null) as { position: number; watched: number; updated_at: string | null } | undefined;
+    // Lo visto en el avión no puede pisar lo que se siguió viendo después en la tele.
+    const atrasado = typeof cuando === 'number' && Number.isFinite(cuando);
+    if (atrasado && anterior?.updated_at && Date.parse(anterior.updated_at) > cuando) return { ok: true, omitido: true };
+    if (atrasado) { /* no es alguien viendo algo ahora */ } else if (!anterior || watched || Math.abs(position - anterior.position) >= 1) marcarActividad();
     // Un retroceso grande de golpe (de más de 10 min) deja constancia: así se ve cuándo una película vuelve al principio sola.
     if (anterior && position < anterior.position - 600) {
       console.log(`[progreso] retroceso de ${Math.round(anterior.position)} s a ${Math.round(position)} s · título ${itemId}${episodeId ? ' ep ' + episodeId : ''} · sesion ${sesionDe(req)}`);
@@ -1332,7 +1337,7 @@ export default async function libraryRoutes(app: FastifyInstance) {
       audio !== undefined ? (audio !== null ? String(audio) : null) : undefined,
       subtitle !== undefined ? (subtitle !== null ? String(subtitle) : 'off') : undefined,
     );
-    avanzar({ userId: user.id, itemId, episodeId: episodeId ?? null, position, duracion: duration ?? null, vista: Boolean(esVisto), sesion: sesionDe(req) });
+    if (!atrasado) avanzar({ userId: user.id, itemId, episodeId: episodeId ?? null, position, duracion: duration ?? null, vista: Boolean(esVisto), sesion: sesionDe(req) });
     if (user.id === 1 && avisoPlex) {
       queueMicrotask(() => {
         const filaRuta = (episodeId

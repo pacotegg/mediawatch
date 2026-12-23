@@ -333,7 +333,9 @@ export function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => 
 export function useSidebar() {
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) === 'collapsed';
+      const guardada = localStorage.getItem(STORAGE_KEY);
+      // Sin elegir nada, en una tableta en vertical empieza recogida: abierta se come casi un tercio de la pantalla.
+      return guardada ? guardada === 'collapsed' : window.innerWidth < 1024;
     } catch {
       return false;
     }

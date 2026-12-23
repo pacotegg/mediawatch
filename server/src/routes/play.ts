@@ -3,6 +3,7 @@ import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
 import { argsColchon, claveAnterior, COLCHON, corteLimpio, type ModoCorte } from '../media/claves.ts';
+import { cabecera, cerrarApple, listaDe, maestra, peldanyos, salidaAudio, trozo, type CapsApple } from '../media/hls-apple.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { parsearRango } from '../media/rango.ts';
 import { ocrSupAVtt, srtToVtt } from '../media/pgs-ocr.ts';
 import { ventanaPgs } from '../media/pgs-original.ts';
 import { join } from 'node:path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config, DATA_DIR } from '../config.ts';
 import { db, parseRatingCategoria } from '../db.ts';
 import { audioTardio, mediaInfo, retrasoDeAudio, type MediaInfo } from '../media/probe.ts';
@@ -26,7 +27,7 @@ import { detectForShow, detectarTodas, job, pararDeteccion, showsWithRanges, ski
 import { creditosDeEpisodio } from '../media/creditos-episodio.ts';
 import { detectarPeliculas, jobPeliculas, pararPeliculas, resumenPeliculas, skipDePelicula } from '../media/creditos-detector.ts';
 import { jobIntroDB, pararIntroDB, sincronizarBibliotecaIntroDB } from '../media/sync-introdb.ts';
-import { currentUser, deFuera, requireUser, sesionDe } from './auth.ts';
+import { currentUser, deFuera, paseDeVideo, requireUser, sesionDe } from './auth.ts';
 import type { ServerResponse } from 'node:http';
 import { estadoLimite, MENSAJE_LIMITE } from '../media/limite-diario.ts';
 import { mapaSubtitulos } from '../media/mapa-subtitulos.ts';
@@ -87,6 +88,7 @@ function rastrear(req: FastifyRequest, reply: { raw: ServerResponse }) {
 export function cortarAparato(sesion: string) {
   for (const s of sessions.values()) if (s.sesion === sesion) stopSession(s.id);
   cerrarSesionesDe(sesion);
+  cerrarApple(sesion);
   for (const r of flujosCrudos.get(sesion) ?? []) r.destroy();
   flujosCrudos.delete(sesion);
 }
@@ -487,6 +489,10 @@ export default async function playRoutes(app: FastifyInstance) {
       bitrate: info.duration > 0 ? Math.round((statFichero.size * 8) / info.duration) : 0,
       video: info.video,
       plan,
+      // Las calidades para iPhone, iPad y Safari; solo si las pide, que leer el índice toca el disco.
+      ...((req.query as { apple?: string }).apple === '1'
+        ? { calidades: (await peldanyos(row.path, statFichero.size, info, caps(req) as CapsApple)).map((p) => ({ nombre: p.nombre, legible: p.legible, ancho: p.ancho, alto: p.alto, rango: p.rango, tasa: p.media })) }
+        : {}),
       audio: info.audio.map((a) => ({
         id: a.streamIndex,
         codec: a.codec,
@@ -1006,7 +1012,91 @@ export default async function playRoutes(app: FastifyInstance) {
 
   app.post('/api/play/:fileId/hls/cerrar', async (req) => {
     cerrarSesiones(Number((req.params as { fileId: string }).fileId), sesionDe(req) ?? undefined);
+    cerrarApple(sesionDe(req) ?? undefined, Number((req.params as { fileId: string }).fileId));
     return { ok: true };
+  });
+
+  /*
+   * HLS para aparatos de Apple: el vídeo original troceado sin recodificar (4K, HDR, Dolby) y calidades menores por si la
+   * línea no da. Ver media/hls-apple.ts. Las cuatro rutas repiten la comprobación de permiso: se pueden pedir sueltas.
+   */
+  const prepararApple = async (req: FastifyRequest, reply: FastifyReply) => {
+    const fileId = Number((req.params as { fileId: string }).fileId);
+    const row = fileRow(fileId);
+    if (!row) { reply.code(404).send({ error: 'Fichero no encontrado' }); return null; }
+    const user = currentUser(req);
+    if (!permitidoParaUsuario(row, user)) { reply.code(403).send({ error: 'Contenido no disponible para este perfil' }); return null; }
+    if (user && estadoLimite(user.id)?.agotado) { reply.code(403).send({ error: MENSAJE_LIMITE, limite: true }); return null; }
+    const q = req.query as Record<string, string | undefined>;
+    const pedida = pistaPedida(q.audio);
+    if (pedida === null) { reply.code(400).send({ error: 'La pista de audio no es válida' }); return null; }
+    const st = await statAsync(row.path).catch(() => null);
+    if (!st) { reply.code(410).send({ error: 'El fichero ya no está en disco' }); return null; }
+    const info = await mediaInfo(fileId);
+    const audioStreamIndex = pedida ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
+    const c = caps(req) as CapsApple;
+    const canales = info.audio.find((a) => a.streamIndex === audioStreamIndex)?.channels ?? 2;
+    const retardo = Math.max(-10_000, Math.min(10_000, Number(q.audiodelay ?? 0) || 0));
+    return {
+      fileId, info, audioStreamIndex, path: row.path, q, user, row,
+      calidades: await peldanyos(row.path, st.size, info, c),
+      audio: salidaAudio(info, audioStreamIndex, c, opcionesAudio(q, canales), retardo, (await retrasoDeAudio(row.path, st.size, audioStreamIndex)) > 0.5),
+      dispositivo: sesionDe(req) ?? undefined,
+    };
+  };
+  const arrastrarApple = (req: FastifyRequest, fileId: number, q: Record<string, string | undefined>) => {
+    const p = new URLSearchParams();
+    for (const k of ['audio', 'audiomode', 'normalize', 'audiodelay', 'hdr10', 'ac3', 'eac3']) if (q[k] !== undefined) p.set(k, String(q[k]));
+    const pase = paseDeVideo(req, fileId);
+    if (pase) p.set('pase', pase);
+    const s = p.toString();
+    return s ? `?${s}` : '';
+  };
+
+  app.get('/api/play/:fileId/apple/master.m3u8', async (req, reply) => {
+    const a = await prepararApple(req, reply);
+    if (!a) return reply;
+    // `calidad=720`: esa y las de debajo. «original» va sola: quien la elige no quiere que baje.
+    const i = a.calidades.findIndex((p) => p.nombre === a.q.calidad);
+    const elegidas = i < 0 ? a.calidades : a.calidades[i].original ? [a.calidades[i]] : a.calidades.slice(i);
+    if (!elegidas.length) return reply.code(415).send({ error: 'Este vídeo no se puede preparar' });
+    const desde = Math.max(0, Math.min(a.info.duration - 5, Number(a.q.t ?? 0) || 0));
+    // El historial se anota aquí, como en /stream: es la única petición que se hace una vez por reproducción.
+    if (a.user) {
+      comenzar({
+        userId: a.user.id, itemId: a.row.parent_id, episodeId: a.row.episode_id ?? null, extraId: a.row.extra_id ?? null, fileId: a.fileId,
+        duracion: a.info.duration ?? null, modo: elegidas[0].original ? 'remux' : 'transcode',
+        cliente: nombreCliente(req.headers['user-agent'] as string | undefined), sesion: sesionDe(req),
+      });
+    }
+    return reply.header('Content-Type', 'application/vnd.apple.mpegurl').header('Cache-Control', 'no-store')
+      .send(maestra(a.fileId, a.info, elegidas, a.audio, arrastrarApple(req, a.fileId, a.q), desde));
+  });
+
+  app.get('/api/play/:fileId/apple/:calidad.m3u8', async (req, reply) => {
+    const a = await prepararApple(req, reply);
+    if (!a) return reply;
+    const p = a.calidades.find((x) => x.nombre === (req.params as { calidad: string }).calidad);
+    if (!p) return reply.code(404).send({ error: 'Calidad desconocida' });
+    return reply.header('Content-Type', 'application/vnd.apple.mpegurl').header('Cache-Control', 'no-store').send(listaDe(a.fileId, p, arrastrarApple(req, a.fileId, a.q)));
+  });
+
+  app.get('/api/play/:fileId/apple/:calidad/:n', async (req, reply) => {
+    const a = await prepararApple(req, reply);
+    if (!a) return reply;
+    const { calidad, n } = req.params as { calidad: string; n: string };
+    const peldanyo = a.calidades.find((x) => x.nombre === calidad);
+    if (!peldanyo) return reply.code(404).send({ error: 'Calidad desconocida' });
+    const peticion = { ...a, peldanyo };
+    const numero = /^(\d+)\.m4s$/.exec(n);
+    if (n !== 'init.mp4' && !(numero && Number(numero[1]) < peldanyo.trozos.length)) return reply.code(400).send({ error: 'Ese trozo no existe' });
+    try {
+      marcarActividad();
+      const datos = numero ? await trozo(peticion, Number(numero[1])) : await cabecera(peticion);
+      return reply.header('Content-Type', numero ? 'video/iso.segment' : 'video/mp4').header('Cache-Control', 'no-store').send(datos);
+    } catch (err) {
+      return reply.code(503).send({ error: (err as Error).message });
+    }
   });
 
   app.get('/api/play/:fileId/subtitle/:trackId', async (req, reply) => {

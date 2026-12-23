@@ -192,15 +192,47 @@ function tokenDe(req: FastifyRequest): string | null {
  * actividad para mandar un aviso a este aparato y no a otro del mismo perfil.
  */
 export function sesionDe(req: FastifyRequest): string | null {
-  const t = tokenDe(req);
   // De la huella y no del token: así coincide con el id que enseñan «Dispositivos» y la actividad,
   // que salen de la columna token (ya cifrada).
-  return t ? hashToken(t).slice(0, 8) : null;
+  return huellaDe(req)?.slice(0, 8) ?? null;
+}
+
+/*
+ * Pase de vídeo para AirPlay. Al enviar a una tele es ELLA quien pide la lista y los trozos, sin la cookie del iPad: daría 401.
+ * El pase va en esas direcciones, vale solo para los trozos de UN fichero, caduca, y deja de valer si se cierra la sesión que
+ * lo pidió. Vive en memoria: con cookie no hace falta, así que perderlo al reiniciar solo corta un AirPlay en marcha.
+ */
+const PASE_MS = 12 * 60 * 60_000;
+const pases = new Map<string, { huella: string; fileId: number; hasta: number }>();
+setInterval(() => {
+  for (const [p, d] of pases) if (Date.now() > d.hasta) pases.delete(p);
+}, 15 * 60_000).unref();
+
+export function paseDeVideo(req: FastifyRequest, fileId: number): string | null {
+  const huella = huellaDe(req);
+  if (!huella) return null;
+  for (const [p, d] of pases) {
+    if (d.huella !== huella || d.fileId !== fileId || Date.now() > d.hasta) continue;
+    d.hasta = Date.now() + PASE_MS;
+    return p;
+  }
+  const pase = randomBytes(24).toString('hex');
+  pases.set(pase, { huella, fileId, hasta: Date.now() + PASE_MS });
+  return pase;
+}
+
+function huellaDe(req: FastifyRequest): string | null {
+  const token = tokenDe(req);
+  if (token) return hashToken(token);
+  const pase = (req.query as { pase?: string } | undefined)?.pase;
+  const fichero = req.method === 'GET' ? /^\/api\/play\/(-?\d+)\/apple\//.exec(req.url) : null;
+  const d = typeof pase === 'string' && fichero ? pases.get(pase) : undefined;
+  return d && d.fileId === Number(fichero![1]) && Date.now() <= d.hasta ? d.huella : null;
 }
 
 export function currentUser(req: FastifyRequest): User | null {
-  const token = tokenDe(req);
-  if (!token) return null;
+  const huella = huellaDe(req);
+  if (!huella) return null;
 
   /*
    * Las fechas se guardan en ISO con «T»; `datetime('now')` de SQLite da un
@@ -210,13 +242,13 @@ export function currentUser(req: FastifyRequest): User | null {
   const row = db
     .prepare(`SELECT u.id, u.name, u.color, u.is_admin, (u.pin IS NOT NULL) AS has_pin, u.kid_ratings FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token = ? AND COALESCE(s.last_seen, s.created_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)`)
-    .get(hashToken(token), `-${CADUCIDAD_DIAS} days`) as any;
+    .get(huella, `-${CADUCIDAD_DIAS} days`) as any;
 
   if (row) {
     if (typeof row.kid_ratings === 'string') {
       try { row.kid_ratings = JSON.parse(row.kid_ratings); } catch { row.kid_ratings = null; }
     }
-    marcarUso(hashToken(token), req);
+    marcarUso(huella, req);
   }
   return row ?? null;
 }

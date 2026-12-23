@@ -273,7 +273,7 @@ export type StreamOptions = {
   audioDelayMs?: number;
 };
 
-function audioArgs(plan: PlaybackPlan, options: AudioOptions, delayMs = 0): string[] {
+export function audioArgs(plan: Pick<PlaybackPlan, 'audioAction'>, options: AudioOptions, delayMs = 0): string[] {
   const downmix = options.downmixStereo ? dialogueDownmix(options.sourceChannels, options.mode) : null;
   const needsFiltering = options.normalize || Boolean(downmix) || delayMs !== 0;
 

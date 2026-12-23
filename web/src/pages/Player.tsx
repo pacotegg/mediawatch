@@ -3,24 +3,39 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type HlsInstancia from 'hls.js';
-import { api, enRedLocal, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
+import { api, appleUrl, enRedLocal, esApple, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
 import { escritorio } from '../lib/escritorio.ts';
 import { clock, languageName } from '../lib/format.ts';
 import { subtitleCss, usePreferences } from '../lib/preferences.tsx';
 import { PintorPgs } from '../lib/pgs.ts';
 import { applyCues, parseVtt, type Cue } from '../lib/vtt.ts';
 import { volver } from '../lib/volver.ts';
+import { apuntar, direccion, puntoDe, siguienteDe, sincronizar, pistasDe, textoDe, useOffline, ver, type Guardada } from '../lib/offline.ts';
+import { dondeSeguir } from '../lib/puntos.ts';
 import { ChapterTray } from '../components/ChapterTray.tsx';
 
 const HIDE_AFTER_MS = 3200;
 const SAVE_EVERY_MS = 10_000;
 
-const QUALITIES = [
-  { label: 'Original', value: 0 },
+/** 0 = lo que diga Ajustes («automática» si se trocea); -1 = el original pase lo que pase. */
+const ORIGINAL = -1;
+const ALTURAS = [
   { label: '1080p', value: 1080 },
   { label: '720p', value: 720 },
   { label: '480p', value: 480 },
 ];
+
+function opcionesDeCalidad(info: PlayInfo | undefined, apple: boolean, adaptativa: boolean): { label: string; value: number }[] {
+  if (apple) {
+    return [
+      { label: 'Automática', value: 0 },
+      ...(info?.calidades ?? []).map((c) => c.nombre === 'original'
+        ? { label: `Original · ${c.ancho >= 3000 ? '4K' : c.ancho >= 2300 ? '1440p' : c.ancho >= 1700 ? '1080p' : c.ancho >= 1200 ? '720p' : `${c.alto}p`}${c.rango === 'SDR' ? '' : ' HDR'} · ${Math.max(1, Math.round(c.tasa / 1e6))} Mb/s`, value: ORIGINAL }
+        : { label: c.legible, value: Number(c.nombre) }),
+    ];
+  }
+  return adaptativa ? [{ label: 'Automática', value: 0 }, { label: 'Original', value: ORIGINAL }, ...ALTURAS] : [{ label: 'Original', value: 0 }, ...ALTURAS];
+}
 
 function Icon({ path, size = 22 }: { path: string; size?: number }) {
   return (
@@ -122,7 +137,7 @@ function ScrubPreview({ trickplay, fileId, time, x }: { trickplay: Trickplay; fi
         style={{
           width: trickplay.tileWidth,
           height: trickplay.tileHeight,
-          backgroundImage: `url(${trickplaySheet(fileId, sheet)})`,
+          backgroundImage: `url(${trickplay.hojas?.[sheet] ?? trickplaySheet(fileId, sheet)})`,
           backgroundPosition: `-${col * trickplay.tileWidth}px -${row * trickplay.tileHeight}px`,
         }}
       />
@@ -150,7 +165,7 @@ function Menu({
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className="glass-strong absolute right-0 bottom-14 z-50 max-h-[52vh] w-64 overflow-y-auto rounded-2xl p-2"
+        className="glass-strong !bg-ink-900/97 fixed inset-x-4 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-50 max-h-[60vh] overflow-y-auto overscroll-contain rounded-2xl p-2 md:absolute md:inset-x-auto md:right-0 md:bottom-14 md:max-h-[52vh] md:w-64"
       >
         <div className="px-3 py-2 text-[11px] font-semibold tracking-wider text-mist-500 uppercase">{title}</div>
         {children}
@@ -163,7 +178,7 @@ function MenuItem({ active, onClick, children }: { active: boolean; onClick: () 
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors hover:bg-white/8 ${
+      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[14px] transition-colors hover:bg-white/8 md:py-2 md:text-[13px] ${
         active ? 'text-accent' : 'text-mist-200'
       }`}
     >
@@ -229,25 +244,63 @@ export default function Player() {
  * cliente de escritorio (`conMpv`) la imagen la pone mpv por detrás y esto son solo los controles, que son
  * los mismos. Las órdenes van por el puente y el estado vuelve por él.
  */
-function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: boolean }) {
+type Local = { g: Guardada; video: string; hojas: string[]; inicio: number };
+
+/** Ver una copia guardada en el aparato: el mismo reproductor, con todo leído de aquí. */
+export function ReproductorGuardado() {
+  const { viendo } = useOffline();
+  const [local, setLocal] = useState<Local | null>(null);
+  useEffect(() => {
+    if (!viendo) return;
+    const g = viendo;
+    let mias: string[] = [];
+    let fuera = false;
+    document.documentElement.style.overflow = 'hidden';
+    void (async () => {
+      const video = await direccion(`${g.id}.mp4`, 'video/mp4');
+      const hojas: string[] = [];
+      for (let i = 0; i < (g.trickplay?.sheets ?? 0); i++) hojas.push((await direccion(`${g.id}-t${i}.webp`, 'image/webp')) ?? '');
+      mias = [video ?? '', ...hojas].filter(Boolean);
+      if (fuera) mias.forEach((u) => URL.revokeObjectURL(u));
+      else setLocal({ g, video: video ?? '', hojas, inicio: dondeSeguir(puntoDe(g.id)) });
+    })();
+    return () => {
+      fuera = true;
+      setLocal(null);
+      document.documentElement.style.overflow = '';
+      mias.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [viendo?.id]);
+  if (!viendo) return null;
+  if (local?.g.id !== viendo.id) return <div className="fixed inset-0 z-100 bg-black" />;
+  return <PlayerWeb key={viendo.id} aviso={local.video ? null : 'El vídeo ya no está en este dispositivo'} local={local} />;
+}
+
+type PistasDeSonido = EventTarget & { length: number; [i: number]: { enabled: boolean } };
+
+function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; conMpv?: boolean; local?: Local }) {
   const { fileId: fileIdParam } = useParams<{ fileId: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const fileId = Number(fileIdParam);
-  const itemId = Number(params.get('item'));
-  const episodeId = params.get('ep') ? Number(params.get('ep')) : null;
+  const fileId = local ? local.g.fileId : Number(fileIdParam);
+  const itemId = local ? local.g.itemId ?? 0 : Number(params.get('item'));
+  const episodeId = local ? local.g.episodeId : params.get('ep') ? Number(params.get('ep')) : null;
   const extraId = fileId < 0 ? -fileId : null;
 
   const queryClient = useQueryClient();
   /** Guarda por dónde va: el de un extra es suyo y no toca el de la película. */
-  const guardarPunto = useCallback((cuerpo: Parameters<typeof api.saveProgress>[0]) => {
+  const guardarPunto = useCallback((cuerpo: Parameters<typeof api.saveProgress>[0]): Promise<unknown> => {
+    if (local) {
+      apuntar(local.g, cuerpo.position, cuerpo.duration ?? 0, cuerpo.watched, audioTrackRef.current, subtitleRef.current);
+      return navigator.onLine ? sincronizar() : Promise.resolve();
+    }
     if (extraId === null) return api.saveProgress(cuerpo);
     return api.saveProgressExtra(extraId, cuerpo).then((r) => {
       // La ficha enseña por dónde va cada extra, y el último guardado llega con ella ya abierta.
       void queryClient.invalidateQueries({ queryKey: ['extras', itemId] });
       return r;
     });
-  }, [extraId, itemId, queryClient]);
+  }, [extraId, itemId, queryClient, local]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -269,7 +322,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
    * episodio» y así en cascada; medido en una copia de la base, cinco episodios seguidos marcados como vistos en medio
    * minuto. Si el desfase guardado es de otro fichero, vale el `t` del de ahora, sin un solo render con el viejo.
    */
-  const tDeLaUrl = Number(params.get('t') ?? 0);
+  const tDeLaUrl = local ? local.inicio : Number(params.get('t') ?? 0);
   const [desfase, setDesfase] = useState({ fileId, t: tDeLaUrl });
   const offset = desfase.fileId === fileId ? desfase.t : tDeLaUrl;
   const setOffset = useCallback((t: number) => setDesfase({ fileId, t }), [fileId]);
@@ -308,9 +361,10 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   const [syncing, setSyncing] = useState(false);
   const [syncNote, setSyncNote] = useState('');
 
-  const { data: info, refetch: refetchInfo, error: errorInfo } = useQuery<PlayInfo>({ queryKey: ['play', fileId], queryFn: () => api.playInfo(fileId), staleTime: Infinity, retry: reintentarInfo });
+  const { data: infoRed, refetch: refetchInfo, error: errorInfo } = useQuery<PlayInfo>({ queryKey: ['play', fileId], queryFn: () => api.playInfo(fileId), staleTime: Infinity, retry: reintentarInfo, enabled: !local });
+  const info = local ? local.g.info : infoRed;
   // La busqueda en internet necesita subsfetch.py, que solo existe en el HTPC.
-  const { data: subsDisp } = useQuery({ queryKey: ['subs-available'], queryFn: () => api.subtitlesAvailable(), staleTime: Infinity });
+  const { data: subsDisp } = useQuery({ queryKey: ['subs-available'], queryFn: () => api.subtitlesAvailable(), staleTime: Infinity, enabled: !local });
   interface CandidatoSubtitulo {
     id: string;
     provider: string;
@@ -378,7 +432,8 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     }
   };
   // Quién mira: la medición automática de subtítulos se guarda para todos, así que es cosa del administrador.
-  const { data: yo } = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: Infinity });
+  const { data: yoRed } = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: Infinity, enabled: !local });
+  const yo = local ? undefined : yoRed;
 
   /*
    * Avisos del administrador mientras se ve algo: un mensaje que se enseña
@@ -387,14 +442,19 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
    */
   /** Salir del reproductor: en la ventana de vídeo del escritorio se cierra la ventana entera. */
   const salir = useCallback(() => {
-    if (mpv) void mpv.video('cerrar');
+    if (local) ver(null);
+    else if (mpv) void mpv.video('cerrar');
     else volver(navigate, itemId ? `/titulo/${itemId}` : '/');
-  }, [mpv, navigate, itemId]);
+  }, [mpv, navigate, itemId, local]);
 
   const [avisoAdmin, setAvisoAdmin] = useState('');
   const parandoRef = useRef(false);
   useEffect(() => {
+    let preguntando = false;
     const t = window.setInterval(async () => {
+      // Con una copia guardada puede no haber servidor: ni se pregunta sin red ni se amontonan las que no contestan.
+      if (local && (preguntando || !navigator.onLine)) return;
+      preguntando = true;
       try {
         const r = await api.mando();
         if (r.mensaje) {
@@ -410,24 +470,26 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
           if (r.mensaje) window.setTimeout(salir, 4000);
           else salir();
         }
-      } catch { /* sin red, sin avisos */ }
+      } catch { /* sin red, sin avisos */ } finally { preguntando = false; }
     }, 5000);
     return () => window.clearInterval(t);
   }, [salir]);
-  const { data: show } = useQuery({ queryKey: ['item', itemId], queryFn: () => api.item(itemId), enabled: Boolean(itemId && episodeId) });
+  const { data: show } = useQuery({ queryKey: ['item', itemId], queryFn: () => api.item(itemId), enabled: Boolean(itemId && episodeId) && !local });
   // La ficha entera solo para saber si hay disco; es la misma consulta que la ficha, así que suele estar en caché.
-  const { data: ficha } = useQuery({ queryKey: ['item', itemId], queryFn: () => api.item(itemId), enabled: Boolean(itemId) });
+  const { data: fichaRed } = useQuery({ queryKey: ['item', itemId], queryFn: () => api.item(itemId), enabled: Boolean(itemId) && !local });
+  const ficha = local ? undefined : fichaRed;
 
   const [mostrarAvisoEdad, setMostrarAvisoEdad] = useState(false);
   const avisoEdadLanzadoRef = useRef(false);
   const avisoEdadTimerRef = useRef<number | undefined>(undefined);
 
-  const { data: skip } = useQuery({
+  const { data: skipRed } = useQuery({
     queryKey: ['skip', episodeId],
     queryFn: () => api.skipRanges(episodeId!),
-    enabled: Boolean(episodeId),
+    enabled: Boolean(episodeId) && !local,
     staleTime: Infinity,
   });
+  const skip = local ? undefined : skipRed;
 
   /*
    * Una sola pregunta. Antes se repetía cada 5 s hasta que hubiera miniaturas, pensando que pedirlas las
@@ -436,13 +498,20 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
    * 404 desde el navegador, 2.815 de ellas para un único fichero (15/10/2026). Si el lote las hace luego,
    * se ven la próxima vez que se abra.
    */
-  const { data: trickplay } = useQuery({
+  const { data: trickplayRed } = useQuery({
     queryKey: ['trickplay', fileId],
     queryFn: () => api.trickplay(fileId),
     staleTime: 10 * 60_000,
+    enabled: !local,
   });
+  const trickplay = local ? local.g.trickplay && { ...local.g.trickplay, hojas: local.hojas } : trickplayRed;
 
+  const localSiguiente = local ? siguienteDe(local.g) : null;
   const nextEpisode = (() => {
+    if (localSiguiente) {
+      return { id: localSiguiente.episodeId!, file_id: localSiguiente.fileId, season: localSiguiente.temporada!, episode: localSiguiente.episodio!, title: localSiguiente.episodioTitulo ?? '', plot: null, has_thumb: 0 };
+    }
+    if (local) return null;
     if (!episodeId || !show?.episodes) return null;
     const index = show.episodes.findIndex((e) => e.id === episodeId);
     return index >= 0 ? (show.episodes.slice(index + 1).find((e) => e.file_id) ?? null) : null;
@@ -467,11 +536,22 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
    * la línea no da y reintenta trozo a trozo en vez de tumbar la película.
    */
   const adaptativo = prefs.playback.adaptativo ?? 'auto';
-  const usaHls = adaptativo === 'siempre' || (adaptativo === 'auto' && !enRedLocal());
+  /*
+   * En Safari (iPhone, iPad, Mac) va siempre por HLS nativo, también en casa: es lo único que le da 4K con HDR y Dolby, y la
+   * tubería no le sirve. La excepción es un fichero que ya puede abrir tal cual (MP4) sin tocarle el sonido.
+   */
+  const pistaDeFabrica = info ? (info.audio.find((a) => a.default) ?? info.audio[0])?.id : undefined;
+  const directoApple = info?.plan.mode === 'direct' && maxHeight <= 0 && audioDelayMs === 0 && !prefs.audio.normalize
+    && (prefs.audio.mode ?? 'normal') === 'normal' && (audioTrack === null || audioTrack === pistaDeFabrica);
+  const apple = !conMpv && !local && esApple();
+  const usaApple = apple && !directoApple;
+  const partido = adaptativo === 'siempre' || (adaptativo === 'auto' && !enRedLocal());
+  const usaHls = !apple && !local && partido && maxHeight !== ORIGINAL;
+  const calidades = opcionesDeCalidad(info, apple, partido);
 
   // Con HLS la lista cubre la película entera, así que saltar es instantáneo y
   // no hay que recargar la fuente como con la tubería transcodificada.
-  const isTimeshift = conMpv ? false : usaHls ? false : info ? info.plan.mode !== 'direct' : true;
+  const isTimeshift = conMpv || usaHls || apple || local ? false : info ? info.plan.mode !== 'direct' : true;
   const virtual = (isTimeshift ? offset : 0) + current;
   const virtualRef = useRef(0);
   virtualRef.current = virtual;
@@ -499,24 +579,36 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   useEffect(() => {
     if (!info) return;
     if (audioTrack === null) {
-      const savedId = info.savedAudio != null ? Number(info.savedAudio) : null;
+      const elegido = local ? pistasDe(local.g)?.audio : info.savedAudio;
+      const savedId = elegido != null ? Number(elegido) : null;
       const exists = savedId !== null && info.audio.some((a) => a.id === savedId);
       setAudioTrack(exists ? savedId! : (info.audio.find((a) => a.default)?.id ?? info.audio[0]?.id ?? 0));
     }
     if (!trackInitRef.current) {
       trackInitRef.current = true;
-      if (info.savedSubtitle && info.savedSubtitle !== 'off') {
-        const exists = info.subtitles.some((s) => s.id === info.savedSubtitle);
-        if (exists) setSubtitle(info.savedSubtitle);
+      const p = local ? pistasDe(local.g) : null;
+      const sub = p ? p.subtitulo : info.savedSubtitle;
+      if (sub && sub !== 'off') {
+        const exists = info.subtitles.some((s) => s.id === sub);
+        if (exists) setSubtitle(sub);
       }
     }
   }, [info, audioTrack]);
 
-  const src =
+  const src = local ? local.video :
     info && audioTrack !== null
-      ? usaHls
+      ? usaApple
+        ? appleUrl(fileId, {
+            audio: audioTrack,
+            normalize: prefs.audio.normalize,
+            audioMode: prefs.audio.mode,
+            audioDelayMs,
+            calidad: maxHeight === ORIGINAL ? 'original' : maxHeight > 0 ? String(maxHeight) : undefined,
+          })
+        : usaHls
         ? hlsUrl(fileId, {
             audio: audioTrack,
+            maxHeight: maxHeight > 0 ? maxHeight : undefined,
             downmix: prefs.audio.downmixStereo,
             normalize: prefs.audio.normalize,
             audioMode: prefs.audio.mode,
@@ -525,7 +617,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
         : streamUrl(fileId, {
           t: isTimeshift ? offset : 0,
           audio: audioTrack,
-          maxHeight: maxHeight || undefined,
+          maxHeight: maxHeight > 0 ? maxHeight : undefined,
           downmix: prefs.audio.downmixStereo,
           normalize: prefs.audio.normalize,
           audioMode: prefs.audio.mode,
@@ -561,6 +653,18 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       video.addEventListener('loadedmetadata', alCargar, { once: true });
     };
     const quitarInicio = () => { if (alCargar) video.removeEventListener('loadedmetadata', alCargar); };
+
+    if (usaApple) {
+      // El punto de partida va también en la lista: sin él, el servidor empezaría a preparar el principio para nada.
+      video.src = inicio > 1 ? `${src}&t=${inicio.toFixed(3)}` : src;
+      irAlInicio();
+      video.load();
+      video.play().catch(() => undefined);
+      return () => {
+        quitarInicio();
+        navigator.sendBeacon?.(`/api/play/${fileId}/hls/cerrar`);
+      };
+    }
 
     if (!usaHls) {
       video.src = src;
@@ -630,7 +734,80 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       // Libera la GPU en el servidor en cuanto se cierra el reproductor.
       navigator.sendBeacon?.(`/api/play/${fileId}/hls/cerrar`);
     };
-  }, [src, usaHls, fileId, conMpv]);
+  }, [src, usaHls, usaApple, fileId, conMpv]);
+
+  /*
+   * En una copia guardada todos los idiomas van dentro del mismo fichero y se cambia sin recargar. Solo lo sabe hacer Safari: los demás
+   * navegadores reproducen la primera pista y no hay manera de pedirles otra.
+   */
+  const [cambiaSonido, setCambiaSonido] = useState(false);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!local || !video || audioTrack === null) return;
+    const sonido = (video as HTMLVideoElement & { audioTracks?: PistasDeSonido }).audioTracks;
+    const poner = () => {
+      if (sonido && sonido.length > 1) {
+        setCambiaSonido(true);
+        if (sonido[audioTrack] && !sonido[audioTrack].enabled) sonido[audioTrack].enabled = true;
+        for (let i = 0; i < sonido.length; i++) if (i !== audioTrack && sonido[i]!.enabled) sonido[i]!.enabled = false;
+      }
+      // Los subtítulos los pinta el reproductor: si Safari enciende además los que van dentro, saldrían dobles.
+      for (const t of Array.from(video.textTracks)) if (t !== trackRef.current && t.mode !== 'disabled') t.mode = 'disabled';
+    };
+    poner();
+    video.addEventListener('loadedmetadata', poner);
+    sonido?.addEventListener('addtrack', poner);
+    video.textTracks.addEventListener('addtrack', poner);
+    return () => {
+      video.removeEventListener('loadedmetadata', poner);
+      sonido?.removeEventListener('addtrack', poner);
+      video.textTracks.removeEventListener('addtrack', poner);
+    };
+  }, [local, audioTrack]);
+
+  /*
+   * Safari no reintenta: ante un fallo suelta el vídeo y se queda en negro. Se recarga donde iba y, si el original no hay manera,
+   * se baja a 1080p diciéndolo.
+   */
+  const fallosApple = useRef({ src: '', n: 0, cuando: 0 });
+  const [avisoVideo, setAvisoVideo] = useState('');
+  useEffect(() => { setAvisoVideo(''); }, [fileId]);
+  const alFallarVideo = () => {
+    const video = videoRef.current;
+    if ((!apple && !local) || !video || !src || !video.error || video.error.code === 1) return;
+    const f = fallosApple.current;
+    // Un corte de red suelto de hace rato no cuenta: solo los seguidos.
+    const n = f.src === src && Date.now() - f.cuando < 60_000 ? f.n + 1 : 1;
+    fallosApple.current = { src, n, cuando: Date.now() };
+    const donde = video.currentTime || inicioRef.current;
+    if (n <= 2) {
+      window.setTimeout(() => {
+        if (videoRef.current !== video) return;
+        video.addEventListener('loadedmetadata', () => { if (donde > 1) video.currentTime = donde; }, { once: true });
+        video.load();
+        video.play().catch(() => undefined);
+      }, 800 * n);
+    } else if (maxHeight <= 0 && info?.calidades?.some((c) => c.nombre === '1080' || c.nombre === '720')) {
+      setAvisoVideo('El original no se puede ver en este aparato: se pasa a una calidad menor.');
+      window.setTimeout(() => setAvisoVideo(''), 6000);
+      setOffset(donde);
+      setMaxHeight(info.calidades.some((c) => c.nombre === '1080') ? 1080 : 720);
+    } else {
+      setBuffering(false);
+      setAvisoVideo(local ? 'Este navegador no puede abrir esta copia. Pide otra «para aparatos antiguos».' : 'No se puede reproducir este vídeo aquí.');
+    }
+  };
+
+  // AirPlay: el botón solo sale si Safari ve una tele a la que enviar.
+  const [hayAirplay, setHayAirplay] = useState(false);
+  useEffect(() => {
+    const video = videoRef.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null;
+    if (!apple || !video?.webkitShowPlaybackTargetPicker) return;
+    const alCambiar = (e: Event) => setHayAirplay((e as Event & { availability?: string }).availability === 'available');
+    video.addEventListener('webkitplaybacktargetavailabilitychanged', alCambiar);
+    return () => video.removeEventListener('webkitplaybacktargetavailabilitychanged', alCambiar);
+  }, [apple]);
+  const abrirAirplay = () => (videoRef.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null)?.webkitShowPlaybackTargetPicker?.();
 
   const seek = useCallback(
     (target: number) => {
@@ -658,6 +835,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     if (mpv) { void mpv.video('pausa', playingRef.current); return; }
     const video = videoRef.current;
     if (!video) return;
+    if (video.error) { const t = video.currentTime; video.addEventListener('loadedmetadata', () => { if (t > 1) video.currentTime = t; }, { once: true }); video.load(); }
     if (video.paused) video.play().catch(() => undefined);
     else video.pause();
   }, [mpv]);
@@ -690,7 +868,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     (nextMs: number) => {
       setSubDelayMs(nextMs);
       setSyncNote(nextMs === 0 ? '' : 'ajustado a mano');
-      if (subtitle) subtitleSync.setOffset(fileId, subtitle, nextMs).catch(() => undefined);
+      if (subtitle && !local) subtitleSync.setOffset(fileId, subtitle, nextMs).catch(() => undefined);
     },
     [fileId, subtitle],
   );
@@ -937,8 +1115,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     }
 
     let cancelled = false;
-    fetch(subtitleUrl(fileId, subtitle))
-      .then((r) => r.text())
+    (local ? textoDe(local.g.subs.find((s) => s.id === subtitle)?.nombre ?? '') : fetch(subtitleUrl(fileId, subtitle)).then((r) => r.text()))
       .then((text) => {
         if (cancelled) return;
         cuesRef.current = parseVtt(text);
@@ -967,6 +1144,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       setSubDelayMs(0);
       return;
     }
+    if (local) { setSubDelayMs(local.g.subs.find((s) => s.id === subtitle)?.desfaseMs ?? 0); return; }
     subtitleSync
       .state(fileId, subtitle)
       .then((s) => {
@@ -1047,6 +1225,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       }).catch(() => undefined);
     }
     if (mpv) { void abrirSiguienteMpvRef.current().then((ok) => { if (!ok) salir(); }); return; }
+    if (localSiguiente) { ver(localSiguiente); return; }
     navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true });
   };
 
@@ -1080,7 +1259,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   const accionesRef = useRef({ virtual, seek, paso: prefs.playback.seekStep, siguiente: () => undefined as void });
   accionesRef.current = {
     virtual, seek, paso: prefs.playback.seekStep,
-    siguiente: () => { if (nextEpisode?.file_id) navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true }); },
+    siguiente: () => { if (localSiguiente) ver(localSiguiente); else if (nextEpisode?.file_id) navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true }); },
   };
   const haySiguiente = Boolean(nextEpisode?.file_id);
   useEffect(() => {
@@ -1090,7 +1269,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     ms.metadata = new MediaMetadata({
       title: ep ? `T${ep.season}E${ep.episode} · ${ep.title ?? ''}`.trim() : info?.title ?? '',
       artist: ep ? ficha?.title ?? 'Media Watch' : ficha?.title && ficha.title !== info?.title ? ficha.title : 'Media Watch',
-      artwork: itemId ? [{ src: img.poster(itemId, 512), sizes: '512x768', type: 'image/webp' }] : [],
+      artwork: itemId && !local ? [{ src: img.poster(itemId, 512), sizes: '512x768', type: 'image/webp' }] : [],
     });
     const acciones: [MediaSessionAction, MediaSessionActionHandler | null][] = [
       ['play', () => void videoRef.current?.play().catch(() => undefined)],
@@ -1127,7 +1306,9 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
     if (mpv && audioTrack !== null) void mpv.video('audio', audioTrack);
   }, [mpv, audioTrack]);
 
-  const progressPct = duration ? (virtual / duration) * 100 : 0;
+  /** Dónde va el dedo (o el ratón) en la barra mientras se arrastra; el salto se hace al soltar. */
+  const [arrastre, setArrastre] = useState<number | null>(null);
+  const progressPct = duration ? ((arrastre ?? virtual) / duration) * 100 : 0;
 
   // The button only offers itself while you are actually inside the segment,
   // and stops a couple of seconds early so it never covers the first shot.
@@ -1176,9 +1357,18 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
   // Con metraje detrás de los créditos (escena post-créditos), el botón lleva a ella.
   const escenaFinal = activeSkip?.kind === 'credits' && duration - activeSkip.end_s > 20;
 
-  const scrub = (e: React.MouseEvent<HTMLDivElement>) => {
+  const enLaBarra = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    seek(((e.clientX - rect.left) / rect.width) * duration);
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    // La miniatura no se sale de la pantalla por los lados.
+    const medio = Math.min((trickplay?.tileWidth ?? 0) / 2, rect.width / 2);
+    return { time: (x / rect.width) * duration, x: Math.max(medio, Math.min(rect.width - medio, x)) };
+  };
+  const soltarBarra = (saltar: boolean) => {
+    if (arrastre !== null && saltar) seek(arrastre);
+    setArrastre(null);
+    setScrubbing(false);
+    setHover(null);
   };
 
   const handlePlayerTap = useCallback(
@@ -1220,6 +1410,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
       <style>{subtitleCss(prefs.subtitles)}</style>
       {/* La ventana del escritorio es transparente: el vídeo lo pinta mpv por detrás y esto va encima. */}
       {conMpv && <style>{'html,body,#root{background:transparent !important}'}</style>}
+      {avisoVideo && <div className="absolute left-1/2 top-16 z-30 w-max max-w-[88vw] -translate-x-1/2 rounded-lg bg-black/80 px-4 py-2 text-center text-sm text-amber-300">{avisoVideo}</div>}
       {aviso && <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-lg bg-black/80 px-4 py-2 text-sm text-amber-300">{aviso}</div>}
       {/* Si no se puede ni pedir la información (perfil sin permiso, tiempo de hoy agotado, fichero que ya no
           está, servidor caído), se dice por qué y se puede salir; antes se quedaba girando para siempre. */}
@@ -1244,6 +1435,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
           ref={videoRef}
           autoPlay
           playsInline
+          {...({ 'x-webkit-airplay': 'allow' } as object)}
           className="h-full w-full object-contain cursor-pointer"
           onClick={(e) => {
             e.stopPropagation();
@@ -1254,6 +1446,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
           onWaiting={() => setBuffering(true)}
           onPlaying={() => setBuffering(false)}
           onCanPlay={() => setBuffering(false)}
+          onError={alFallarVideo}
           onLoadedData={() => { videoDeEsteFicheroRef.current = true; }}
           onTimeUpdate={(e) => !scrubbing && setCurrent(e.currentTarget.currentTime)}
           onEnded={() => {
@@ -1268,7 +1461,11 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 subtitle: subtitleRef.current ?? 'off',
               }).catch(() => undefined);
             }
-            if (prefs.playback.autoPlayNext && nextEpisode?.file_id) {
+            // Lo que se guarda al desmontar quitaría la marca de vista.
+            if (local) marcadoVistoRef.current = true;
+            if (prefs.playback.autoPlayNext && localSiguiente) {
+              ver(localSiguiente);
+            } else if (prefs.playback.autoPlayNext && nextEpisode?.file_id) {
               navigate(`/ver/${nextEpisode.file_id}?item=${itemId}&ep=${nextEpisode.id}&t=0`, { replace: true });
             } else if (saga) {
               marcadoVistoRef.current = true;
@@ -1438,7 +1635,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.45 }}
-            className="fixed top-6 left-6 z-40 pointer-events-none flex items-center gap-3.5 rounded-xl bg-ink-950/80 px-4 py-2.5 backdrop-blur-md border border-white/20 shadow-2xl"
+            className="fixed top-24 left-5 z-40 md:top-6 md:left-6 pointer-events-none flex items-center gap-3.5 rounded-xl bg-ink-950/80 px-4 py-2.5 backdrop-blur-md border border-white/20 shadow-2xl"
           >
             {(() => {
               const { badge, motivos } = generarAvisoEdadWeb(ficha.mpaa, ficha.genres);
@@ -1485,7 +1682,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 {info && (
                   <div className="mt-0.5 text-[11px] text-mist-400 flex flex-wrap items-center gap-x-2">
                     <span>
-                      {info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
+                      {local ? 'Guardada en este dispositivo' : usaApple ? (info.calidades?.[0]?.nombre === 'original' && maxHeight <= 0 ? 'Original' : 'Convertido') : info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
                       {info.video ? ` · ${info.video.width}×${info.video.height} ${info.video.codec.toUpperCase()}` : ''}
                     </span>
                     {finishTime && (
@@ -1527,19 +1724,28 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
               {ficha?.has_discart === 1 && !buffering && (
                 <img src={img.discart(itemId, 600)} alt="" className="pointer-events-none mb-3 w-28 md:w-40 drop-shadow-[0_18px_30px_rgba(0,0,0,0.6)]" />
               )}
+              <div className="flex justify-between font-mono text-[12.5px] text-mist-200 tabular-nums md:hidden">
+                <span>{clock(arrastre ?? virtual)}</span>
+                <span className="text-mist-400">{clock(duration)}</span>
+              </div>
               <div
-                onClick={scrub}
-                onMouseDown={() => setScrubbing(true)}
-                onMouseUp={() => setScrubbing(false)}
-                onTouchStart={() => setScrubbing(true)}
-                onTouchEnd={() => setScrubbing(false)}
-                onMouseMove={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-                  setHover({ time: (x / rect.width) * duration, x });
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const p = enLaBarra(e);
+                  setScrubbing(true);
+                  setArrastre(p.time);
+                  setHover(p);
                 }}
-                onMouseLeave={() => setHover(null)}
-                className="group/bar relative mb-3 cursor-pointer py-3 touch-none select-none"
+                onPointerMove={(e) => {
+                  const p = enLaBarra(e);
+                  if (arrastre !== null) { setArrastre(p.time); showControls(); }
+                  if (arrastre !== null || e.pointerType === 'mouse') setHover(p);
+                }}
+                onPointerUp={() => soltarBarra(true)}
+                onPointerCancel={() => soltarBarra(false)}
+                onPointerLeave={() => { if (arrastre === null) setHover(null); }}
+                className="group/bar relative mb-1 cursor-pointer py-4 touch-none md:mb-3 md:py-3 select-none"
               >
                 {hover && trickplay && trickplay.times.length > 0 && (
                   <ScrubPreview trickplay={trickplay} fileId={fileId} time={hover.time} x={hover.x} />
@@ -1568,8 +1774,10 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 sm:gap-3">
-                <button onClick={togglePlay} className="grid h-11 w-11 place-items-center rounded-full bg-white/95 text-ink-950 transition-transform hover:scale-110 active:scale-95">
+              {/* En vertical no caben en una fila: transporte e iconos arriba, los menús debajo. */}
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-1 md:flex-nowrap md:gap-x-2">
+                <div className="flex items-center md:gap-1.5">
+                <button onClick={togglePlay} className="mr-1 grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/95 text-ink-950 transition-transform hover:scale-110 active:scale-95">
                   {playing ? (
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5h3.5v15H7v-15Zm6.5 0H17v15h-3.5v-15Z" /></svg>
                   ) : (
@@ -1577,10 +1785,10 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                   )}
                 </button>
 
-                <button onClick={() => seek(virtual - 10)} className="text-mist-200 transition-transform hover:scale-110 hover:text-white">
+                <button onClick={() => seek(virtual - 10)} title="Retroceder 10 s" className="grid h-11 w-10 shrink-0 place-items-center text-mist-200 transition-transform hover:scale-110 hover:text-white">
                   <Icon path="M11 8 6 12l5 4M18 8l-5 4 5 4" size={20} />
                 </button>
-                <button onClick={() => seek(virtual + 30)} className="text-mist-200 transition-transform hover:scale-110 hover:text-white" title="Avanzar 30 s">
+                <button onClick={() => seek(virtual + 30)} className="grid h-11 w-10 shrink-0 place-items-center text-mist-200 transition-transform hover:scale-110 hover:text-white" title="Avanzar 30 s">
                   <Icon path="M13 8l5 4-5 4M6 8l5 4-5 4" size={20} />
                 </button>
 
@@ -1589,7 +1797,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                     onClick={irAlSiguiente}
                     title={`Siguiente episodio: ${nextEpisode.title ? nextEpisode.title : `T${nextEpisode.season} E${nextEpisode.episode}`}`}
                     aria-label="Siguiente episodio"
-                    className="flex items-center gap-1.5 text-mist-200 transition-transform hover:scale-110 hover:text-white"
+                    className="flex h-11 min-w-10 items-center justify-center gap-1.5 text-mist-200 transition-transform hover:scale-110 hover:text-white"
                   >
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
@@ -1601,7 +1809,7 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 )}
 
                 <div className="group/vol flex items-center gap-1.5 shrink-0">
-                  <button onClick={() => setMuted((m) => !m)} className="text-mist-200 hover:text-white p-1">
+                  <button onClick={() => setMuted((m) => !m)} title="Silenciar" className="grid h-11 w-10 place-items-center text-mist-200 hover:text-white">
                     <Icon path={muted || volume === 0 ? 'M11 5 6 9H3v6h3l5 4V5ZM17 9l4 6M21 9l-4 6' : 'M11 5 6 9H3v6h3l5 4V5ZM16 8.5a5 5 0 0 1 0 7'} size={19} />
                   </button>
                   <input
@@ -1618,32 +1826,33 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                   />
                 </div>
 
-                <div className="ml-1 shrink-0 font-mono text-[12px] sm:text-[12.5px] text-mist-300 tabular-nums flex items-center gap-2">
-                  <span>{clock(virtual)} <span className="text-mist-600">/ {clock(duration)}</span></span>
+                <div className="ml-1 hidden shrink-0 items-center gap-2 font-mono text-[12.5px] text-mist-300 tabular-nums md:flex">
+                  <span>{clock(arrastre ?? virtual)} <span className="text-mist-600">/ {clock(duration)}</span></span>
                   {finishTime && (
-                    <span className="hidden sm:inline-flex items-center rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-sans text-mist-200">
+                    <span className="hidden lg:inline-flex items-center rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-sans text-mist-200">
                       Termina {finishTime}
                     </span>
                   )}
                 </div>
 
-                <div className="flex-1" />
+                </div>
 
+                <div className="order-last flex basis-full items-center justify-between md:order-none md:ml-auto md:basis-auto md:justify-end">
                 <div className="relative">
                   <button
                     onClick={() => setMenu(menu === 'audio' ? null : 'audio')}
-                    className={`rounded-lg px-2.5 py-1.5 text-[12px] transition-colors hover:bg-white/10 ${menu === 'audio' ? 'bg-white/10' : ''}`}
+                    className={`min-h-11 whitespace-nowrap rounded-lg px-2 text-[13px] md:px-2.5 md:text-[12px] transition-colors hover:bg-white/10 ${menu === 'audio' ? 'bg-white/10' : ''}`}
                   >
                     Audio
                   </button>
                   <Menu open={menu === 'audio'} onClose={() => setMenu(null)} title="Pista de audio">
-                    {info?.audio.map((track) => (
+                    {(local && !cambiaSonido ? info?.audio.slice(0, 1) : info?.audio)?.map((track) => (
                       <MenuItem
                         key={track.id}
                         active={audioTrack === track.id}
                         onClick={() => {
-                          setOffset(virtual);
-                          setCurrent(0);
+                          // En una copia guardada no se recarga nada: el tiempo no vuelve a cero.
+                          if (!local) { setOffset(virtual); setCurrent(0); }
                           setAudioTrack(track.id);
                           setMenu(null);
                         }}
@@ -1652,6 +1861,12 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                       </MenuItem>
                     ))}
 
+                    {local && !cambiaSonido && local.g.info.audio.length > 1 && (
+                      <p className="px-3 py-2 text-[12px] leading-relaxed text-mist-400">La copia lleva {local.g.info.audio.length} idiomas, pero este navegador solo deja oír el primero. En Safari se puede cambiar.</p>
+                    )}
+
+                    {/* Lo de aquí abajo lo hace el servidor al convertir: con una copia guardada no existe. */}
+                    {!local && <>
                     <div className="mt-2 border-t border-white/8 pt-2">
                       <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-mist-500 uppercase">Modo de escucha</div>
                       {(['normal', 'night', 'dialogue'] as const).map((m) => (
@@ -1701,13 +1916,14 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                         </button>
                       )}
                     </div>
+                    </>}
                   </Menu>
                 </div>
 
                 <div className="relative">
                   <button
                     onClick={() => setMenu(menu === 'subs' ? null : 'subs')}
-                    className={`rounded-lg px-2.5 py-1.5 text-[12px] transition-colors hover:bg-white/10 ${subtitle ? 'text-accent' : ''} ${menu === 'subs' ? 'bg-white/10' : ''}`}
+                    className={`min-h-11 whitespace-nowrap rounded-lg px-2 text-[13px] md:px-2.5 md:text-[12px] transition-colors hover:bg-white/10 ${subtitle ? 'text-accent' : ''} ${menu === 'subs' ? 'bg-white/10' : ''}`}
                   >
                     Subtítulos
                   </button>
@@ -1780,16 +1996,16 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 </div>
 
                 {/* Con mpv el fichero va en crudo: elegir calidad no haría nada, así que no se enseña. */}
-                {!conMpv && (
+                {!conMpv && !local && (
                 <div className="relative">
                   <button
                     onClick={() => setMenu(menu === 'quality' ? null : 'quality')}
-                    className={`rounded-lg px-2.5 py-1.5 text-[12px] transition-colors hover:bg-white/10 ${menu === 'quality' ? 'bg-white/10' : ''}`}
+                    className={`min-h-11 whitespace-nowrap rounded-lg px-2 text-[13px] md:px-2.5 md:text-[12px] transition-colors hover:bg-white/10 ${menu === 'quality' ? 'bg-white/10' : ''}`}
                   >
                     Calidad
                   </button>
                   <Menu open={menu === 'quality'} onClose={() => setMenu(null)} title="Calidad">
-                    {QUALITIES.map((q) => (
+                    {calidades.map((q) => (
                       <MenuItem
                         key={q.value}
                         active={maxHeight === q.value}
@@ -1810,19 +2026,19 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 {info?.chapters && info.chapters.length > 1 && (
                   <button
                     onClick={() => setMenu(menu === 'chapters' ? null : 'chapters')}
-                    className={`rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                    className={`min-h-11 whitespace-nowrap rounded-lg px-2 text-[13px] md:px-2.5 md:text-[12px] font-medium transition-colors ${
                       menu === 'chapters' ? 'bg-white/20 text-white ring-1 ring-white/30' : 'text-mist-200 hover:bg-white/10 hover:text-white'
                     }`}
                     title="Ver capítulos visuales (tecla c)"
                   >
-                    Capítulos ({info.chapters.length})
+                    Capítulos<span className="hidden xl:inline"> ({info.chapters.length})</span>
                   </button>
                 )}
 
                 <div className="relative">
                   <button
                     onClick={() => setMenu(menu === 'info' ? null : 'info')}
-                    className={`rounded-lg px-2.5 py-1.5 text-[12px] transition-colors hover:bg-white/10 ${menu === 'info' ? 'bg-white/10' : ''}`}
+                    className={`min-h-11 whitespace-nowrap rounded-lg px-2 text-[13px] md:px-2.5 md:text-[12px] transition-colors hover:bg-white/10 ${menu === 'info' ? 'bg-white/10' : ''}`}
                     title="Información técnica"
                   >
                     Info
@@ -1833,16 +2049,24 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                       {info?.bitrate ? <div className="flex justify-between text-mist-400"><span>Bitrate</span><span className="text-white">{Math.round(info.bitrate / 1000000)} Mb/s</span></div> : null}
                       {info?.video ? <div className="flex justify-between text-mist-400"><span>Vídeo</span><span className="text-white">{info.video.codec.toUpperCase()} · {info.video.width}×{info.video.height} {info.video.hdr || ''}</span></div> : null}
                       {info?.size ? <div className="flex justify-between text-mist-400"><span>Tamaño</span><span className="text-white">{(info.size / (1024**3)).toFixed(2)} GB</span></div> : null}
-                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
+                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaApple ? (maxHeight === ORIGINAL ? 'Original (HLS)' : maxHeight > 0 ? `HLS ${maxHeight}p` : 'HLS automático') : usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
                     </div>
                   </Menu>
                 </div>
 
+                </div>
+
+                <div className="ml-auto flex items-center md:ml-0">
+                {hayAirplay && (
+                  <button onClick={abrirAirplay} title="Enviar a una tele (AirPlay)" className="grid h-11 w-10 shrink-0 place-items-center text-mist-200 transition-transform hover:scale-110 hover:text-white">
+                    <Icon path="M5 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-1M12 15l5 6H7l5-6Z" size={19} />
+                  </button>
+                )}
                 {hayPip && (
                   <button
                     onClick={togglePip}
                     title="Imagen sobre imagen (P)"
-                    className="text-mist-200 transition-transform hover:scale-110 hover:text-white"
+                    className="grid h-11 w-10 shrink-0 place-items-center text-mist-200 transition-transform hover:scale-110 hover:text-white"
                   >
                     <Icon path="M3 6h18v12H3zM12 12h7v4h-7z" size={19} />
                   </button>
@@ -1850,13 +2074,14 @@ function PlayerWeb({ aviso, conMpv = false }: { aviso: string | null; conMpv?: b
                 <button
                   onClick={toggleFullscreen}
                   title={isFullscreen ? 'Salir de pantalla completa (F)' : 'Pantalla completa (F)'}
-                  className="text-mist-200 transition-transform hover:scale-110 hover:text-white"
+                  className="grid h-11 w-10 shrink-0 place-items-center text-mist-200 transition-transform hover:scale-110 hover:text-white"
                 >
                   <Icon
                     path={isFullscreen ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}
                     size={19}
                   />
                 </button>
+                </div>
               </div>
             </div>
           </motion.div>

@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode, lazy, Suspense, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Route, Routes, useLocation } from 'react-router-dom';
@@ -6,7 +6,11 @@ import { MobileDrawer, Sidebar, TopBar, useSidebar } from './components/Sidebar.
 import Home from './pages/Home.tsx';
 import Library from './pages/Library.tsx';
 import Login from './pages/Login.tsx';
+// Con el arranque: sin red no se podría traer, y es quien enseña las copias guardadas.
+import Player from './pages/Player.tsx';
 import { api } from './lib/api.ts';
+import Guardadas from './components/Guardadas.tsx';
+import { cargar, recordarPerfil, sincronizar, useOffline } from './lib/offline.ts';
 import PedirPin from './components/PedirPin.tsx';
 import { EN_MWSCRAPER } from './lib/mwscraper.ts';
 import { usePreferences, useReducirMovimiento } from './lib/preferences.tsx';
@@ -17,7 +21,6 @@ import { usePreferences, useReducirMovimiento } from './lib/preferences.tsx';
  * particular drag in the metadata and analysis panels nobody needs to browse.
  */
 const Detail = lazy(() => import('./pages/Detail.tsx'));
-const Player = lazy(() => import('./pages/Player.tsx'));
 const Search = lazy(() => import('./pages/Search.tsx'));
 const Person = lazy(() => import('./pages/Person.tsx'));
 const Favorites = lazy(() => import('./pages/Favorites.tsx'));
@@ -71,18 +74,55 @@ export default function App() {
   const location = useLocation();
   const { collapsed, toggle, width } = useSidebar();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { data: user, isLoading, isError, error, refetch } = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false });
+  const { data: user, isLoading, isError, error, refetch } = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, networkMode: 'always' });
   const { prefs } = usePreferences();
   useReducirMovimiento(prefs.interface.reduceMotion);
+
+  const { guardadas } = useOffline();
+  // Solo un 401 es «no hay sesión». Con el servidor reiniciándose o sin red, enseñar el inicio de sesión hacía creer que
+  // se había perdido la sesión; se dice qué pasa y se puede reintentar.
+  const status = (error as { status?: number } | null)?.status;
+  const sinServidor = isError && status !== 401;
+  useEffect(() => {
+    if (user) { recordarPerfil(user.id); void sincronizar(); }
+    else if (status === 401) recordarPerfil(null);
+    else if (sinServidor) void cargar();
+  }, [user?.id, status, sinServidor]);
+  // Al volver la red se entra solo, salvo que se esté viendo una guardada: no se le corta. Se recarga entera, y solo si el servidor
+  // contesta: la página salió de la caché y puede ser de una versión anterior, a la que ya le faltan trozos.
+  const [probando, setProbando] = useState<'no' | 'si' | 'sigue'>('no');
+  const reconectar = () => {
+    setProbando('si');
+    api.me().then(() => window.location.reload(), (e: { status?: number }) => { if (e.status === 401) window.location.reload(); else setProbando('sigue'); });
+  };
+  useEffect(() => {
+    if (!sinServidor) return;
+    const volver = () => { if (!document.querySelector('video')) reconectar(); };
+    window.addEventListener('online', volver);
+    return () => window.removeEventListener('online', volver);
+  }, [sinServidor]);
 
   if (isLoading) {
     return <div className="grid min-h-screen place-items-center bg-ink-950 text-mist-600">Media Watch</div>;
   }
 
-  // Solo un 401 es «no hay sesión». Con el servidor reiniciándose o sin red, enseñar el inicio de sesión hacía creer que
-  // se había perdido la sesión; se dice qué pasa y se puede reintentar.
-  const status = (error as { status?: number } | null)?.status;
-  if (isError && status !== 401) {
+  if (sinServidor && guardadas.length > 0) {
+    return (
+      <div className="min-h-dvh bg-ink-950 px-4 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] sm:px-8">
+        <div className="mx-auto max-w-[900px]">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-2xl font-bold tracking-tight">Sin conexión</h1>
+              <p className="text-[13px] text-mist-500">{probando === 'sigue' ? 'El servidor sigue sin contestar.' : 'Puedes ver lo que guardaste. Lo que veas se apuntará al volver.'}</p>
+            </div>
+            <button onClick={reconectar} disabled={probando === 'si'} className="min-h-11 shrink-0 rounded-full bg-white/10 px-4 text-[13px] disabled:opacity-50">{probando === 'si' ? 'Probando…' : 'Reintentar'}</button>
+          </div>
+          <Guardadas />
+        </div>
+      </div>
+    );
+  }
+  if (sinServidor) {
     return (
       <div className="grid min-h-screen place-items-center bg-ink-950 px-6 text-center">
         <div>

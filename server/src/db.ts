@@ -526,6 +526,8 @@ anadirColumna('users', 'limite_diario_min', 'INTEGER');
 // Hasta cuándo ha visto el perfil las novedades (hora local, como items.added_at). Ver routes/novedades.ts.
 anadirColumna('users', 'novedades_vistas', 'TEXT');
 anadirColumna('descargas', 'codec', "TEXT NOT NULL DEFAULT 'h265'");
+// Idioma, subtítulos y HDR elegidos (JSON); NULL en las copias de siempre.
+anadirColumna('descargas', 'opciones', 'TEXT');
 // Series muy largas (Los Simpson) donde no interesa elegir temporada antes de
 // ver los episodios: la ficha los enseña ya, todos seguidos. Ver EpisodeList.
 anadirColumna('items', 'sin_temporadas', 'INTEGER NOT NULL DEFAULT 0');

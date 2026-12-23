@@ -136,7 +136,7 @@ export function ChapterTray({
               trickplay.rows,
             );
             bgStyle = {
-              backgroundImage: `url(${trickplaySheet(fileId, coord.sheet)})`,
+              backgroundImage: `url(${trickplay?.hojas?.[coord.sheet] ?? trickplaySheet(fileId, coord.sheet)})`,
               backgroundSize: `${trickplay.columns * 100}% ${trickplay.rows * 100}%`,
               backgroundPosition: `${coord.percentX}% ${coord.percentY}%`,
             };

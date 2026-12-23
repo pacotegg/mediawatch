@@ -5,10 +5,12 @@
  * de 10 bits y muestras de 8 bits, error -17 al montar los filtros; 14/12/2026). Por D3D11VA y pasando los fotogramas a
  * QSV con `hwmap` salen todos, también saltando a mitad, a 4K, escalado y con tonemap. `-extra_hw_frames 16` no es
  * opcional: sin él los Simpsons (AV1 1080p) dieron 229 fotogramas de 360 («get_buffer() failed»); con él, 360.
+ * `exacta`: al saltar a mitad, hevc_qsv pone a cada imagen la hora de unas cuantas antes (3-4 fotogramas, 125 ms tarde respecto al
+ * sonido; medido el 23/12/2026 contra la CPU). Por D3D11VA sale clavada y va casi igual de rápido (19x contra 22x).
  * El resto de códecs sigue como siempre (`-hwaccel qsv`), que está medido y va más rápido.
  */
-export function entradaQsv(codec: string | undefined): { antes: string[]; filtro: string } {
-  if (codec === 'av1') {
+export function entradaQsv(codec: string | undefined, exacta = false): { antes: string[]; filtro: string } {
+  if (codec === 'av1' || exacta) {
     return {
       antes: [
         '-init_hw_device', 'd3d11va=d3:0',

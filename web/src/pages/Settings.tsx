@@ -31,12 +31,12 @@ function PlaybackTab() {
   const p = prefs.playback;
   return (
     <Panel title="Reproducción" subtitle="Cómo empieza y se comporta el vídeo en este perfil.">
-      <Field label="Calidad máxima" hint="Original reproduce sin recodificar cuando el dispositivo puede. Bajarla obliga a transcodificar, útil en móviles o wifi flojo.">
+      <Field label="Calidad máxima" hint="La mejor posible es el original cuando el dispositivo y la conexión pueden. Bajarla obliga a transcodificar, útil en móviles o wifi flojo.">
         <Select
           value={p.maxHeight}
           onChange={(maxHeight) => update('playback', { maxHeight })}
           options={[
-            { value: 0, label: 'Original' },
+            { value: 0, label: 'La mejor posible' },
             { value: 1080, label: '1080p' },
             { value: 720, label: '720p' },
             { value: 480, label: '480p' },

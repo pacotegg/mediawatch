@@ -11,26 +11,14 @@ import EditorDatos from '../components/EditorDatos.tsx';
 import Extras from '../components/Extras.tsx';
 import Trailer from '../components/Trailer.tsx';
 import Row from '../components/Row.tsx';
-import { api, img, type Episode, type ItemDetail, type PerfilDescarga, type CodecDescarga } from '../lib/api.ts';
+import { api, img, type Episode, type ItemDetail } from '../lib/api.ts';
 import { aspectRatioLabel, audioLabelsUnicas, certification, clock, codecLabel, fileSize, languageName, premiosEnEspanol, resolutionLabel, runtime } from '../lib/format.ts';
 import { usePreferences } from '../lib/preferences.tsx';
 import { tintFrom } from '../lib/tint.ts';
+import MenuDescarga from '../components/MenuDescarga.tsx';
 import Estuche3D from '../components/Estuche3D.tsx';
 import ModalColeccionista from '../components/ModalColeccionista.tsx';
 import { volver } from '../lib/volver.ts';
-
-function opcionesDescarga(duracionSegundos?: number | null, bytesOriginal?: number | null, codec: CodecDescarga = 'h265'): [PerfilDescarga, string, string][] {
-  const d = duracionSegundos && duracionSegundos > 0 ? duracionSegundos : 5400;
-  const factor = codec === 'h264' ? 1.8 : 1;
-  const fmt = (kbps: number) => fileSize(Math.round(((kbps * factor * 1000) / 8) * d));
-  return [
-    ['baja', '360p (Muy ligera)', `Aprox. ${fmt(400)}`],
-    ['movil', '480p (Móvil)', `Aprox. ${fmt(750)}`],
-    ['tablet', '720p (HD)', `Aprox. ${fmt(1500)}`],
-    ['fhd', '1080p (Full HD)', `Aprox. ${fmt(3000)}`],
-    ['original', 'Original', bytesOriginal ? `${fileSize(bytesOriginal)} (sin recodificar)` : 'Archivo original intacto'],
-  ];
-}
 
 function MetadataFixer({
   itemId,
@@ -164,14 +152,10 @@ function EpisodeList({
   item,
   seasons,
   onDescargar,
-  codec,
-  onToggleCodec,
 }: {
   item: ItemDetail;
   seasons: Map<number, Episode[]>;
-  onDescargar: (fileId: number, perfil: PerfilDescarga, codec: CodecDescarga) => void;
-  codec: CodecDescarga;
-  onToggleCodec: () => void;
+  onDescargar: (fileId: number, titulo: string) => void;
 }) {
   const navigate = useNavigate();
   const numbers = [...seasons.keys()].sort((a, b) => a - b);
@@ -179,7 +163,6 @@ function EpisodeList({
   const flat = Boolean(item.sin_temporadas);
   // La temporada por defecto es la primera de verdad (la 1); los especiales (0) son una pestaña más, destacada, que se abre solo si no hay otra.
   const [season, setSeason] = useState(() => item.nextUp?.season ?? numbers.find((n) => n > 0) ?? numbers[0] ?? 1);
-  const [downloadEpId, setDownloadEpId] = useState<number | null>(null);
   const episodes = flat ? numbers.flatMap((n) => seasons.get(n) ?? []) : seasons.get(season) ?? [];
   const progressFor = (id: number) => item.progress.find((p) => p.episode_id === id);
 
@@ -230,7 +213,7 @@ function EpisodeList({
                 onClick={() => navigate(`/ver/${ep.file_id}?item=${item.id}&ep=${ep.id}&t=${progress?.watched ? 0 : Math.floor(progress?.position ?? 0)}`)}
                 className="flex flex-1 items-center gap-4 text-left disabled:opacity-40 min-w-0"
               >
-                <div className="relative aspect-16/9 w-40 shrink-0 overflow-hidden rounded-lg bg-ink-800 ring-1 ring-white/8">
+                <div className="relative aspect-16/9 w-28 shrink-0 sm:w-40 overflow-hidden rounded-lg bg-ink-800 ring-1 ring-white/8">
                   {ep.has_thumb ? (
                     <img src={img.episode(ep.id, 320)} alt="" loading="lazy" className="h-full w-full object-cover" />
                   ) : (
@@ -269,43 +252,15 @@ function EpisodeList({
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      setDownloadEpId((prev) => (prev === ep.id ? null : ep.id));
+                      onDescargar(ep.file_id!, `${item.title} T${ep.season}E${String(ep.episode).padStart(2, '0')}`);
                     }}
                     title="Descargar episodio"
-                    className="glass grid h-9 w-9 place-items-center rounded-full opacity-70 transition-all hover:scale-110 hover:opacity-100 active:scale-95"
+                    className="glass grid h-11 w-11 place-items-center rounded-full opacity-70 transition-all hover:scale-110 hover:opacity-100 active:scale-95"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
                     </svg>
                   </button>
-
-                  {downloadEpId === ep.id && (
-                    <div className="glass-strong absolute right-0 top-11 z-50 w-64 rounded-xl p-1.5 shadow-[var(--shadow-3)]">
-                      <div className="mb-1 flex items-center justify-between px-3 py-1.5">
-                        <span className="text-[11.5px] text-mist-500">Codec</span>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); onToggleCodec(); }}
-                          className="rounded-md border border-white/10 px-2 py-0.5 text-[11.5px] transition-colors hover:bg-white/10"
-                        >
-                          {codec === 'h265' ? 'H.265 (menor tamaño)' : 'H.264 (más rápido)'}
-                        </button>
-                      </div>
-                      {opcionesDescarga(ep.duration ?? (ep.runtime ? ep.runtime * 60 : null), null, codec).map(([valor, titulo, pie]) => (
-                        <button
-                          key={valor}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDownloadEpId(null);
-                            onDescargar(ep.file_id!, valor, codec);
-                          }}
-                          className="block w-full rounded-lg px-3 py-2 text-left text-[13px] hover:bg-white/10"
-                        >
-                          {titulo}
-                          <span className="block text-[11.5px] text-mist-600">{pie}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
               )}
             </motion.div>
@@ -326,9 +281,7 @@ export default function Detail() {
   const [modalEdicion, setModalEdicion] = useState<'datos' | 'arte' | 'metadatos' | null>(null);
   const [plotAbierta, setPlotAbierta] = useState(false);
   const [numerando, setNumerando] = useState(false);
-  const [descargando, setDescargando] = useState(false);
-  const [avisoDescarga, setAvisoDescarga] = useState<string | null>(null);
-  const [codecDescarga, setCodecDescarga] = useState<CodecDescarga>('h265');
+  const [descargando, setDescargando] = useState<{ fileId: number; titulo: string } | null>(null);
   const [dialogoBorrar, setDialogoBorrar] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [temaSonando, setTemaSonando] = useState(false);
@@ -520,18 +473,6 @@ export default function Detail() {
     ...audioLabelsUnicas(movieFile?.audio),
   ].filter(Boolean) as string[];
 
-  // Descargar prepara una copia en el servidor; el fichero se recoge después
-  // desde la página de descargas, para no dejar la pestaña colgada esperando.
-  const pedirDescarga = async (fileId: number, perfil: PerfilDescarga, codec: CodecDescarga = 'h265') => {
-    setDescargando(false);
-    try {
-      const d = await api.descargaPedir(fileId, perfil, codec);
-      setAvisoDescarga(d.estado === 'lista' ? 'Lista para descargar' : 'Preparando la copia…');
-    } catch (err) {
-      setAvisoDescarga((err as Error).message);
-    }
-  };
-
   const directores = item.cast
     .filter((c) => c.role === 'director')
     .slice(0, 2);
@@ -551,6 +492,7 @@ export default function Detail() {
           />
         )}
       </AnimatePresence>
+      {descargando && <MenuDescarga {...descargando} alCerrar={() => setDescargando(null)} />}
       <AnimatePresence>{numerando && <NumeracionFixer showId={itemId} onClose={() => setNumerando(false)} />}</AnimatePresence>
       <AnimatePresence>
         {mostrarColeccionista && item && (
@@ -851,7 +793,7 @@ export default function Detail() {
               {item.kind === 'movie' && movieFile && (
                 <div className="relative">
                   <button
-                    onClick={() => setDescargando((v) => !v)}
+                    onClick={() => setDescargando({ fileId: movieFile.id, titulo: item.title })}
                     title="Descargar para ver sin conexión"
                     className="glass flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm transition-transform duration-200 hover:scale-105 active:scale-95"
                   >
@@ -860,36 +802,7 @@ export default function Detail() {
                     </svg>
                     <span>Descargar</span>
                   </button>
-                  {descargando && (
-                    <div className="glass-strong absolute bottom-12 left-0 z-50 w-64 rounded-xl p-1.5 shadow-[var(--shadow-3)]">
-                      <div className="mb-1 flex items-center justify-between px-3 py-1.5">
-                        <span className="text-[11.5px] text-mist-500">Codec</span>
-                        <button
-                          onClick={() => setCodecDescarga((c) => (c === 'h265' ? 'h264' : 'h265'))}
-                          className="rounded-md border border-white/10 px-2 py-0.5 text-[11.5px] transition-colors hover:bg-white/10"
-                        >
-                          {codecDescarga === 'h265' ? 'H.265 (menor tamaño)' : 'H.264 (más rápido)'}
-                        </button>
-                      </div>
-                      {opcionesDescarga(movieFile.duration, movieFile.size, codecDescarga).map(([valor, titulo, pie]) => (
-                        <button
-                          key={valor}
-                          onClick={() => pedirDescarga(movieFile.id, valor, codecDescarga)}
-                          className="block w-full rounded-lg px-3 py-2 text-left text-[13px] hover:bg-white/10"
-                        >
-                          {titulo}
-                          <span className="block text-[11.5px] text-mist-600">{pie}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
-              )}
-
-              {avisoDescarga && (
-                <Link to="/descargas" className="text-[12.5px] text-accent underline-offset-2 hover:underline">
-                  {avisoDescarga} · ver descargas
-                </Link>
               )}
 
               {me?.is_admin === 1 && item.kind === 'show' && (
@@ -1031,12 +944,12 @@ export default function Detail() {
             </div>
           )}
 
-          {item.kind === 'show' && seasons.size > 0 && <EpisodeList item={item} seasons={seasons} onDescargar={pedirDescarga} codec={codecDescarga} onToggleCodec={() => setCodecDescarga((c) => (c === 'h265' ? 'h264' : 'h265'))} />}
+          {item.kind === 'show' && seasons.size > 0 && <EpisodeList item={item} seasons={seasons} onDescargar={(fileId, titulo) => setDescargando({ fileId, titulo })} />}
 
           {movieFile && (
             <div className="glass mt-12 rounded-[var(--radius-panel)] p-5">
               <h3 className="mb-3 text-[13px] font-semibold tracking-wide text-mist-300 uppercase">Fichero</h3>
-              <div className="grid gap-x-8 gap-y-2 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-x-8 gap-y-2 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <div className="text-mist-600">Nombre</div>
                   <div className="truncate text-mist-300" title={movieFile.name}>{movieFile.name}</div>

@@ -2,14 +2,16 @@
  * Descargas para ver sin conexión.
  *
  * El servidor prepara una copia ligera y aquí solo se ve el estado y el enlace.
- * La descarga en sí la hace el navegador con su propio gestor: en el móvil eso
- * es lo que permite dejarla en segundo plano y reanudarla si se va la wifi.
+ * Hay dos formas de llevársela: guardada dentro de la web, para verla aquí mismo
+ * sin red, o como fichero con el gestor del navegador, que sigue en segundo plano.
  */
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
+import Guardadas from '../components/Guardadas.tsx';
 import { api } from '../lib/api.ts';
+import { guardar, ponerAlDia, sePuedeGuardar, useOffline } from '../lib/offline.ts';
 
 function tamano(bytes: number | null) {
   if (!bytes) return '';
@@ -22,6 +24,8 @@ const ETIQUETA_PERFIL: Record<string, string> = {
   movil: 'Móvil · 480p',
   tablet: 'HD · 720p',
   fhd: 'Full HD · 1080p',
+  uhd: '4K ligera',
+  apple: 'Original en MP4',
   original: 'Fichero original',
 };
 
@@ -39,12 +43,12 @@ export default function Descargas() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['descargas'] }),
   });
 
+  const { guardadas, listo, preparando } = useOffline();
+  useEffect(() => { if (listo && data) ponerAlDia(data.descargas); }, [listo, data]);
+
   useEffect(() => {
     document.title = 'Descargas · Media Watch';
   }, []);
-
-  if (isLoading) return <div className="p-8 text-[13px] text-mist-500">Cargando…</div>;
-  if (error) return <div className="p-8 text-[13px] text-red-400">{(error as Error).message}</div>;
 
   const descargas = data?.descargas ?? [];
 
@@ -57,10 +61,20 @@ export default function Descargas() {
     >
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Descargas</h1>
       <p className="mb-6 text-[13px] text-mist-500">
-        Copias preparadas para llevártelas. Una vez bajadas son ficheros tuyos: se ven sin servidor y sin caducidad.
+        Guárdalas aquí para verlas en esta web sin conexión, o bájalas como fichero.
       </p>
 
-      {descargas.length === 0 ? (
+      <Guardadas />
+      {!sePuedeGuardar() && descargas.length > 0 && (
+        <p className="mb-4 text-[12.5px] text-mist-500">
+          {window.isSecureContext ? 'Este navegador no deja guardar vídeos dentro de la web; puedes bajarlos como fichero.' : 'Para guardarlas dentro de la web, entra por la dirección segura (https). Desde esta solo se pueden bajar como fichero.'}
+        </p>
+      )}
+      {guardadas.length > 0 && descargas.length > 0 && <h2 className="mb-3 text-[17px] font-semibold">Listas en el servidor</h2>}
+      {isLoading && <p className="text-[13px] text-mist-500">Cargando…</p>}
+      {error && !data && <p className="text-[13px] text-red-400">No se puede ver lo que hay en el servidor: {(error as Error).message}</p>}
+
+      {!data ? null : descargas.length === 0 ? (
         <div className="glass rounded-[var(--radius-panel)] p-6 text-[13px] text-mist-500">
           Todavía no has pedido ninguna. Se piden desde la ficha de cada película o episodio de serie, con el botón de descargar.
         </div>
@@ -68,7 +82,7 @@ export default function Descargas() {
         <div className="space-y-2">
           {descargas.map((d) => (
             <div key={d.id} className="glass flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] p-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-full flex-1 sm:min-w-0">
                 <div className="truncate text-[13.5px] font-medium">{d.titulo}</div>
                 <div className="mt-0.5 text-[12px] text-mist-500">
                   {ETIQUETA_PERFIL[d.perfil] ?? d.perfil}
@@ -83,18 +97,23 @@ export default function Descargas() {
                 {d.estado === 'error' && <div className="mt-1 text-[12px] text-red-400">{d.error}</div>}
               </div>
 
+              {d.estado === 'lista' && d.perfil !== 'original' && sePuedeGuardar() && !guardadas.some((g) => g.id === d.id) && (
+                <button type="button" disabled={preparando !== null} onClick={() => void guardar(d)} className="min-h-11 rounded-full bg-accent px-4 text-[12.5px] font-semibold text-ink-950 disabled:opacity-50">
+                  {preparando === d.id ? 'Preparando…' : 'Guardar aquí'}
+                </button>
+              )}
               {d.estado === 'lista' && (
                 <a
                   href={api.descargaUrl(d.id)}
                   download
-                  className="rounded-full bg-mist-100 px-4 py-2 text-[12.5px] font-semibold text-ink-950 transition-transform hover:scale-105"
+                  className="grid min-h-11 place-items-center rounded-full bg-white/10 px-4 text-[12.5px] font-semibold hover:bg-white/16"
                 >
-                  Descargar
+                  Bajar fichero
                 </a>
               )}
               <button
                 onClick={() => borrar.mutate(d.id)}
-                className="rounded-full bg-white/8 px-3 py-2 text-[12.5px] hover:bg-white/16"
+                className="min-h-11 rounded-full bg-white/8 px-3 text-[12.5px] hover:bg-white/16"
                 title={d.perfil === 'original' ? 'Quita el enlace; el fichero de la biblioteca no se toca' : 'Borra la copia del servidor'}
               >
                 Quitar

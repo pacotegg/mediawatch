@@ -136,7 +136,11 @@ export type ItemDetail = ItemSummary & {
   sin_temporadas?: number;
 };
 
+/** Una calidad del HLS de Apple (`media/hls-apple.ts`); `nombre` es «original» o la altura. */
+export type CalidadApple = { nombre: string; legible: string; ancho: number; alto: number; rango: 'SDR' | 'PQ' | 'HLG'; tasa: number };
+
 export type PlayInfo = {
+  calidades?: CalidadApple[];
   fileId: number;
   title: string;
   duration: number;
@@ -263,7 +267,7 @@ export type CandidatoAnime = {
   alternativas: AspiranteAnime[];
 };
 
-export type PerfilDescarga = 'baja' | 'movil' | 'tablet' | 'fhd' | 'original';
+export type PerfilDescarga = 'baja' | 'movil' | 'tablet' | 'fhd' | 'uhd' | 'apple' | 'original';
 export type CodecDescarga = 'h265' | 'h264';
 
 export type DescargaItem = {
@@ -277,6 +281,17 @@ export type DescargaItem = {
   error: string | null;
   titulo: string;
   creado: string;
+  opciones?: string | null;
+  /** De qué título es y por dónde va este perfil: solo en la lista. */
+  item_id?: number | null;
+  episode_id?: number | null;
+  duration?: number | null;
+  temporada?: number | null;
+  episodio?: number | null;
+  episodio_titulo?: string | null;
+  position?: number | null;
+  watched?: number | null;
+  visto_en?: string | null;
 };
 
 export type Estadisticas = {
@@ -330,7 +345,7 @@ export type PlanNumeracion = {
 };
 
 export const api = {
-  me: () => request<User>('/api/me'),
+  me: () => request<User>('/api/me', { signal: AbortSignal.timeout?.(15_000) }),
   /** Poner, cambiar o quitar el PIN. Cadena vacia lo quita. */
   cambiarPin: (userId: number, pin: string, actual: string) =>
     post<{ ok: true; tienePin: boolean; sesionesCerradas: number }>(`/api/users/${userId}/pin`, { pin, actual }),
@@ -405,8 +420,8 @@ export const api = {
   stats: () => request<{ movies: number; shows: number; episodes: number; users: number; bytes: number }>('/api/stats'),
   sessions: () => request<{ id: string; title: string; mode: string; reasons: string[]; startedAt: string }[]>('/api/sessions'),
 
-  playInfo: (fileId: number) => request<PlayInfo>(`/api/play/${fileId}/info?${capsQuery()}`),
-  saveProgress: (body: { itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
+  playInfo: (fileId: number) => request<PlayInfo>(`/api/play/${fileId}/info?${esApple() ? `apple=1&${capsApple()}&` : ''}${capsQuery()}`),
+  saveProgress: (body: { itemId: number; episodeId?: number | null; position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null; cuando?: number }) =>
     post<{ ok: true }>('/api/progress', body),
   /** El punto de un extra va aparte: en `/api/progress` movería el de su película. */
   saveProgressExtra: (id: number, body: { position: number; duration?: number; watched?: boolean; audio?: number | string | null; subtitle?: string | null }) =>
@@ -678,9 +693,10 @@ export const api = {
     post<{ aplicado: string[]; titulo: string; fuente: string }>('/api/anime/apply', body),
 
   descargas: () => request<{ perfiles: Record<string, { nombre: string; estimacion?: string; techoKbps?: number }>; descargas: DescargaItem[] }>('/api/descargas'),
-  descargaPedir: (fileId: number, perfil: PerfilDescarga, codec: CodecDescarga = 'h265') =>
-    post<DescargaItem>('/api/descargas', { fileId, perfil, codec }),
+  descargaPedir: (fileId: number, perfil: PerfilDescarga, codec: CodecDescarga = 'h265', opciones?: { audio?: number; subs: boolean; hdr: boolean }) =>
+    post<DescargaItem>('/api/descargas', { fileId, perfil, codec, opciones }),
   descargaBorrar: (id: number) => request<{ borrado: true }>(`/api/descargas/${id}`, { method: 'DELETE' }),
+  descargaPistas: (id: number) => request<Pick<PlayInfo, 'duration' | 'video' | 'audio'>>(`/api/descargas/${id}/pistas`),
   descargaUrl: (id: number) => `/api/descargas/${id}/fichero`,
 
   estadisticas: (dias = 30) => request<Estadisticas>(`/api/estadisticas?dias=${dias}`),
@@ -935,6 +951,8 @@ export type CollectionSummary = {
 };
 
 export type Trickplay = {
+  /** Las hojas de una copia guardada en el aparato; sin esto, se piden al servidor. */
+  hojas?: string[];
   fileId: number;
   tileWidth: number;
   tileHeight: number;
@@ -1128,11 +1146,43 @@ export function enRedLocal(): boolean {
   return h.endsWith('.local');
 }
 
+/**
+ * Safari de iPhone, iPad y Mac (y cualquier navegador de iOS, que por dentro es el mismo). Reproduce HLS de fábrica con 4K, HDR,
+ * Dolby y AirPlay; lo que NO admite es la tubería de siempre, porque exige poder pedir el vídeo por partes.
+ */
+export function esApple(): boolean {
+  return /Apple/.test(navigator.vendor ?? '') && document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== '';
+}
+
+function capsApple(): string {
+  const p = new URLSearchParams();
+  // `video-dynamic-range` es la del vídeo; las versiones anteriores solo conocen la general.
+  if (matchMedia('(video-dynamic-range: high)').matches || matchMedia('(dynamic-range: high)').matches) p.set('hdr10', '1');
+  const v = document.createElement('video');
+  if (v.canPlayType('audio/mp4; codecs="ac-3"')) p.set('ac3', '1');
+  if (v.canPlayType('audio/mp4; codecs="ec-3"')) p.set('eac3', '1');
+  return p.toString();
+}
+
+export function appleUrl(
+  fileId: number,
+  opts: { audio?: number; normalize?: boolean; audioMode?: string; audioDelayMs?: number; calidad?: string } = {},
+): string {
+  const params = new URLSearchParams(capsApple());
+  if (opts.audio !== undefined) params.set('audio', String(opts.audio));
+  if (opts.normalize) params.set('normalize', '1');
+  if (opts.audioMode && opts.audioMode !== 'normal') params.set('audiomode', opts.audioMode);
+  if (opts.audioDelayMs) params.set('audiodelay', String(Math.round(opts.audioDelayMs)));
+  if (opts.calidad) params.set('calidad', opts.calidad);
+  return `/api/play/${fileId}/apple/master.m3u8?${params}`;
+}
+
 export function hlsUrl(
   fileId: number,
-  opts: { audio?: number; downmix?: boolean; normalize?: boolean; audioMode?: string; audioDelayMs?: number } = {},
+  opts: { audio?: number; maxHeight?: number; downmix?: boolean; normalize?: boolean; audioMode?: string; audioDelayMs?: number } = {},
 ): string {
   const params = new URLSearchParams();
+  if (opts.maxHeight) params.set('max', String(opts.maxHeight));
   if (opts.audio !== undefined) params.set('audio', String(opts.audio));
   if (opts.downmix === false) params.set('downmix', '0');
   if (opts.normalize) params.set('normalize', '1');

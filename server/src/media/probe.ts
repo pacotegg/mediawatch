@@ -19,8 +19,10 @@ export type ProbeStream = {
   disposition?: Record<string, number>;
   color_transfer?: string;
   color_primaries?: string;
-  side_data_list?: { side_data_type?: string }[];
+  side_data_list?: { side_data_type?: string; dv_profile?: number; dv_level?: number; dv_bl_signal_compatibility_id?: number }[];
   profile?: string;
+  level?: number;
+  pix_fmt?: string;
   avg_frame_rate?: string;
   r_frame_rate?: string;
   duration?: string;
@@ -30,10 +32,11 @@ export type Capitulo = { start: number; end: number; title: string };
 
 export type MediaInfo = {
   duration: number;
+  bytes?: number;
   container: string;
   /** Marcas del contenedor; la mayoria de MKV de la biblioteca las traen. */
   chapters: Capitulo[];
-  video: { codec: string; width: number; height: number; hdr?: string; hdrBd?: string | null; profile?: string; fps: number; dar?: string; sar?: string } | null;
+  video: { codec: string; width: number; height: number; hdr?: string; hdrBd?: string | null; profile?: string; fps: number; dar?: string; sar?: string; nivel?: number; pixFmt?: string; dolby?: { perfil: number; nivel?: number; compatible?: number } } | null;
   audio: { index: number; streamIndex: number; codec: string; language?: string; channels?: number; title?: string; default: boolean; profile?: string; atmos: boolean }[];
   subs: { index: number; streamIndex: number; codec: string; language?: string; title?: string; forced: boolean; textual: boolean }[];
 };
@@ -65,6 +68,11 @@ export function etiquetaHdrBd(s: ProbeStream, anterior: string | null = null): s
   if (s.color_transfer === 'smpte2084') return anterior === 'HDR10PLUS' ? 'HDR10PLUS' : 'HDR10';
   if (s.color_transfer === 'arib-std-b67') return 'HLG';
   return null;
+}
+
+function dolbyDe(s: ProbeStream) {
+  const d = s.side_data_list?.find((x) => /DOVI/i.test(x.side_data_type || ''));
+  return d?.dv_profile ? { perfil: d.dv_profile, nivel: d.dv_level, compatible: d.dv_bl_signal_compatibility_id } : undefined;
 }
 
 function hdrOf(s: ProbeStream): string | undefined {
@@ -129,7 +137,7 @@ export async function probeFile(path: string): Promise<MediaInfo> {
   );
   const json = JSON.parse(stdout) as {
     streams: ProbeStream[];
-    format: { duration?: string; format_name?: string };
+    format: { duration?: string; format_name?: string; size?: string };
     chapters?: { start_time?: string; end_time?: string; tags?: { title?: string } }[];
   };
   const streams = json.streams ?? [];
@@ -179,6 +187,7 @@ export async function probeFile(path: string): Promise<MediaInfo> {
 
   return {
     duration: duracionFiable(json.format?.duration, streams),
+    bytes: Number(json.format?.size) || undefined,
     container: json.format?.format_name ?? '',
     chapters,
     video: v
@@ -192,6 +201,9 @@ export async function probeFile(path: string): Promise<MediaInfo> {
           fps: fotogramasPorSegundo(v),
           dar: v.display_aspect_ratio,
           sar: v.sample_aspect_ratio,
+          nivel: v.level,
+          pixFmt: v.pix_fmt,
+          dolby: dolbyDe(v),
         }
       : null,
     audio,
