@@ -1,9 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR, config } from '../config.ts';
 import { db } from '../db.ts';
+import { existe } from './images.ts';
 import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
 
 const run = promisify(execFile);
@@ -43,9 +45,15 @@ export const sheetPath = (fileId: number, index: number) => {
   return existsSync(webp) ? webp : `${hojaBase(fileId, index)}.jpg`;
 };
 
-export function readManifest(fileId: number): TrickplayManifest | null {
+/** La hoja que hay en disco (WebP o la JPEG antigua), sin parar el servidor mientras contesta el disco. */
+export async function hojaServible(fileId: number, index: number): Promise<string | null> {
+  for (const ruta of [sheetPathNuevo(fileId, index), `${hojaBase(fileId, index)}.jpg`]) if (await existe(ruta)) return ruta;
+  return null;
+}
+
+export async function readManifest(fileId: number): Promise<TrickplayManifest | null> {
   try {
-    return JSON.parse(readFileSync(manifestFor(fileId), 'utf8')) as TrickplayManifest;
+    return JSON.parse(await readFile(manifestFor(fileId), 'utf8')) as TrickplayManifest;
   } catch {
     return null;
   }

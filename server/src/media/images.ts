@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { access, stat as statAsync, utimes } from 'node:fs/promises';
+import { mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { access, rename, stat as statAsync, unlink, utimes } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { DATA_DIR, config } from '../config.ts';
 import { db } from '../db.ts';
@@ -38,7 +38,7 @@ const inFlight = new Map<string, Promise<string>>();
  * (disco duro): medido el 07/10, p99 9,4 ms y maximo 14,5 ms por llamada con el
  * disco despierto. Sincrono, una rejilla entera paraba el bucle segundos.
  */
-const existe = (ruta: string) => access(ruta).then(() => true, () => false);
+export const existe = (ruta: string) => access(ruta).then(() => true, () => false);
 
 /*
  * Sellos (fecha y tamano) de las imagenes de la BIBLIOTECA.
@@ -139,9 +139,9 @@ export async function thumbnail(source: string, width: number, formato: 'webp' |
           proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}`))));
           proc.on('error', reject);
         });
-        renameSync(tmp, out);
+        await rename(tmp, out);
       } catch (e) {
-        try { unlinkSync(tmp); } catch { /* puede no existir */ }
+        await unlink(tmp).catch(() => { /* puede no existir */ });
         throw e;
       }
       return out;

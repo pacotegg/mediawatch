@@ -8,10 +8,12 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { config, DATA_DIR } from '../config.ts';
+import { existe } from './images.ts';
 
 const ejecutar = promisify(execFile);
 
@@ -99,9 +101,9 @@ export async function sinMargen(ruta: string): Promise<string> {
   const base = basename(ruta, extname(ruta));
   const recortado = join(DIR_RECORTE, base + '.webp');
   const talCual = join(DIR_RECORTE, base + '.tal-cual');
-  if (existsSync(recortado)) return recortado;
-  if (existsSync(talCual)) return ruta;
-  mkdirSync(DIR_RECORTE, { recursive: true });
+  if (await existe(recortado)) return recortado;
+  if (await existe(talCual)) return ruta;
+  await mkdir(DIR_RECORTE, { recursive: true });
   try {
     const { stdout: dim } = await ejecutar(config.ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', ruta],
       { timeout: 15_000, windowsHide: true });
@@ -111,12 +113,12 @@ export async function sinMargen(ruta: string): Promise<string> {
       { encoding: 'buffer', maxBuffer: w * h * 4 + 1024, timeout: 20_000, windowsHide: true });
     const caja = cajaVisible(stdout, w, h);
     if (!caja) {
-      writeFileSync(talCual, '');
+      await writeFile(talCual, '');
       return ruta;
     }
     await ejecutar(config.ffmpeg, ['-v', 'error', '-y', '-i', ruta, '-vf', `crop=${caja.w}:${caja.h}:${caja.x}:${caja.y}`, '-c:v', 'libwebp', '-q:v', '90', recortado],
       { timeout: 60_000, windowsHide: true });
-    return existsSync(recortado) ? recortado : ruta;
+    return await existe(recortado) ? recortado : ruta;
   } catch {
     return ruta;
   }
@@ -327,9 +329,9 @@ export async function versionClara(ruta: string): Promise<string> {
   const base = basename(ruta, extname(ruta));
   const claro = join(DIR_CLARO, base + '.webp');
   const talCual = join(DIR_CLARO, base + '.tal-cual');
-  if (existsSync(claro)) return claro;
-  if (existsSync(talCual)) return ruta;
-  mkdirSync(DIR_CLARO, { recursive: true });
+  if (await existe(claro)) return claro;
+  if (await existe(talCual)) return ruta;
+  await mkdir(DIR_CLARO, { recursive: true });
   try {
     if (!CON_FILTRO_ANTERIOR.has(base)) {
       const { stdout: dim } = await ejecutar(config.ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', ruta],
@@ -341,11 +343,11 @@ export async function versionClara(ruta: string): Promise<string> {
         { encoding: 'buffer', maxBuffer: w * h * 4 + 1024, timeout: 30_000, windowsHide: true });
       const pintado = cajaOpaca(stdout, w) ? null : pintarParaFondoOscuro(stdout, w, h);
       if (!pintado || !pintado.cambio) {
-        writeFileSync(talCual, '');
+        await writeFile(talCual, '');
         return ruta;
       }
       await guardarWebp(pintado.rgba, w, h, claro);
-      return existsSync(claro) ? claro : ruta;
+      return await existe(claro) ? claro : ruta;
     }
     const { stdout } = await ejecutar(config.ffmpeg, ['-v', 'error', '-i', ruta, '-vf', 'scale=64:-1', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
       { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, timeout: 20_000, windowsHide: true });
@@ -354,7 +356,7 @@ export async function versionClara(ruta: string): Promise<string> {
     // Con color y claro (Warner, Pixar, Marvel…): tal cual. Oscuro: se aclara. Sin color: dorado (aclarado antes si es oscuro).
     // Una caja opaca (Crystal Lake, Platinum Dunes, Canal+) ya trae su fondo y se lee: tal cual (29/10/2026).
     if (cajaOpaca(stdout, 64) || (!oscuro && !sinColor)) {
-      writeFileSync(talCual, '');
+      await writeFile(talCual, '');
       return ruta;
     }
     const filtros = ["scale='min(800\\,iw)':-2"];
@@ -362,7 +364,7 @@ export async function versionClara(ruta: string): Promise<string> {
     if (sinColor) filtros.push(DORADO);
     await ejecutar(config.ffmpeg, ['-v', 'error', '-y', '-i', ruta, '-vf', filtros.join(','), '-c:v', 'libwebp', '-q:v', '90', claro],
       { timeout: 60_000, windowsHide: true });
-    return existsSync(claro) ? claro : ruta;
+    return await existe(claro) ? claro : ruta;
   } catch {
     // Sin ffmpeg o con un fichero raro: mejor el original que nada (no se recuerda, se reintenta la próxima vez).
     return ruta;

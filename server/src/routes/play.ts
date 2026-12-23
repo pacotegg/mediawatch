@@ -19,7 +19,7 @@ import { dialogueDownmix, planPlayback, sessions, startStream, stopSession, vide
 import { clearOffset, isMeasuring, measure, offsetFor, saveOffset } from '../media/resync.ts';
 import { afinarPeliculas, deshacerAfinado, jobAfinado, pararAfinado, resumenAfinado } from '../media/creditos-afinado.ts';
 import { capitulosDentro, fotoCapitulo } from '../media/foto-capitulo.ts';
-import { cobertura, generarLote, lote, pararLote, readManifest, sheetPath } from '../media/trickplay.ts';
+import { cobertura, generarLote, lote, pararLote, readManifest, hojaServible } from '../media/trickplay.ts';
 import { marcarActividad } from '../media/ocupado.ts';
 import { extraPorId, extrasDe, guardarProgresoExtra, miniatura, extrasTmdb, descargarExtraTmdb, actualizarTipoExtra, actualizarExtra, identificarExtrasDeItem, identificarExtrasBiblioteca } from '../media/extras.ts';
 import { detectForShow, detectarTodas, job, pararDeteccion, showsWithRanges, skipRangesFor } from '../media/intros.ts';
@@ -1103,7 +1103,7 @@ export default async function playRoutes(app: FastifyInstance) {
     const fileId = Number((req.params as { fileId: string }).fileId);
     if (!permitidoParaUsuario(fileRow(fileId), currentUser(req))) return reply.code(404).send({ error: 'Sin miniaturas' });
 
-    const manifest = readManifest(fileId);
+    const manifest = await readManifest(fileId);
     if (manifest) return reply.header('Cache-Control', 'public, max-age=86400').send(manifest);
     return reply.code(404).send({ error: 'Sin miniaturas' });
   });
@@ -1112,8 +1112,8 @@ export default async function playRoutes(app: FastifyInstance) {
     const { fileId, index } = req.params as { fileId: string; index: string };
     if (!permitidoParaUsuario(fileRow(Number(fileId)), currentUser(req))) return reply.code(404).send({ error: 'Hoja no generada' });
     // El cliente pide `3` o `3.jpg`; lo que se sirve depende de lo que haya en disco (ver sheetPath).
-    const path = sheetPath(Number(fileId), Number(index.replace(/\.(jpg|webp)$/, '')));
-    if (!existsSync(path)) return reply.code(404).send({ error: 'Hoja no generada' });
+    const path = await hojaServible(Number(fileId), Number(index.replace(/\.(jpg|webp)$/, '')));
+    if (!path) return reply.code(404).send({ error: 'Hoja no generada' });
     return reply
       .header('Content-Type', path.endsWith('.webp') ? 'image/webp' : 'image/jpeg')
       .header('Cache-Control', 'public, max-age=2592000')

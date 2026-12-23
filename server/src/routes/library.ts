@@ -2,7 +2,7 @@ import { config, DATA_DIR } from '../config.ts';
 import { avanzar } from '../media/historial.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { stat as statAsync } from 'node:fs/promises';
+import { mkdir, stat as statAsync, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { ficheroDelBuzon } from '../media/buzon.ts';
 import { descargar, formatoDeImagen, imagenesDeSaga, urlDeArteValida } from '../scanner/tmdb.ts';
@@ -10,7 +10,7 @@ import { descargarTema, rutaTema, tieneTema } from '../scanner/themes.ts';
 import { tieneFuncionLicencia } from '../media/licencia.ts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { db, normalize } from '../db.ts';
-import { thumbnail } from '../media/images.ts';
+import { existe, thumbnail } from '../media/images.ts';
 import { hermanaDeArte } from '../media/arte-hermana.ts';
 import { clearDialogue, dialogueStats, ftsQuery, indexarEnSegundoPlano, searchDialogue } from '../scanner/dialogue.ts';
 import { detallePersona } from '../scanner/people.ts';
@@ -1020,14 +1020,15 @@ export default async function libraryRoutes(app: FastifyInstance) {
   app.get('/api/people/:id/thumb', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const width = Number((req.query as { w?: string }).w ?? 160);
+    // Sin `existsSync` en lo que se pide por decenas (caras, logos): con C: saturado cada uno paraba el servidor entero (2,7 s el 23/12/2026).
     const localWebp = join(DATA_DIR, 'artwork', 'personas', `${id}.webp`);
-    if (existsSync(localWebp)) return serveArt(reply, localWebp, width);
+    if (await existe(localWebp)) return serveArt(reply, localWebp, width);
     const localArt = join(DATA_DIR, 'artwork', 'personas', `${id}.jpg`);
-    if (existsSync(localArt)) return serveArt(reply, localArt, width);
+    if (await existe(localArt)) return serveArt(reply, localArt, width);
     const row = db.prepare('SELECT p.thumb, pd.profile FROM people p LEFT JOIN people_details pd ON pd.person_id = p.id WHERE p.id = ?').get(id) as { thumb: string | null; profile: string | null } | undefined;
     if (row?.profile && row.profile.startsWith('http')) {
       try {
-        mkdirSync(join(DATA_DIR, 'artwork', 'personas'), { recursive: true });
+        await mkdir(join(DATA_DIR, 'artwork', 'personas'), { recursive: true });
         const dest = await descargar(row.profile, localArt);
         return serveArt(reply, dest, width);
       } catch {
@@ -1105,31 +1106,31 @@ export default async function libraryRoutes(app: FastifyInstance) {
 
   async function logoDeUnEstudio(parte: string): Promise<string | null> {
     const dir = join(DATA_DIR, 'artwork', 'studios');
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const existente = (slug: string) => {
+    const existente = async (slug: string) => {
       for (const ext of ['webp', 'png']) {
         const f = join(dir, `${slug}.${ext}`);
-        if (existsSync(f)) return f;
+        if (await existe(f)) return f;
       }
       return null;
     };
     {
       const slug = parte.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
       if (!slug) return null;
-      const propio = existente(slug);
+      const propio = await existente(slug);
       if (propio) return propio;
 
       const lower = parte.toLowerCase();
       for (const [alias, patrones] of Object.entries(STUDIO_ALIASES)) {
         if (patrones.some((p) => lower.includes(p))) {
-          const f = existente(alias);
+          const f = await existente(alias);
           if (f) return f;
         }
       }
 
       const webp = join(dir, `${slug}.webp`);
       const missing = join(dir, `${slug}.missing`);
-      if (existsSync(missing)) return null;
+      if (await existe(missing)) return null;
+      await mkdir(dir, { recursive: true });
 
       const apiKey = config.tmdbApiKey;
       if (apiKey) {
@@ -1151,24 +1152,20 @@ export default async function libraryRoutes(app: FastifyInstance) {
                     stdio: ['ignore', 'ignore', 'ignore'],
                     timeout: 6000,
                   });
-                  p.on('close', (c) => {
-                    if (c === 0 && existsSync(webp)) {
-                      try { unlinkSync(destPng); } catch {}
-                    }
+                  p.on('close', async (c) => {
+                    if (c === 0 && await existe(webp)) await unlink(destPng).catch(() => {});
                     res(true);
                   });
                   p.on('error', () => res(false));
                 });
-                if (existsSync(webp)) return webp;
+                if (await existe(webp)) return webp;
               } catch {}
               return destPng;
             }
           }
         } catch {}
       }
-      try {
-        writeFileSync(missing, '');
-      } catch {}
+      await writeFile(missing, '').catch(() => {});
     }
 
     return null;
