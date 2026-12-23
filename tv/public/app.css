@@ -92,6 +92,38 @@ button {
 
 /* ------------------------------------------------------------- estructura */
 
+/* Una pantalla completa. Al abrir una ficha hay dos: la lista, debajo y oculta, y la ficha encima (main.ts, `apartar`). */
+.raiz {
+  position: fixed;
+  will-change: transform;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+}
+
+/*
+ * La lista de debajo de la ficha se aparta FUERA de la pantalla, no se oculta: con `visibility: hidden` la tele tiraba lo dibujado y
+ * al volver lo pintaba todo otra vez (parón de 0,23 s; así, 0,06-0,15 s, medido el 23/12/2026). Con el vídeo delante sí se oculta,
+ * para dejarle la memoria.
+ */
+.raiz.apartada {
+  transform: translate3d(0, -2400px, 0);
+}
+
+body.viendo .raiz.apartada,
+body.viendo .raiz.apartada .menu-nombre {
+  visibility: hidden;
+}
+
+.raiz.yendose {
+  /* Opaca: la ficha contaba con el fondo del cuerpo, y sin él la lista se vería a través desde el primer momento. */
+  background: var(--fondo);
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+  pointer-events: none;
+}
+
 .marco {
   position: relative;
   width: 1920px;
@@ -4726,17 +4758,16 @@ body.rend-medio .tarjeta.enfocado .lamina {
   transition: opacity 0.22s ease;
 }
 
+/* Sin bordes redondos ni sombra: con cualquiera de los dos la tele vuelve a dibujar la capa al ampliarla. */
 .vuelo-cartel {
   position: fixed;
   z-index: 500;
-  border-radius: 14px;
-  overflow: hidden;
   transform-origin: 0 0;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.85);
   will-change: transform, opacity;
   pointer-events: none;
 }
 
+.vuelo-cartel canvas,
 .vuelo-cartel img {
   display: block;
   width: 100%;
@@ -4744,10 +4775,10 @@ body.rend-medio .tarjeta.enfocado .lamina {
   object-fit: cover;
 }
 
-/* Al aterrizar el movimiento lo lleva la animación de main.ts; aquí solo se quita la sombra, que escalada nueve veces sería
- * lo más caro del fotograma (y ya no se ve el borde). */
+/* Al volver a su hueco apenas se amplía: aquí sí, con las esquinas de la carátula. */
 .vuelo-cartel.viniendo {
-  box-shadow: none;
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 /* Tapa la página mientras la ficha se pinta debajo; desaparece cuando el cartel ya cubre la pantalla. */

@@ -56,6 +56,31 @@ type Nodo = {
 let indice: Nodo[] = [];
 let porElemento = new Map<HTMLElement, Nodo>();
 
+/** La pantalla en la que se mueve el foco. Puede haber otra apartada debajo (main.ts, `apartar`): ahí no se busca nada. */
+let raiz: ParentNode = document;
+export function usarRaiz(el: HTMLElement) {
+  raiz = el;
+  indice = [];
+  porElemento = new Map();
+  ultimoFoco = null;
+  ultimoDelContenido = null;
+  manejador = null;
+  alCambiarFoco = null;
+}
+
+/** Guarda el índice, el foco y quién atiende el mando; lo que devuelve los repone tal cual, sin medir nada. */
+export function guardarNav(): () => void {
+  const g = { indice, porElemento, ultimoFoco, ultimoDelContenido, manejador, alCambiarFoco };
+  return () => {
+    indice = g.indice;
+    porElemento = g.porElemento;
+    ultimoFoco = g.ultimoFoco;
+    ultimoDelContenido = g.ultimoDelContenido;
+    manejador = g.manejador;
+    alCambiarFoco = g.alCambiarFoco;
+  };
+}
+
 /** Posición dentro del documento, sin que las transformaciones la falseen. */
 function posicion(el: HTMLElement) {
   let x = 0;
@@ -94,7 +119,7 @@ function medir(el: HTMLElement) {
 export function indexar() {
   indice = [];
   porElemento = new Map();
-  document.querySelectorAll<HTMLElement>('[data-nav]').forEach(medir);
+  raiz.querySelectorAll<HTMLElement>('[data-nav]').forEach(medir);
 }
 
 /**
@@ -115,7 +140,7 @@ let ultimoFoco: HTMLElement | null = null;
 export function actual(): HTMLElement | null {
   // El último que se enfocó, si sigue siéndolo; si no, se busca por todo el documento.
   if (ultimoFoco && ultimoFoco.isConnected && ultimoFoco.classList.contains('enfocado')) return ultimoFoco;
-  return document.querySelector<HTMLElement>('.enfocado');
+  return raiz.querySelector<HTMLElement>('.enfocado');
 }
 
 /**
@@ -191,7 +216,7 @@ export function ajustarListaEpisodios(caja: HTMLElement) {
   caja.setAttribute('data-y-lienzo', String(Math.round(yLienzo)));
   // Que el lienzo llegue hasta ahi aunque debajo no haya casi nada (series sin
   // reparto ni relacionadas): si no, el desplazamiento se queda corto.
-  const lienzo = document.querySelector<HTMLElement>('[data-lienzo]');
+  const lienzo = raiz.querySelector<HTMLElement>('[data-lienzo]');
   if (lienzo) lienzo.style.minHeight = Math.round(yLienzo) + 1080 + 'px';
 
   const ventana = 1080 - MARGEN_LISTA - (arriba - yLienzo);
@@ -278,7 +303,7 @@ function desplazarLista(caja: HTMLElement, episodio: HTMLElement) {
 }
 
 function desplazarVertical(el: HTMLElement, nodo: Nodo | undefined) {
-  const lienzo = document.querySelector<HTMLElement>('[data-lienzo]');
+  const lienzo = raiz.querySelector<HTMLElement>('[data-lienzo]');
   if (!lienzo) return;
 
   // Pantallas con la cabecera fija y una ventana que se desplaza por dentro (las
@@ -295,7 +320,7 @@ function desplazarVertical(el: HTMLElement, nodo: Nodo | undefined) {
    * al volver a la lista desde el reparto, que la dejaba por encima.
    */
   if (el.closest('.episodios')) {
-    const caja = document.querySelector<HTMLElement>('[data-lista-episodios]');
+    const caja = raiz.querySelector<HTMLElement>('[data-lista-episodios]');
     const y = caja ? Number(caja.getAttribute('data-y-lienzo') || 0) : 0;
     const tope = Math.max(0, lienzo.offsetHeight - 1080 + 80);
     lienzo.style.transform = 'translateY(' + -Math.round(Math.max(0, Math.min(y, tope))) + 'px)';
@@ -546,14 +571,14 @@ export function siguiente(direccion: number): HTMLElement | null {
     }
     if (direccion === TECLA.DERECHA) return null;
   } else if (!desde.menu && direccion === TECLA.DERECHA && !mejorEn(desde, direccion)) {
-    const activa = document.querySelector<HTMLElement>('[data-alfabeto] .activa') || document.querySelector<HTMLElement>('[data-alfabeto] [data-nav]');
+    const activa = raiz.querySelector<HTMLElement>('[data-alfabeto] .activa') || raiz.querySelector<HTMLElement>('[data-alfabeto] [data-nav]');
     if (activa) return activa;
   }
 
   // Cambio de zona: directo, sin medir distancias entre dos sistemas de
   // coordenadas que no se pueden comparar (el menú es fijo, el lienzo se mueve).
   if (!desde.menu && !desde.alfabeto && direccion === TECLA.IZQUIERDA && !mejorEn(desde, direccion)) {
-    const activa = document.querySelector<HTMLElement>('.opcion.activa') || document.querySelector<HTMLElement>('.opcion');
+    const activa = raiz.querySelector<HTMLElement>('.opcion.activa') || raiz.querySelector<HTMLElement>('.opcion');
     if (activa) return activa;
   }
   if (desde.menu && direccion === TECLA.DERECHA) {
@@ -564,32 +589,32 @@ export function siguiente(direccion: number): HTMLElement | null {
   // Transición desde el Hero hacia ABAJO:
   // Salir del Hero hacia abajo SIEMPRE cae en la primera tarjeta de la primera fila.
   if (foco.closest('[data-heroe]') && direccion === TECLA.ABAJO) {
-    const primeraTarjeta = document.querySelector<HTMLElement>('.fila [data-carrusel] [data-nav], .fila [data-nav]');
+    const primeraTarjeta = raiz.querySelector<HTMLElement>('.fila [data-carrusel] [data-nav], .fila [data-nav]');
     if (primeraTarjeta) return primeraTarjeta;
   }
 
   // Transición desde la primera fila hacia ARRIBA (hacia el Hero):
   if (foco.closest('.fila') && direccion === TECLA.ARRIBA) {
-    const heroe = document.querySelector<HTMLElement>('[data-heroe]');
-    if (heroe && foco.closest('.fila') === document.querySelector<HTMLElement>('.fila')) {
-      const ver = document.querySelector<HTMLElement>('[data-heroe-ver]') || document.querySelector<HTMLElement>('[data-heroe] [data-nav]');
+    const heroe = raiz.querySelector<HTMLElement>('[data-heroe]');
+    if (heroe && foco.closest('.fila') === raiz.querySelector<HTMLElement>('.fila')) {
+      const ver = raiz.querySelector<HTMLElement>('[data-heroe-ver]') || raiz.querySelector<HTMLElement>('[data-heroe] [data-nav]');
       if (ver) return ver;
     }
   }
 
   // Transición desde la barra de acciones (.acciones) de la ficha hacia ABAJO:
   if (foco.closest('.acciones') && direccion === TECLA.ABAJO) {
-    const temp = document.querySelector<HTMLElement>('.temporadas .activa, .temporadas [data-nav]');
+    const temp = raiz.querySelector<HTMLElement>('.temporadas .activa, .temporadas [data-nav]');
     if (temp) return temp;
-    const epi = document.querySelector<HTMLElement>('[data-lista-episodios] [data-nav]');
+    const epi = raiz.querySelector<HTMLElement>('[data-lista-episodios] [data-nav]');
     if (epi) return epi;
-    const rep = document.querySelector<HTMLElement>('.reparto [data-nav]');
+    const rep = raiz.querySelector<HTMLElement>('.reparto [data-nav]');
     if (rep) return rep;
-    const res = document.querySelector<HTMLElement>('.resenas [data-nav]');
+    const res = raiz.querySelector<HTMLElement>('.resenas [data-nav]');
     if (res) return res;
-    const ext = document.querySelector<HTMLElement>('.extras-fila [data-nav]');
+    const ext = raiz.querySelector<HTMLElement>('.extras-fila [data-nav]');
     if (ext) return ext;
-    const fila = document.querySelector<HTMLElement>('.fila [data-nav]');
+    const fila = raiz.querySelector<HTMLElement>('.fila [data-nav]');
     if (fila) return fila;
   }
 
@@ -605,11 +630,11 @@ export function siguiente(direccion: number): HTMLElement | null {
      * todo en vez de a la fila de encima.
      */
     const topsEpisodios = listaEp ? Array.prototype.slice.call(listaEp.querySelectorAll('[data-nav]')).map((e: HTMLElement) => e.offsetTop) as number[] : [];
-    const primeraFilaEpisodios = !!(listaEp && !document.querySelector('.temporadas') && topsEpisodios.length &&
+    const primeraFilaEpisodios = !!(listaEp && !raiz.querySelector('.temporadas') && topsEpisodios.length &&
       foco.offsetTop <= Math.min.apply(null, topsEpisodios));
     const bajoAcciones = foco.closest('.temporadas, .reparto') || primeraFilaEpisodios;
     if (bajoAcciones) {
-      const rep = document.querySelector<HTMLElement>('.acciones [data-reproducir], .acciones [data-nav]');
+      const rep = raiz.querySelector<HTMLElement>('.acciones [data-reproducir], .acciones [data-nav]');
       if (rep) return rep;
     }
   }
@@ -622,7 +647,7 @@ export function siguiente(direccion: number): HTMLElement | null {
     const acciones = foco.closest('.acciones')!;
     const dentro = mejorEn(desde, direccion, undefined, acciones as HTMLElement);
     if (dentro) return dentro;
-    const estuche = document.querySelector<HTMLElement>('[data-estuche]');
+    const estuche = raiz.querySelector<HTMLElement>('[data-estuche]');
     if (estuche) return estuche;
     return null;
   }
@@ -632,7 +657,7 @@ export function siguiente(direccion: number): HTMLElement | null {
   //    - Pulsar abajo: desciende a la fila de acciones (evitando saltar directamente al reparto).
   if (foco.hasAttribute('data-estuche') || foco.closest('[data-estuche]')) {
     if (direccion === TECLA.IZQUIERDA || direccion === TECLA.ABAJO) {
-      const botones = Array.from(document.querySelectorAll<HTMLElement>('.acciones [data-nav]'));
+      const botones = Array.from(raiz.querySelectorAll<HTMLElement>('.acciones [data-nav]'));
       if (botones.length > 0) return botones[botones.length - 1];
     }
   }
@@ -664,7 +689,7 @@ export function siguiente(direccion: number): HTMLElement | null {
    * el reparto -la lista esta recortada, pero sus filas no-, y bajar desde el
    * ultimo bloque los elegia como destino: se saltaba al primer episodio.
    */
-  const cajaLista = document.querySelector<HTMLElement>('[data-lista-episodios]');
+  const cajaLista = raiz.querySelector<HTMLElement>('[data-lista-episodios]');
   const bajoLaLista = !!cajaLista && !lista && direccion === TECLA.ABAJO
     && desde.y > posicion(cajaLista).y + cajaLista.offsetHeight;
   const candidato = mejorEn(desde, direccion, bajoLaLista ? cajaLista! : undefined);

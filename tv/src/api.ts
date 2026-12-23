@@ -723,11 +723,18 @@ export function perfilReproduccion(): string {
  * Si no contesta, `t` tal cual: se abre como siempre, solo que tarda más en juntar imagen y sonido.
  */
 export async function corteLimpio(fileId: number, t: number, modo: 'reanudar' | 'salto' | 'exacto', desde?: number): Promise<{ t: number; colchon: number }> {
+  const pregunta = (m: string) => pedir<{ t: number; colchon?: number }>(
+    '/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000 + '&modo=' + m + (desde === undefined ? '' : '&desde=' + Math.round(desde)),
+    undefined, 6000, false,
+  );
   try {
-    const r = await pedir<{ t: number; colchon?: number }>(
-      '/api/play/' + fileId + '/clave?t=' + Math.round(t * 1000) / 1000 + '&modo=' + modo + (desde === undefined ? '' : '&desde=' + Math.round(desde)),
-      undefined, 6000, false,
-    );
+    let r = await pregunta(modo);
+    /*
+     * Capítulo o fin de cabecera sin un clave a menos de 1,5 s: el servidor devuelve el mismo segundo, y abriendo ahí la imagen se
+     * queda congelada hasta el clave siguiente con el audio sonando. Medido en la biblioteca (23/12/2026): 50 de 96 capítulos y 15 de
+     * 60 cabeceras, 4-5 s de mediana y hasta 8,6. Mejor empezar en el clave anterior: unos segundos antes, pero con imagen.
+     */
+    if (modo === 'exacto' && Math.abs(r.t - t) < 0.002) r = await pregunta('reanudar');
     return typeof r.t === 'number' && r.t >= 0 ? { t: r.t, colchon: r.colchon || 0 } : { t, colchon: 0 };
   } catch {
     return { t, colchon: 0 };

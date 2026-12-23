@@ -48,7 +48,6 @@ type AVPlay = {
   getTotalTrackInfo: () => PistaAVPlay[];
   setSelectTrack: (tipo: string, indice: number) => void;
   setSilentSubtitle?: (silencio: boolean) => void;
-  setSubtitlePosition?: (ms: number) => void;
   setStreamingProperty?: (propiedad: string, valor: string) => void;
   setBufferingParam?: (param: string, unit: string, size: number) => void;
   close: () => void;
@@ -250,24 +249,6 @@ export class Reproductor {
       return true;
     } catch (e) {
       this.fallo = 'subtitulos: ' + motivo(e);
-      return false;
-    }
-  }
-
-  /**
-   * Desfase de los subtítulos, en milisegundos (positivo = más tarde).
-   *
-   * Lo hace AVPlay por dentro con `setSubtitlePosition`, que es lo único que
-   * permite adelantarlos: el texto llega por `onsubtitlechange` cuando toca, y
-   * desde la aplicación solo se podría retrasar, nunca adelantar.
-   */
-  retardoSubtitulos(ms: number): boolean {
-    if (!this.nativo || !this.nativo.setSubtitlePosition) return false;
-    try {
-      this.nativo.setSubtitlePosition(Math.round(ms));
-      return true;
-    } catch (e) {
-      this.fallo = 'retardo de subtitulos: ' + motivo(e);
       return false;
     }
   }
