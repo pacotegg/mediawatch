@@ -18,6 +18,7 @@ import { audioTardio, mediaInfo, retrasoDeAudio, type MediaInfo } from '../media
 import { dialogueDownmix, planPlayback, sessions, startStream, stopSession, videoArgs, type AudioMode, type ClientCaps, type PlaybackPlan } from '../media/transcode.ts';
 import { clearOffset, isMeasuring, measure, offsetFor, saveOffset } from '../media/resync.ts';
 import { afinarPeliculas, deshacerAfinado, jobAfinado, pararAfinado, resumenAfinado } from '../media/creditos-afinado.ts';
+import { capitulosDentro, fotoCapitulo } from '../media/foto-capitulo.ts';
 import { cobertura, generarLote, lote, pararLote, readManifest, sheetPath } from '../media/trickplay.ts';
 import { marcarActividad } from '../media/ocupado.ts';
 import { extraPorId, extrasDe, guardarProgresoExtra, miniatura, extrasTmdb, descargarExtraTmdb, actualizarTipoExtra, actualizarExtra, identificarExtrasDeItem, identificarExtrasBiblioteca } from '../media/extras.ts';
@@ -450,9 +451,9 @@ export default async function playRoutes(app: FastifyInstance) {
       : null;
 
     const capitulosBd = row?.item_id ? obtenerCapitulosBd(row.item_id) : [];
-    const capitulosFinales = capitulosBd.length > 0 && (info.chapters.length === 0 || sonCapitulosGenericos(info.chapters))
+    const capitulosFinales = capitulosDentro(capitulosBd.length > 0 && (info.chapters.length === 0 || sonCapitulosGenericos(info.chapters))
       ? (info.chapters.length > 0 ? fusionarNombresConTiemposLocales(info.chapters, capitulosBd) : capitulosBd)
-      : info.chapters;
+      : info.chapters, info.duration);
 
     if (!row.episode_id && row?.item_id && capitulosBd.length === 0 && (info.chapters.length === 0 || sonCapitulosGenericos(info.chapters))) {
       void autoEnriquecerPeliculaEnSegundoPlano(row.item_id, row.title, info.duration, info.chapters);
@@ -1117,6 +1118,21 @@ export default async function playRoutes(app: FastifyInstance) {
       .header('Content-Type', path.endsWith('.webp') ? 'image/webp' : 'image/jpeg')
       .header('Cache-Control', 'public, max-age=2592000')
       .send(createReadStream(path));
+  });
+
+  /** La foto de un capítulo. `t` es su comienzo: solo valen los de ese fichero, para que nadie llene el disco pidiendo segundos. */
+  app.get('/api/play/:fileId/capitulo', async (req, reply) => {
+    const fileId = Number((req.params as { fileId: string }).fileId);
+    const row = fileRow(fileId);
+    if (!row || !permitidoParaUsuario(row, currentUser(req))) return reply.code(404).send({ error: 'Sin foto' });
+    const t = Number((req.query as { t?: string }).t);
+    const info = await mediaInfo(fileId);
+    const inicios = info.chapters.concat(row.item_id ? obtenerCapitulosBd(row.item_id) : []);
+    const capitulo = capitulosDentro(inicios, info.duration).find((c) => Math.abs(c.start - t) < 0.01);
+    if (!capitulo) return reply.code(404).send({ error: 'Sin foto' });
+    const foto = await fotoCapitulo(fileId, row.path, capitulo.start, Boolean(info.video?.hdr), capitulo.end);
+    if (!foto) return reply.code(404).send({ error: 'Sin foto' });
+    return reply.header('Content-Type', 'image/webp').header('Cache-Control', 'public, max-age=2592000').send(createReadStream(foto));
   });
 
   app.get('/api/trickplay/estado', async (req) => {

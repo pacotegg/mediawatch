@@ -648,6 +648,8 @@ export const imagen = {
   // `v` sube cuando se rehacen las fotos (26/10/2026: de 300 a 632 px): el servidor deja guardarlas 30 días en el aparato.
   persona: (id: number, w: number) => conToken(servidor() + '/api/people/' + id + '/thumb?w=' + w + '&v=3'),
   tira: (fileId: number, hoja: number) => conToken(servidor() + '/api/play/' + fileId + '/trickplay/' + hoja),
+  /** La foto de un capítulo: la saca el servidor de la película la primera vez (1-3 s) y la guarda. */
+  capitulo: (fileId: number, inicio: number) => conToken(servidor() + '/api/play/' + fileId + '/capitulo?t=' + inicio),
   /** La imagen propia de una saga, la que se eligió del buzón. */
   saga: (nombre: string, w: number) =>
     conToken(servidor() + '/api/collections/' + encodeURIComponent(nombre) + '/imagen?w=' + w),

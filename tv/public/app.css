@@ -4586,57 +4586,62 @@ body.rend-medio .tarjeta.enfocado .lamina {
 }
 
 .carrusel-capitulos {
+  overflow: hidden;
+  margin: 0 -20px;
+  padding: 24px 20px 28px;
+}
+
+.pista-capitulos {
   display: flex;
-  overflow-x: hidden;
-  padding: 16px 8px 20px;
-  scroll-behavior: smooth;
+  will-change: transform;
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 .tarjeta-capitulo {
-  flex: 0 0 320px;
-  width: 320px;
-  cursor: pointer;
+  flex: 0 0 440px;
+  width: 440px;
+  box-sizing: border-box;
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #15171f;
   padding: 10px;
   /* Solo transform: animar la sombra o el aro hace que el foco llegue tarde al mando (medido en la QN93A, ver .lamina). */
   transition: transform 0.18s cubic-bezier(0.2, 0, 0.2, 1);
-  outline: 3px solid transparent;
-  outline-offset: 4px;
-}
-
-.tarjeta-capitulo.enfocado {
-  background: rgba(255, 255, 255, 0.12);
-  outline-color: #fff;
-  transform: scale(1.08);
-  z-index: 10;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.95);
-  border-color: rgba(255, 255, 255, 0.3);
 }
 
 .tarjeta-capitulo.activa {
-  border-color: rgba(240, 165, 74, 0.7);
-  box-shadow: 0 0 20px rgba(240, 165, 74, 0.35);
+  box-shadow: 0 0 0 2px rgba(240, 165, 74, 0.8);
+}
+
+.tarjeta-capitulo.enfocado {
+  background: #2a2d38;
+  transform: scale(1.05);
+  box-shadow: 0 0 0 4px #fff;
 }
 
 .thumb-capitulo {
   position: relative;
-  width: 300px;
-  height: 169px;
+  width: 420px;
+  height: 236px;
   border-radius: 12px;
   overflow: hidden;
-  background-color: #12131a;
-  background-repeat: no-repeat;
+  background: #0b0c11;
 }
 
-.thumb-capitulo.thumb-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #1a1c27, #0e0f16);
-  color: #64687a;
+.thumb-capitulo canvas,
+.thumb-capitulo img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
 }
+
+.thumb-capitulo img {
+  object-fit: cover;
+  opacity: 0;
+}
+
+.thumb-capitulo img.puesta { opacity: 1; }
 
 .tiempo-cap {
   position: absolute;
@@ -4874,7 +4879,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
 .reordenar-acciones-pie > * + * { margin-left: 14px; }
 .tit-seccion-cap > * + * { margin-left: 16px; }
 .ayuda-capitulos > * + * { margin-left: 10px; }
-.carrusel-capitulos > * + * { margin-left: 24px; }
+.pista-capitulos > * + * { margin-left: 24px; }
 .lista-dialogos > * + * { margin-top: 12px; }
 .aviso-edad-textos > * + * { margin-top: 3px; }
 .campos-meta > * { margin: 0 8px 8px 0; }

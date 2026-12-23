@@ -28,7 +28,7 @@ export type TrickplayManifest = {
   generatedAt: string;
 };
 
-const dirFor = (fileId: number) => join(ROOT, String(fileId));
+export const dirFor = (fileId: number) => join(ROOT, String(fileId));
 const manifestFor = (fileId: number) => join(dirFor(fileId), 'manifest.json');
 /*
  * Las hojas se guardan en WebP: medido regenerando una película entera, 954 KB contra los 1.416 KB
