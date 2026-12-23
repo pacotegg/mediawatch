@@ -9,7 +9,7 @@ const DERECHA = 1815; // borde derecho de la caja: right: 105px sobre 1920
 const TOP = 455;      // justo bajo la carátula (70 + 365 = 435)
 const RESERVADO = 42; // rótulo «Producida por» + su margen
 
-/** Rectángulos finales de cada logo, como los dejaría main.ts: caja anclada a la derecha, filas centradas. */
+/** Rectángulos finales de cada logo, como los dejaría ficha.ts: caja anclada a la derecha, filas centradas. */
 function rectangulos(tam, region, disp) {
   const anchoCaja = Math.max(disp.ancho, 280);
   const izq = DERECHA - anchoCaja;

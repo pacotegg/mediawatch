@@ -56,7 +56,7 @@ type Nodo = {
 let indice: Nodo[] = [];
 let porElemento = new Map<HTMLElement, Nodo>();
 
-/** La pantalla en la que se mueve el foco. Puede haber otra apartada debajo (main.ts, `apartar`): ahí no se busca nada. */
+/** La pantalla en la que se mueve el foco. Puede haber otra apartada debajo (volver.ts, `apartar`): ahí no se busca nada. */
 let raiz: ParentNode = document;
 export function usarRaiz(el: HTMLElement) {
   raiz = el;

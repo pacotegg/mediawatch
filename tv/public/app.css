@@ -92,7 +92,7 @@ button {
 
 /* ------------------------------------------------------------- estructura */
 
-/* Una pantalla completa. Al abrir una ficha hay dos: la lista, debajo y oculta, y la ficha encima (main.ts, `apartar`). */
+/* Una pantalla completa. Al abrir una ficha hay dos: la lista, debajo y oculta, y la ficha encima (volver.ts, `apartar`). */
 .raiz {
   position: fixed;
   will-change: transform;
@@ -338,7 +338,7 @@ body.viendo .raiz.apartada .menu-nombre {
 }
 
 /* Invisible a la vista, pero ya se dibuja: la tele la prepara antes del
-   fundido y no en su primer fotograma (main.ts, montarHeroe). */
+   fundido y no en su primer fotograma (portada.ts, montarHeroe). */
 .heroe-fondo.preparando {
   opacity: 0.004;
   transition: none;
@@ -559,7 +559,7 @@ body.viendo .raiz.apartada .menu-nombre {
   opacity: 1;
 }
 
-/* Se puso estando fuera de la pantalla: sin fundido (main.ts, ponerSiguientes). */
+/* Se puso estando fuera de la pantalla: sin fundido (imagenes.ts, ponerSiguientes). */
 .lamina img.directa {
   transition: none;
 }
@@ -1228,17 +1228,6 @@ body.rend-rapido .lamina img {
   color: #f1f5f9;
   border-left: 3px solid #e2b755;
   padding-left: 12px;
-}
-
-.libreto-sinopsis {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin-top: 16px;
-  font-size: 16px;
-  line-height: 1.42;
-  color: #94a3b8;
 }
 
 .libreto-tecnica {
@@ -2111,12 +2100,6 @@ body.rend-rapido .lamina img {
   opacity: 1;
 }
 
-.titulo-reproduccion {
-  font-size: 38px;
-  font-weight: 600;
-  margin-bottom: 22px;
-}
-
 .barra-tiempo {
   width: 100%;
   height: 9px;
@@ -2437,15 +2420,6 @@ body.rend-rapido .lamina img {
   border-color: #fff;
   background: #fff;
   color: #111;
-}
-
-/* Reducción fluida del lienzo de vídeo al entrar en créditos con siguiente episodio */
-.lienzo-video.creditos-reducido {
-  transform: translate(-380px, -170px) scale(0.56);
-  border-radius: 20px;
-  overflow: hidden;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.9);
-  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), border-radius 0.6s ease;
 }
 
 /* Tarjeta «Watch Next» en Smart TV */
@@ -3179,7 +3153,6 @@ body.rend-rapido * {
 
 body.rend-rapido .lamina,
 body.rend-rapido .boton,
-body.rend-rapido .ficha-poster,
 body.rend-rapido .persona-foto,
 body.rend-rapido .qr,
 body.rend-rapido .panel {
@@ -3709,7 +3682,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
   margin-top: 40px;
 }
 
-/* El tráiler (main.ts, verTrailer): la página del servidor a pantalla completa. */
+/* El tráiler (extras.ts, verTrailer): la página del servidor a pantalla completa. */
 .capa-trailer {
   position: fixed;
   top: 0;
@@ -4071,56 +4044,6 @@ body.rend-medio .tarjeta.enfocado .lamina {
   display: none;
 }
 
-/* «Seguir viendo»: mas pequena que la lista, para que no se confunda con ella. */
-.fila.reducida {
-  padding-top: 4px;
-}
-
-.fila.reducida h2 {
-  margin: 0 0 0 150px;
-  font-size: 22px;
-}
-
-.fila.reducida .carrusel {
-  padding: 10px 0 8px;
-  max-width: 1810px;
-}
-
-.fila.reducida .tarjeta {
-  width: 176px;
-  margin-right: 20px;
-}
-
-.fila.reducida .lamina {
-  width: 176px;
-  height: 264px;
-  border-radius: 10px;
-}
-
-.fila.reducida .lamina img {
-  width: 176px;
-  height: 264px;
-}
-
-.fila.reducida .sin-lamina {
-  padding: 10px;
-  font-size: 15px;
-}
-
-.fila.reducida .tarjeta .nombre {
-  margin-top: 9px;
-  font-size: 17px;
-  line-height: 21px;
-  max-height: 21px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fila.reducida .tarjeta .anyo {
-  display: none;
-}
-
 /* ------------------------------------------------------------- reseñas */
 
 .resenas.fila {
@@ -4221,7 +4144,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
   color: #fff;
 }
 
-/* Temporadas muy largas: lejos del foco solo queda el hueco (main.ts, dibujarEpisodiosCerca). */
+/* Temporadas muy largas: lejos del foco solo queda el hueco (ficha.ts, dibujarEpisodiosCerca). */
 .episodio.lejos .ep-imagen {
   visibility: hidden;
   will-change: auto;
@@ -4901,7 +4824,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
 }
 
 /*
- * Transición del cartel a la ficha (ver `despegarCartel` en main.ts): el cartel va en una capa propia, fuera del contenido
+ * Transición del cartel a la ficha (ver `despegarCartel` en vuelo-cartel.ts): el cartel va en una capa propia, fuera del contenido
  * que se funde (antes crecía dentro de él y se apagaba con todo lo demás), se eleva y luego se viene hacia delante.
  */
 .contenido.transicion-saliendo {
@@ -5136,7 +5059,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
  * Las bibliotecas y los episodios se deslizan de fila en fila, como las filas de la portada. Saltaban de golpe: era lo único
  * de la app que se movía sin transición, y se notaba como falta de fluidez al bajar.
  */
-/* Lejos del foco: el hueco se queda, la carátula no se dibuja (main.ts, dibujarCerca). */
+/* Lejos del foco: el hueco se queda, la carátula no se dibuja (listados.ts, dibujarCerca). */
 [data-ventana] .tarjeta {
   height: 354px;
 }
@@ -5145,7 +5068,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
   display: none;
 }
 
-/* Portada: la tarjeta lejana conserva su hueco pero no tiene capa ni imagen que mover (main.ts, dibujarFilas). */
+/* Portada: la tarjeta lejana conserva su hueco pero no tiene capa ni imagen que mover (tarjetas.ts, dibujarFilas). */
 .fila .tarjeta.lejos .lamina {
   visibility: hidden;
   will-change: auto;

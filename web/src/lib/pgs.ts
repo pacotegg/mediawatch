@@ -1,7 +1,7 @@
 /**
  * Subtítulos PGS (los de imagen de los Blu-ray) pintados tal cual, sin OCR y sin transcodificar el vídeo.
  *
- * Lo usan la web y la tele (`tv/src/main.ts` lo importa de aquí): el formato es uno y el arreglo también.
+ * Lo usan la web y la tele (`tv/src/video.ts` lo importa de aquí): el formato es uno y el arreglo también.
  * El servidor manda la pista por ventanas de `VENTANA_S` segundos (`/subtitle/embedded-N.sup?v=K`), así que el
  * primer subtítulo no espera a que se lea la película entera.
  *
