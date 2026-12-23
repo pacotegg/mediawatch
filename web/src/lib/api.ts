@@ -141,6 +141,8 @@ export type CalidadApple = { nombre: string; legible: string; ancho: number; alt
 
 export type PlayInfo = {
   calidades?: CalidadApple[];
+  /** El aparato está en la misma línea que el servidor, aunque haya entrado por la dirección de fuera. */
+  enCasa?: boolean;
   fileId: number;
   title: string;
   duration: number;
@@ -1161,6 +1163,7 @@ function capsApple(): string {
   const v = document.createElement('video');
   if (v.canPlayType('audio/mp4; codecs="ac-3"')) p.set('ac3', '1');
   if (v.canPlayType('audio/mp4; codecs="ec-3"')) p.set('eac3', '1');
+  if (supports('video/mp4; codecs="av01.0.13M.10"')) p.set('av1', '1');
   return p.toString();
 }
 

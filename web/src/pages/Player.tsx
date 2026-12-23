@@ -541,11 +541,12 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
    * tubería no le sirve. La excepción es un fichero que ya puede abrir tal cual (MP4) sin tocarle el sonido.
    */
   const pistaDeFabrica = info ? (info.audio.find((a) => a.default) ?? info.audio[0])?.id : undefined;
+  const casa = enRedLocal() || info?.enCasa === true;
   const directoApple = info?.plan.mode === 'direct' && maxHeight <= 0 && audioDelayMs === 0 && !prefs.audio.normalize
     && (prefs.audio.mode ?? 'normal') === 'normal' && (audioTrack === null || audioTrack === pistaDeFabrica);
   const apple = !conMpv && !local && esApple();
   const usaApple = apple && !directoApple;
-  const partido = adaptativo === 'siempre' || (adaptativo === 'auto' && !enRedLocal());
+  const partido = adaptativo === 'siempre' || (adaptativo === 'auto' && !casa);
   const usaHls = !apple && !local && partido && maxHeight !== ORIGINAL;
   const calidades = opcionesDeCalidad(info, apple, partido);
 
@@ -603,7 +604,8 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
             normalize: prefs.audio.normalize,
             audioMode: prefs.audio.mode,
             audioDelayMs,
-            calidad: maxHeight === ORIGINAL ? 'original' : maxHeight > 0 ? String(maxHeight) : undefined,
+            // En casa la línea sobra: si se ofrecen más calidades, Safari puede empezar por una convertida.
+            calidad: maxHeight === ORIGINAL || (maxHeight === 0 && adaptativo !== 'siempre' && casa && info.calidades?.[0]?.nombre === 'original') ? 'original' : maxHeight > 0 ? String(maxHeight) : undefined,
           })
         : usaHls
         ? hlsUrl(fileId, {

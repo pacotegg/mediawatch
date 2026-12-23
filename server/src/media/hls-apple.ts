@@ -35,7 +35,7 @@ const HUECO_MAXIMO = 12.5;
 /** Con fotogramas B, el primero se descodifica antes de mostrarse: su hora saldría negativa en el segundo cero. */
 const ADELANTO = 0.2;
 
-export type CapsApple = { hdr10: boolean; ac3: boolean; eac3: boolean };
+export type CapsApple = { hdr10: boolean; ac3: boolean; eac3: boolean; av1?: boolean };
 type Trozo = { t: number; dura: number; desde: number; hasta: number };
 export type Peldanyo = {
   nombre: string;
@@ -89,21 +89,35 @@ export function trozosDeClaves(claves: Clave[], total: number): Trozo[] | null {
   return trozos;
 }
 
+/**
+ * Un 4K normal marcado como nivel 6.0 (8K): los aparatos lo rechazan por la etiqueta. Un 1 % de la biblioteca (7 de 700, 23/12/2026).
+ * Se corrige en lo que se envía; el fichero no se toca.
+ */
+export function nivelExagerado(v: { codec: string; nivel?: number | null; width: number; height: number; fps?: number | null } | null | undefined): boolean {
+  return v?.codec === 'hevc' && (v.nivel ?? 0) > 156 && v.width * v.height <= 8_912_896 && v.width <= 8444 && v.height <= 4320 && (v.fps ?? 24) <= 60.5;
+}
+export const CORREGIR_NIVEL = ['-bsf:v', 'hevc_metadata=level=153'];
+
 /** Códec del vídeo original tal como lo pide Apple en la lista, o `null` si sus aparatos no lo leen tal cual. */
-function codecOriginal(info: MediaInfo): { codecs: string; suplemento?: string } | null {
+function codecOriginal(info: MediaInfo, caps: CapsApple): { codecs: string; suplemento?: string } | null {
   const v = info.video;
   if (!v || !v.nivel || !v.pixFmt) return null;
   if (v.codec === 'hevc') {
     const diez = v.profile === 'Main 10';
     if (!diez && v.profile !== 'Main') return null;
-    if (v.nivel > 156) return null;
-    const codecs = `hvc1.${diez ? '2.4' : '1.6'}.L${v.nivel}.B0`;
+    const nivel = nivelExagerado(v) ? 153 : v.nivel;
+    if (nivel > 156) return null;
+    const codecs = `hvc1.${diez ? '2.4' : '1.6'}.L${nivel}.B0`;
     if (!v.dolby) return { codecs };
     // El perfil 8.1 lleva un HDR10 completo debajo. El 5 no: sin Dolby Vision se ve verde y morado.
     if (v.dolby.compatible !== 1) return null;
     return v.dolby.perfil === 8 && v.dolby.nivel
       ? { codecs, suplemento: `dvh1.08.${String(v.dolby.nivel).padStart(2, '0')}/db1p` }
       : { codecs };
+  }
+  // Solo los aparatos con decodificador de AV1 lo anuncian (iPhone 15 Pro, iPad y Mac con M3 en adelante).
+  if (v.codec === 'av1' && caps.av1 && v.profile === 'Main' && !v.dolby && /^yuv420p(10le)?$/.test(v.pixFmt)) {
+    return { codecs: `av01.0.${String(v.nivel).padStart(2, '0')}M.${v.pixFmt === 'yuv420p' ? '08' : '10'}` };
   }
   if (v.codec === 'h264' && v.pixFmt === 'yuv420p' && v.nivel <= 52) return { codecs: `avc1.6400${v.nivel.toString(16)}` };
   return null;
@@ -130,7 +144,7 @@ export async function peldanyos(ruta: string, bytes: number, info: MediaInfo, ca
   if (!v || !(info.duration > 0)) return [];
   const salida: Peldanyo[] = [];
   const esHdr = Boolean(v.hdr) || Boolean(v.dolby);
-  const original = codecOriginal(info);
+  const original = codecOriginal(info, caps);
   // Un HDR en una pantalla que no lo es va convertido: Safari descarta las calidades HDR y no quedaría ninguna.
   if (original && (!esHdr || caps.hdr10)) {
     const claves = await clavesDe(ruta, bytes);
@@ -410,7 +424,7 @@ function argumentos(p: PeticionApple, fichero: number, dir: string, prueba: bool
   const hevc = peldanyo.codec === 'hevc';
   let video: string[];
   if (copia) {
-    video = ['-c:v', 'copy', ...(info.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), '-strict', 'unofficial'];
+    video = ['-c:v', 'copy', ...(info.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...(nivelExagerado(info.video) ? CORREGIR_NIVEL : []), '-strict', 'unofficial'];
   } else if (esQsv) {
     const tono = info.video?.hdr && !hdr && config.tonemap ? ':tonemap=1' : '';
     video = [

@@ -180,6 +180,26 @@ test('la lista anuncia Dolby Vision 8.1 como suplemento y el HEVC como hvc1', { 
   assert.ok((await peldanyos(ruta, 1e8, cinco, todo)).every((p) => !p.original));
 });
 
+test('un 4K marcado como nivel 6.0 va original con la etiqueta corregida; un 8K, no', { skip: !hayFfmpeg }, async () => {
+  const ruta = join(datos, 'prueba.mkv');
+  const i = { ...info({ nivel: 180 }), duration: 20 };
+  const [p] = await peldanyos(ruta, 1e8, i, todo);
+  assert.ok(p.original);
+  assert.equal(p.codecs, 'hvc1.2.4.L153.B0');
+  const ocho = { ...i, video: { ...i.video, width: 7680, height: 4320 } };
+  assert.ok((await peldanyos(ruta, 1e8, ocho, todo)).every((x) => !x.original));
+});
+
+test('el AV1 va original solo al aparato que dice que lo lee', { skip: !hayFfmpeg }, async () => {
+  const ruta = join(datos, 'prueba.mkv');
+  const i = { ...info({ codec: 'av1', profile: 'Main', nivel: 12, hdr: 'HDR10' }), duration: 20 };
+  const [p] = await peldanyos(ruta, 1e8, i, { ...todo, av1: true });
+  assert.ok(p.original);
+  assert.equal(p.codecs, 'av01.0.12M.10');
+  assert.equal(p.rango, 'PQ');
+  assert.ok((await peldanyos(ruta, 1e8, i, todo)).every((x) => !x.original));
+});
+
 test('el sonido que sigue tras la última imagen no descarta el original', () => {
   const claves = [0, 10, 20, 30].map((t) => ({ t, byte: t * 1000 }));
   const trozos = trozosDeClaves(claves, 400);

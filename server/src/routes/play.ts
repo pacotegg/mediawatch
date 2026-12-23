@@ -28,6 +28,7 @@ import { creditosDeEpisodio } from '../media/creditos-episodio.ts';
 import { detectarPeliculas, jobPeliculas, pararPeliculas, resumenPeliculas, skipDePelicula } from '../media/creditos-detector.ts';
 import { jobIntroDB, pararIntroDB, sincronizarBibliotecaIntroDB } from '../media/sync-introdb.ts';
 import { currentUser, deFuera, paseDeVideo, requireUser, sesionDe } from './auth.ts';
+import { enCasa } from '../media/en-casa.ts';
 import type { ServerResponse } from 'node:http';
 import { estadoLimite, MENSAJE_LIMITE } from '../media/limite-diario.ts';
 import { mapaSubtitulos } from '../media/mapa-subtitulos.ts';
@@ -489,6 +490,7 @@ export default async function playRoutes(app: FastifyInstance) {
       bitrate: info.duration > 0 ? Math.round((statFichero.size * 8) / info.duration) : 0,
       video: info.video,
       plan,
+      enCasa: await enCasa(req),
       // Las calidades para iPhone, iPad y Safari; solo si las pide, que leer el índice toca el disco.
       ...((req.query as { apple?: string }).apple === '1'
         ? { calidades: (await peldanyos(row.path, statFichero.size, info, caps(req) as CapsApple)).map((p) => ({ nombre: p.nombre, legible: p.legible, ancho: p.ancho, alto: p.alto, rango: p.rango, tasa: p.media })) }
@@ -1046,7 +1048,7 @@ export default async function playRoutes(app: FastifyInstance) {
   };
   const arrastrarApple = (req: FastifyRequest, fileId: number, q: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    for (const k of ['audio', 'audiomode', 'normalize', 'audiodelay', 'hdr10', 'ac3', 'eac3']) if (q[k] !== undefined) p.set(k, String(q[k]));
+    for (const k of ['audio', 'audiomode', 'normalize', 'audiodelay', 'hdr10', 'ac3', 'eac3', 'av1']) if (q[k] !== undefined) p.set(k, String(q[k]));
     const pase = paseDeVideo(req, fileId);
     if (pase) p.set('pase', pase);
     const s = p.toString();
