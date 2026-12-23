@@ -315,7 +315,10 @@ const stmt = {
     RETURNING id`),
   clearTracks: db.prepare('DELETE FROM audio_tracks WHERE file_id = ?'),
   fileMedido: db.prepare('SELECT 1 AS si FROM media_files WHERE id = ? AND probed = 1'),
-  clearSubsExternos: db.prepare('DELETE FROM sub_tracks WHERE file_id = ? AND external IS NOT NULL'),
+  clearSubsIncrustados: db.prepare('DELETE FROM sub_tracks WHERE file_id = ? AND external IS NULL'),
+  subsExternos: db.prepare('SELECT id, external FROM sub_tracks WHERE file_id = ? AND external IS NOT NULL ORDER BY id'),
+  updateSubExterno: db.prepare('UPDATE sub_tracks SET codec = ?, language = ?, forced = ? WHERE id = ?'),
+  deleteSub: db.prepare('DELETE FROM sub_tracks WHERE id = ?'),
   audioMedido: db.prepare('SELECT 1 AS si FROM media_files WHERE id = ? AND probed = 1 AND EXISTS (SELECT 1 FROM audio_tracks WHERE file_id = ?)'),
   clearSubs: db.prepare('DELETE FROM sub_tracks WHERE file_id = ?'),
   addAudio: db.prepare('INSERT INTO audio_tracks (file_id, idx, codec, language, channels) VALUES (?,?,?,?,?)'),
@@ -364,8 +367,7 @@ function subtitulosDescargados(fileId: number) {
 function saveTracks(fileId: number, nfo: NfoData | null, subs: ReturnType<typeof externalSubs>) {
   // Medido por ffprobe: las pistas incrustadas ya son las del contenedor; solo se refrescan las de fuera (.srt).
   const medido = Boolean(stmt.fileMedido.get(fileId));
-  if (medido) stmt.clearSubsExternos.run(fileId);
-  else stmt.clearSubs.run(fileId);
+  if (!medido) stmt.clearSubsIncrustados.run(fileId);
   // El audio que ya midio ffprobe (indice de flujo real, Atmos, titulos) manda sobre el del .nfo: antes cada escaneo lo
   // borraba y, si el .nfo no traia audio, el fichero quedaba medido y mudo (254 de 5.671 el 20/10/2026).
   // Si el tamano cambia el upsert pone probed = 0 y vuelve a mandar el .nfo hasta que se mida de nuevo.
@@ -404,9 +406,22 @@ function saveTracks(fileId: number, nfo: NfoData | null, subs: ReturnType<typeof
     if (idiomasExternos.has(lang(s.language) ?? '?')) return;
     stmt.addSub.run(fileId, i, s.codec ?? 'embedded', lang(s.language) ?? null, 0, null);
   });
-  for (const s of todosSubs) {
-    stmt.addSub.run(fileId, null, s.codec, s.language ?? null, s.forced ? 1 : 0, s.path);
+  // Los externos conservan su fila mientras el fichero siga ahí: el desfase guardado y la elección del perfil van por
+  // `external-<id>`, y borrar y volver a crear en cada escaneo los dejaba apuntando a nada (23/12/2026).
+  const deAntes = new Map<string, number>();
+  for (const s of stmt.subsExternos.all(fileId) as { id: number; external: string }[]) {
+    if (deAntes.has(s.external)) stmt.deleteSub.run(s.id);
+    else deAntes.set(s.external, s.id);
   }
+  for (const s of todosSubs) {
+    const id = deAntes.get(s.path);
+    if (id === undefined) stmt.addSub.run(fileId, null, s.codec, s.language ?? null, s.forced ? 1 : 0, s.path);
+    else {
+      stmt.updateSubExterno.run(s.codec, s.language ?? null, s.forced ? 1 : 0, id);
+      deAntes.delete(s.path);
+    }
+  }
+  for (const id of deAntes.values()) stmt.deleteSub.run(id);
 }
 
 /** Se reescriben enteras en cada escaneo: mandan los ficheros del disco. */
