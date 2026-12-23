@@ -4,6 +4,9 @@ import { alPulsar, TECLA } from './nav.ts';
 import { fraseEn } from './frase';
 // El formato es el mismo en la web y en la tele: un solo descodificador.
 import { PintorPgs } from '../../web/src/lib/pgs.ts';
+import { ajustes, guardarAjustes } from './ajustes.ts';
+import { colocarPgs } from './colocar-pgs.ts';
+import { juntarLineas } from './lineas-sub.ts';
 import { aviso, avisoRapido, esc, marco } from './comun.ts';
 import { soyAdmin } from './menu.ts';
 import { recordarSerie, seleccion } from './pistas.ts';
@@ -44,6 +47,35 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
   /** Sube con cada pista elegida: una descarga que llega tarde de la pista ANTERIOR no pinta encima de la nueva. */
   let pedidoSub = 0;
   let pintorPgs: PintorPgs | null = null;
+  const lienzoPgs = marco.querySelector<HTMLCanvasElement>('[data-pgs]')!;
+  /** Lo que ocupa el subtítulo de imagen que hay puesto ahora, o null si no hay ninguno. */
+  let cajaPgs: [number, number, number, number] | null = null;
+  const colocarImagen = () => {
+    const a = ajustes();
+    lienzoPgs.style.transform = colocarPgs(cajaPgs, lienzoPgs.width, lienzoPgs.height, a.tamanoSubtitulos, a.subirSubtitulos);
+  };
+  /** La frase de texto que hay puesta, con sus cortes originales: al cambiar el tamaño se vuelve a repartir. */
+  let textoPuesto = '';
+  const ponerTextoSub = (texto: string) => {
+    textoPuesto = texto;
+    const lineas = juntarLineas(texto ? texto.split('\n') : [], (junta) => {
+      capaSubs.innerHTML = '<span style="display:inline-block;white-space:nowrap">' + esc(junta) + '</span>';
+      const hueco = getComputedStyle(capaSubs);
+      return (capaSubs.firstChild as HTMLElement).offsetWidth <= capaSubs.clientWidth - parseFloat(hueco.paddingLeft) - parseFloat(hueco.paddingRight);
+    });
+    capaSubs.innerHTML = lineas.map((l) => '<span>' + esc(l) + '</span>').join('');
+  };
+  /**
+   * Tamaño, fondo y altura elegidos. En los de texto, el CSS suma la altura a las dos que tienen (la normal y la de
+   * cuando están los controles a la vista); en los de imagen se mueve y agranda el lienzo.
+   */
+  const aplicarAspectoSubs = () => {
+    const a = ajustes();
+    capaSubs.className = 'subtitulos-tv sub-' + a.tamanoSubtitulos + (a.fondoSubtitulos === 'caja' ? ' con-caja' : '');
+    capaSubs.style.setProperty('--subir', a.subirSubtitulos + 'px');
+    if (capaSubs.innerHTML) ponerTextoSub(textoPuesto);
+    colocarImagen();
+  };
   const quitarPgs = () => {
     if (pintorPgs) pintorPgs.cerrar();
     pintorPgs = null;
@@ -82,13 +114,14 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
     if (pista && pista.codec === 'hdmv_pgs_subtitle') {
       // La imagen original, sin OCR. `reproductor.tiempo()` y no el reloj de AVPlay, que vuelve a cero en cada salto.
       pintorPgs = new PintorPgs(
-        marco.querySelector<HTMLCanvasElement>('[data-pgs]')!,
+        lienzoPgs,
         () => {
           const estado = vid.reproductor.estado();
           return estado === 'PLAYING' || estado === 'PAUSED' ? vid.reproductor.tiempo() - vid.retardoSubs / 1000 : null;
         },
         (ventana) => api.subtituloPgs(fileId, trackId, ventana),
         () => avisoRapido('No se pudieron cargar los subtítulos; se reintenta'),
+        (caja) => { cajaPgs = caja; colocarImagen(); },
       );
       return;
     }
@@ -132,10 +165,17 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
     const txt = fraseEn(vid.cuesExternos, segundos, vid.retardoSubs);
     if (txt !== textoSubExtActual) {
       textoSubExtActual = txt;
-      capaSubs.innerHTML = txt
-        ? txt.split('\n').map((l) => '<span>' + esc(l) + '</span>').join('')
-        : '';
+      ponerTextoSub(txt);
     }
+  };
+
+  const TAMANOS = [80, 100, 125, 150];
+  const NOMBRES = ['Pequeños', 'Normales', 'Grandes', 'Enormes'];
+  const describirAspecto = () => {
+    const a = ajustes();
+    const n = a.subirSubtitulos;
+    return (NOMBRES[TAMANOS.indexOf(a.tamanoSubtitulos)] || a.tamanoSubtitulos + ' %') + ' · ' +
+      (n === 0 ? 'altura de siempre' : Math.abs(n) + ' px más ' + (n > 0 ? 'arriba' : 'abajo'));
   };
 
   const menuSubtitulos = () => {
@@ -172,6 +212,7 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
       texto: 'Ajustar el desfase…',
       nota: vid.retardoSubs ? 'ahora: ' + (vid.retardoSubs / 1000).toFixed(1) + ' s' : 'ahora: sincronizados',
     });
+    opciones.push({ valor: -6, texto: 'Tamaño y posición…', nota: describirAspecto() });
     menuLista('Subtítulos', opciones, vid.subOrdinal, cambiarSubtitulo, () => alPulsar(vid.manejarTeclas), vid.anclaMenu());
   };
 
@@ -239,6 +280,10 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
     }
     if (n === -3) {
       panelDesfase();
+      return;
+    }
+    if (n === -6) {
+      panelAspecto();
       return;
     }
     vid.subOrdinal = n;
@@ -326,9 +371,7 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
       if (vid.cuesExternos.length > 0) {
         const txt = fraseEn(vid.cuesExternos, vid.reproductor.tiempo(), vid.retardoSubs);
         textoSubExtActual = txt;
-        capaSubs.innerHTML = txt
-          ? '<span>' + esc(txt).replace(/\n/g, '<br>') + '</span>'
-          : '';
+        ponerTextoSub(txt);
       }
     };
     refrescarSubEnPausa();
@@ -380,5 +423,86 @@ export function piezasSubtitulos(vid: Video): PiezasSubtitulos {
     });
   }
 
-  return { quitarPgs, subNativo, desfasarIncrustada, cargarSubExterno, pintarSubExt, menuSubtitulos };
+  /** Tamaño y altura en vivo, sobre la imagen en pausa. Cada cambio queda guardado (es el mismo ajuste que en Ajustes). */
+  function panelAspecto() {
+    const estabaReproduciendo = vid.reproductor.reproduciendo();
+    if (estabaReproduciendo) {
+      vid.reproductor.pausar();
+      vid.refrescarPlay();
+    }
+    osd.classList.remove('visible');
+    vid.enBotones = false;
+    vid.pintarFocoBotones();
+
+    const capa = document.createElement('div');
+    capa.className = 'capa capa-desfase-hud';
+    capa.innerHTML =
+      '<div class="panel-desfase-hud">' +
+      '<div class="desfase-titulo">Tamaño y posición de los subtítulos</div>' +
+      '<div class="desfase"><b data-valor></b></div>' +
+      '<p class="pista-ayuda">▲ / ▼ altura · ◄ / ► tamaño · Play pausar/reanudar · Volver, listo</p></div>';
+    marco.appendChild(capa);
+    const etiqueta = capa.querySelector<HTMLElement>('[data-valor]')!;
+
+    // Si justo ahora no hay ninguna frase en pantalla, una de muestra. Se quita al reanudar para no pisar las de verdad.
+    const MUESTRA = 'Una frase larga viene partida en dos,\ny con la letra pequeña cabe en una.';
+    // La frase de AVPlay se borra sola con un reloj que no se entera de la pausa: se para, para que no desaparezca
+    // mientras se ajusta, y al reanudar se le da un momento (la siguiente frase la sustituye antes si llega).
+    window.clearTimeout(vid.temporizadorSub);
+    const soltarFrase = () => {
+      if (capaSubs.innerHTML && !vid.cuesExternos.length) {
+        window.clearTimeout(vid.temporizadorSub);
+        const quitar = () => {
+          if (vid.reproductor.estado() === 'PAUSED') vid.temporizadorSub = window.setTimeout(quitar, 500);
+          else capaSubs.innerHTML = '';
+        };
+        vid.temporizadorSub = window.setTimeout(quitar, 1500);
+      }
+    };
+    const quitarMuestra = () => { if (textoPuesto === MUESTRA) ponerTextoSub(''); };
+    const pintar = () => {
+      aplicarAspectoSubs();
+      etiqueta.textContent = describirAspecto();
+      if (!vid.reproductor.reproduciendo() && !capaSubs.innerHTML && !cajaPgs) {
+        ponerTextoSub(MUESTRA);
+      }
+    };
+    pintar();
+
+    const cerrar = () => {
+      quitarMuestra();
+      if (capa.parentElement) capa.parentElement.removeChild(capa);
+      alPulsar(vid.manejarTeclas);
+      if (estabaReproduciendo && !vid.reproductor.reproduciendo()) vid.reproductor.reproducir();
+      soltarFrase();
+      vid.refrescarPlay();
+    };
+    const tamano = (paso: number) => {
+      const i = Math.max(0, TAMANOS.indexOf(ajustes().tamanoSubtitulos));
+      guardarAjustes({ tamanoSubtitulos: TAMANOS[Math.max(0, Math.min(TAMANOS.length - 1, i + paso))] });
+      pintar();
+    };
+    // Los mismos topes que en Ajustes: más arriba llega al centro de la pantalla y más abajo se sale.
+    const altura = (paso: number) => {
+      guardarAjustes({ subirSubtitulos: Math.max(-60, Math.min(360, ajustes().subirSubtitulos + paso)) });
+      pintar();
+    };
+
+    alPulsar((tecla) => {
+      if (tecla === TECLA.ARRIBA) altura(20);
+      else if (tecla === TECLA.ABAJO) altura(-20);
+      else if (tecla === TECLA.DERECHA) tamano(1);
+      else if (tecla === TECLA.IZQUIERDA) tamano(-1);
+      else if (tecla === TECLA.REPRODUCIR || tecla === TECLA.PAUSA || tecla === TECLA.PLAY_PAUSA) {
+        quitarMuestra();
+        vid.reproductor.alternarPausa();
+        if (vid.reproductor.reproduciendo()) soltarFrase();
+        else window.clearTimeout(vid.temporizadorSub);
+        vid.refrescarPlay();
+      } else if (tecla === TECLA.ENTRAR || tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE) cerrar();
+      return true;
+    });
+  }
+
+  return { aplicarAspectoSubs, ponerTextoSub, quitarPgs, subNativo, desfasarIncrustada, cargarSubExterno, pintarSubExt, menuSubtitulos };
 }

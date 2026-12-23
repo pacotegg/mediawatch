@@ -95,6 +95,8 @@ export type PiezasSubtitulos = {
   cargarSubExterno: (trackId: string, relevo?: boolean) => void;
   pintarSubExt: (segundos: number) => void;
   menuSubtitulos: () => void;
+  aplicarAspectoSubs: () => void;
+  ponerTextoSub: (texto: string) => void;
 };
 
 export type PiezasFlujo = {

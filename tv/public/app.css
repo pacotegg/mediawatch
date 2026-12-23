@@ -2328,6 +2328,9 @@ body.rend-rapido .lamina img {
   left: 0;
   width: 1920px;
   height: 1080px;
+  /* El lienzo toma la medida del subtítulo (1920x796 en panorámicas): sin esto se estira a lo alto. */
+  object-fit: contain;
+  transform-origin: 0 0;
 }
 
 .subtitulos-tv {

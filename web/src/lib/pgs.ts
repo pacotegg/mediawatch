@@ -151,12 +151,15 @@ export class PintorPgs {
   private tiempo: () => number | null;
   private pedir: (ventana: number) => Promise<ArrayBuffer>;
   private alFallar: () => void;
+  private alPintar?: (caja: [number, number, number, number] | null) => void;
 
-  constructor(lienzo: HTMLCanvasElement, tiempo: () => number | null, pedir: (ventana: number) => Promise<ArrayBuffer>, alFallar: () => void) {
+  constructor(lienzo: HTMLCanvasElement, tiempo: () => number | null, pedir: (ventana: number) => Promise<ArrayBuffer>, alFallar: () => void,
+    alPintar?: (caja: [number, number, number, number] | null) => void) {
     this.lienzo = lienzo;
     this.tiempo = tiempo;
     this.pedir = pedir;
     this.alFallar = alFallar;
+    this.alPintar = alPintar;
     // 40 ms: un fotograma a 25 por segundo.
     this.reloj = window.setInterval(() => this.paso(), 40);
   }
@@ -213,7 +216,7 @@ export class PintorPgs {
     // Se borra solo lo pintado antes: en la tele, limpiar el lienzo entero cuesta más.
     for (const r of this.sucio) cx.clearRect(r[0], r[1], r[2], r[3]);
     this.sucio = [];
-    if (!c) return;
+    if (!c) { if (this.alPintar) this.alPintar(null); return; }
     for (const q of c.partes) {
       const { w, h } = q.objeto;
       if (!w || !h) continue;
@@ -222,6 +225,13 @@ export class PintorPgs {
       imagen.data.set(pixeles(q.objeto, c.paleta));
       cx.putImageData(imagen, q.x - r[0], q.y - r[1], r[0], r[1], r[2], r[3]);
       this.sucio.push([q.x, q.y, r[2], r[3]]);
+    }
+    // Lo que ocupa en el lienzo, para quien quiera agrandarlo o moverlo (la tele).
+    if (this.alPintar) {
+      const p = this.sucio;
+      this.alPintar(p.length
+        ? [Math.min(...p.map((r) => r[0])), Math.min(...p.map((r) => r[1])), Math.max(...p.map((r) => r[0] + r[2])), Math.max(...p.map((r) => r[1] + r[3]))]
+        : null);
     }
   }
 }

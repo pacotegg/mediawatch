@@ -90,11 +90,6 @@ export function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: num
   // Nunca puede quedarse tapando el vídeo si el reloj no llegara a avanzar.
   window.setTimeout(() => quitarPortadaArranque(true), 20000);
 
-  pantalla.capaSubs.className = 'subtitulos-tv sub-' + aj.tamanoSubtitulos + (aj.fondoSubtitulos === 'caja' ? ' con-caja' : '');
-  // La altura elegida en Ajustes. El CSS la suma a las dos alturas que tiene el
-  // subtitulo (la normal y la de cuando estan los controles a la vista).
-  pantalla.capaSubs.style.setProperty('--subir', aj.subirSubtitulos + 'px');
-
   const estado: EstadoVideo = {
     ficha, fileId, episodeId, desde, alVolver, encadenado, extra, aj, fichero, ep, quitarPortadaArranque,
     ...pantalla,
@@ -149,6 +144,7 @@ export function pantallaReproductor(ficha: Ficha, fileId: number, episodeId: num
     ...piezasTeclas(vid),
   };
   Object.assign(vid, piezas);
+  vid.aplicarAspectoSubs();
   vid.reproductor = crearReproductor(vid);
 
   if (!ep && !extra && ficha.kind === 'movie') {

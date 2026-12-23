@@ -3,7 +3,8 @@ import { api } from './api.ts';
 import { alPulsar } from './nav.ts';
 import { Reproductor } from './player.ts';
 import { apuntar } from './registro.ts';
-import { avisoRapido, esc, marco } from './comun.ts';
+import { limpiarTextoAvplay } from './lineas-sub.ts';
+import { avisoRapido, marco } from './comun.ts';
 import { mostrarAvisoEdad } from './video-aviso-edad.ts';
 import type { Video } from './video-tipos.ts';
 
@@ -99,15 +100,12 @@ export function crearReproductor(vid: Video): Reproductor {
       // de ASS y sus saltos de línea propios. Los subtítulos los pinta la
       // aplicación: el reproductor no dibuja ninguno, y por eso antes elegirlos
       // no se notaba.
-      const limpio = texto.replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').trim();
+      const limpio = limpiarTextoAvplay(texto);
       if (!limpio) {
         capaSubs.innerHTML = '';
         return;
       }
-      capaSubs.innerHTML = limpio
-        .split('\n')
-        .map((l) => '<span>' + esc(l) + '</span>')
-        .join('');
+      vid.ponerTextoSub(limpio);
       /*
        * Se quita cuando toca. AVPlay dice cuánto dura cada línea en el primer
        * argumento de `onsubtitlechange`, y aquí se estaba ignorando: el texto
