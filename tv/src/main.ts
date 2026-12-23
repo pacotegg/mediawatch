@@ -110,7 +110,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.27';
+const VERSION_APP = '3.68.28';
 
 function versionTizen(): string {
   try {
@@ -2938,7 +2938,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
     notasHtml(ficha) +
     (premiosEnEspanol(ficha.premios) ? '<div class="linea-premios">' + esc(premiosEnEspanol(ficha.premios)) + '</div>' : '') +
 
-    (ficha.plot ? '<div class="sinopsis-caja" data-sinopsis><div class="sinopsis">' + esc(ficha.plot) + '</div></div>' : '') +
+    (ficha.plot ? '<div class="sinopsis-caja" data-sinopsis><div class="sinopsis">' + esc(ficha.plot) + '</div><span class="sinopsis-ok">OK · leer entera</span></div>' : '') +
     (direccion ? '<div class="direccion">Dirigida por ' + esc(direccion) + '</div>' : '') +
 
     // En flujo y no en posicion absoluta: a 730 px fijos acababan encima de
@@ -3067,11 +3067,12 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
     });
   }
   // Solo se puede enfocar si se corta: parar en un texto que ya se lee entero sería una pulsación de más.
+  // Con la ficha ya quieta: medirlo durante la transición salía ~50 ms peor en la QN93A (medianas de 8 aperturas, 23/12/2026).
   const cajaSinopsis = marco.querySelector<HTMLElement>('[data-sinopsis]');
-  if (cajaSinopsis && seCorta(cajaSinopsis.firstElementChild as HTMLElement)) {
+  if (cajaSinopsis) window.setTimeout(() => {
+    if (turno !== turnoPantalla || !cajaSinopsis.isConnected || !seCorta(cajaSinopsis.firstElementChild as HTMLElement)) return;
     cajaSinopsis.setAttribute('data-nav', '');
     cajaSinopsis.setAttribute('role', 'button');
-    cajaSinopsis.insertAdjacentHTML('beforeend', '<span class="sinopsis-ok">OK · leer entera</span>');
     indexarAdemas([cajaSinopsis]);
     cajaSinopsis.addEventListener('click', () => dialogoSinopsis({
       titulo: ficha.title,
@@ -3080,7 +3081,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
       pie: direccion ? 'Dirigida por ' + direccion : '',
       foto: ficha.has_poster ? imagen.poster(ficha.id, 500) : '',
     }));
-  }
+  }, 900);
   const cajaLogos = marco.querySelector<HTMLElement>('[data-logos-estudio]');
   if (cajaLogos) void pintarLogosEstudio(ficha.id, cajaLogos);
 
