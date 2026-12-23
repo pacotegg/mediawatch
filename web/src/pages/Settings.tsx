@@ -1,170 +1,141 @@
 import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Button, Field, Panel, Select, Slider, TextInput, Toggle } from '../components/Controls.tsx';
 import AnalysisPanels from '../components/AnalysisPanels.tsx';
 import Actividad from '../components/Actividad.tsx';
 import Historial from '../components/Historial.tsx';
-import { api, type User } from '../lib/api.ts';
+import { api, esApple, type User } from '../lib/api.ts';
+import { AUTOMATICA, ORIGINAL } from '../lib/calidad.ts';
 import { fileSize } from '../lib/format.ts';
 import { usePreferences } from '../lib/preferences.tsx';
 import { t } from '../lib/i18n.ts';
 
 const TABS = [
-  { key: 'playback', label: 'Reproducción' },
-  { key: 'audio', label: 'Audio' },
-  { key: 'subtitles', label: 'Subtítulos' },
-  { key: 'library', label: 'Biblioteca' },
-  { key: 'analysis', label: 'Análisis' },
-  { key: 'usuarios', label: 'Usuarios' },
-  { key: 'pin', label: 'PIN' },
-  { key: 'actividad', label: 'Actividad' },
-  { key: 'historial', label: 'Mi historial' },
-  { key: 'server', label: 'Servidor' },
-  { key: 'licencia', label: 'Coleccionista' },
+  { key: 'reproduccion', label: 'Reproducción' },
+  { key: 'apariencia', label: 'Apariencia' },
+  { key: 'cuenta', label: 'Mi cuenta' },
+  { key: 'servidor', label: 'Servidor' },
 ] as const;
-
 type Tab = (typeof TABS)[number]['key'];
 
-function PlaybackTab() {
+/** Lo del servidor, solo para el administrador. Cada apartado pide sus datos al abrirlo, no todos a la vez. */
+const APARTADOS = [
+  { key: 'estado', label: 'Estado' },
+  { key: 'biblioteca', label: 'Biblioteca' },
+  { key: 'usuarios', label: 'Usuarios' },
+  { key: 'analisis', label: 'Análisis' },
+  { key: 'avanzado', label: 'Avanzado' },
+  { key: 'licencia', label: 'Coleccionista' },
+] as const;
+type Apartado = (typeof APARTADOS)[number]['key'];
+
+/** Sin teclado no pintan nada los saltos con mayúsculas; y en iPhone y iPad el volumen solo lo mueven los botones. */
+const TACTIL = matchMedia('(pointer: coarse)').matches;
+const APPLE = esApple();
+
+const ALTURAS_CALIDAD = [
+  { value: 1080, label: '1080p' },
+  { value: 720, label: '720p' },
+  { value: 480, label: '480p' },
+];
+
+function ReproduccionTab() {
   const { prefs, update } = usePreferences();
   const p = prefs.playback;
-  return (
-    <Panel title="Reproducción" subtitle="Cómo empieza y se comporta el vídeo en este perfil.">
-      <Field label="Calidad máxima" hint="La mejor posible es el original cuando el dispositivo y la conexión pueden. Bajarla obliga a transcodificar, útil en móviles o wifi flojo.">
-        <Select
-          value={p.maxHeight}
-          onChange={(maxHeight) => update('playback', { maxHeight })}
-          options={[
-            { value: 0, label: 'La mejor posible' },
-            { value: 1080, label: '1080p' },
-            { value: 720, label: '720p' },
-            { value: 480, label: '480p' },
-          ]}
-        />
-      </Field>
-      <Field
-        label="Adaptar la calidad a la red"
-        hint="Fuera de casa el vídeo se parte en trozos de 4 s y se ofrecen tres calidades: si la línea baja, el reproductor cambia solo, y si falla un trozo se reintenta ese trozo en vez de cortarse la película. En la red local no hace falta, porque la tubería directa no recodifica nada."
-      >
-        <Select
-          value={p.adaptativo}
-          onChange={(adaptativo) => update('playback', { adaptativo })}
-          options={[
-            { value: 'auto', label: 'Solo fuera de casa' },
-            { value: 'siempre', label: 'Siempre' },
-            { value: 'nunca', label: 'Nunca' },
-          ]}
-        />
-      </Field>
-      <Field label="Reanudar donde lo dejaste" hint="Si se desactiva, todo empieza desde el principio.">
-        <Toggle checked={p.resume} onChange={(resume) => update('playback', { resume })} />
-      </Field>
-      <Field label="Siguiente episodio automático" hint="Al terminar un episodio salta al siguiente de la temporada.">
-        <Toggle checked={p.autoPlayNext} onChange={(autoPlayNext) => update('playback', { autoPlayNext })} />
-      </Field>
-      <Field label="Modo maratón (saltar intro)" hint="Al encadenar episodios de series, salta la cabecera e intro automáticamente.">
-        <Toggle checked={p.autoSkipIntro} onChange={(autoSkipIntro) => update('playback', { autoSkipIntro })} />
-      </Field>
-      <Field label="Música de cabecera en ficha" hint="Suena la sintonía oficial al abrir la ficha de una película o serie.">
-        <Toggle checked={prefs.interface.sintoniaFicha} onChange={(sintoniaFicha) => update('interface', { sintoniaFicha })} />
-      </Field>
-      <Field label="Tráiler en portada" hint="Reproduce el tráiler oficial en segundo plano en la cabecera principal con control de sonido.">
-        <Toggle checked={prefs.interface.heroTrailer ?? true} onChange={(heroTrailer) => update('interface', { heroTrailer })} />
-      </Field>
-      <Field label="Reducir movimiento" hint="Quita animaciones y transiciones (también el giro del disco del estuche).">
-        <Toggle checked={prefs.interface.reduceMotion} onChange={(reduceMotion) => update('interface', { reduceMotion })} />
-      </Field>
-      <Field label="Estuche coleccionista 3D" hint="Muestra el cartel en perspectiva 3D con el disco (discart) físico extraíble.">
-        <Toggle checked={prefs.interface.case3D} onChange={(case3D) => update('interface', { case3D })} />
-      </Field>
-      <Field label={t('uiLanguage', prefs.interface.language)} hint={t('uiLanguageHint', prefs.interface.language)}>
-        <Select
-          value={prefs.interface.language}
-          onChange={(language) => update('interface', { language: language as 'en' | 'es' })}
-          options={[
-            { value: 'en', label: 'English' },
-            { value: 'es', label: 'Español' },
-          ]}
-        />
-      </Field>
-      <Field label="Salto corto" hint="Flechas izquierda y derecha.">
-        <Select
-          value={p.seekStep}
-          onChange={(seekStep) => update('playback', { seekStep })}
-          options={[5, 10, 15, 30].map((v) => ({ value: v, label: `${v} segundos` }))}
-        />
-      </Field>
-      <Field label="Salto largo" hint="Mayúsculas + flechas.">
-        <Select
-          value={p.seekStepLarge}
-          onChange={(seekStepLarge) => update('playback', { seekStepLarge })}
-          options={[30, 60, 120, 300].map((v) => ({ value: v, label: v >= 60 ? `${v / 60} minuto${v > 60 ? 's' : ''}` : `${v} segundos` }))}
-        />
-      </Field>
-    </Panel>
-  );
-}
-
-function AudioTab() {
-  const { prefs, update } = usePreferences();
   const a = prefs.audio;
-  return (
-    <Panel title="Audio" subtitle="Se aplica al elegir pista y al transcodificar.">
-      <Field
-        label="Mezcla de diálogos"
-        hint="Al bajar un 5.1 a estéreo el canal central queda enterrado bajo música y efectos. «Diálogos» lo realza (+8 dB medidos); «Noche» además comprime las escenas fuertes para no despertar a nadie."
-      >
-        <Select
-          value={a.mode}
-          onChange={(mode) => update('audio', { mode })}
-          options={[
-            { value: 'normal', label: 'Normal' },
-            { value: 'dialogue', label: 'Diálogos realzados' },
-            { value: 'night', label: 'Modo noche' },
-          ]}
-        />
-      </Field>
-      <Field
-        label="Mezclar a estéreo"
-        hint="Recomendado: los navegadores manejan mal el 5.1 y suelen dejar los diálogos bajos. Desactívalo solo si escuchas por un equipo con decodificador."
-      >
-        <Toggle checked={a.downmixStereo} onChange={(downmixStereo) => update('audio', { downmixStereo })} />
-      </Field>
-      <Field label="Normalizar volumen" hint="Iguala el nivel entre películas para que no haya que tocar el mando de noche. Requiere transcodificar el audio.">
-        <Toggle checked={a.normalize} onChange={(normalize) => update('audio', { normalize })} />
-      </Field>
-      <Field label="Volumen inicial">
-        <Slider value={Math.round(a.defaultVolume * 100)} min={10} max={100} step={5} suffix="%" onChange={(v) => update('audio', { defaultVolume: v / 100 })} />
-      </Field>
-    </Panel>
-  );
-}
-
-function SubtitlesTab() {
-  const { prefs, update } = usePreferences();
   const s = prefs.subtitles;
-  const [fetchFor, setFetchFor] = useState('');
-
-  const { data: available } = useQuery({ queryKey: ['subs-available'], queryFn: api.subtitlesAvailable });
-  // Igual que en la transcripción: si no se invalida al arrancar, el estado se
-  // queda congelado y parece que el botón no hace nada.
-  const cola = useQueryClient();
-  const { data: job } = useQuery({
-    queryKey: ['subs-job'],
-    queryFn: api.subtitlesJob,
-    refetchInterval: (q) => (q.state.data?.running ? 1500 : 20000),
-    refetchIntervalInBackground: true,
-  });
-
-  const start = useMutation({
-    mutationFn: () => api.subtitlesFetch({ fileId: Number(fetchFor), languages: 'es,en', forced: true }),
-    onSuccess: () => cola.invalidateQueries({ queryKey: ['subs-job'] }),
-  });
-
+  const calidades = [{ value: ORIGINAL, label: 'Original' }, { value: AUTOMATICA, label: 'Automática' }, ...ALTURAS_CALIDAD];
   return (
     <div className="space-y-5">
-      <Panel title="Subtítulos" subtitle="Aspecto del texto y tamaño.">
+      <Panel title="Calidad" subtitle="«Original» no convierte la imagen si este aparato la admite. «Automática» sube y baja con la conexión.">
+        <Field label="En casa">
+          <Select value={p.calidadCasa} onChange={(calidadCasa) => update('playback', { calidadCasa })} options={calidades} />
+        </Field>
+        <Field label="Fuera de casa">
+          <Select value={p.calidadFuera} onChange={(calidadFuera) => update('playback', { calidadFuera })} options={calidades} />
+        </Field>
+        <Field label="Descargas" hint="La que sale marcada; se puede cambiar en cada descarga.">
+          <Select
+            value={p.descarga}
+            onChange={(descarga) => update('playback', { descarga })}
+            options={[
+              { value: 'apple', label: 'Original' },
+              { value: 'fhd', label: '1080p' },
+              { value: 'tablet', label: '720p' },
+              { value: 'movil', label: '480p' },
+            ]}
+          />
+        </Field>
+      </Panel>
+
+      <Panel title="Al ver">
+        <Field label="Reanudar donde lo dejaste">
+          <Toggle checked={p.resume} onChange={(resume) => update('playback', { resume })} />
+        </Field>
+        <Field label="Siguiente episodio automático">
+          <Toggle checked={p.autoPlayNext} onChange={(autoPlayNext) => update('playback', { autoPlayNext })} />
+        </Field>
+        <Field label="Saltar cabecera y resumen" hint="En las series, sin tocar nada.">
+          <Toggle checked={p.autoSkipIntro} onChange={(autoSkipIntro) => update('playback', { autoSkipIntro })} />
+        </Field>
+        <Field label={TACTIL ? 'Avanzar y retroceder' : 'Salto corto'} hint={TACTIL ? undefined : 'Flechas izquierda y derecha.'}>
+          <Select
+            value={p.seekStep}
+            onChange={(seekStep) => update('playback', { seekStep })}
+            options={[5, 10, 15, 30].map((v) => ({ value: v, label: `${v} segundos` }))}
+          />
+        </Field>
+        {!TACTIL && (
+          <Field label="Salto largo" hint="Mayúsculas + flechas.">
+            <Select
+              value={p.seekStepLarge}
+              onChange={(seekStepLarge) => update('playback', { seekStepLarge })}
+              options={[30, 60, 120, 300].map((v) => ({ value: v, label: v >= 60 ? `${v / 60} minuto${v > 60 ? 's' : ''}` : `${v} segundos` }))}
+            />
+          </Field>
+        )}
+      </Panel>
+
+      <Panel title="Sonido">
+        <Field label="Idioma al empezar" hint="Si en un título eliges otro, se recuerda.">
+          <Select
+            value={a.idioma}
+            onChange={(idioma) => update('audio', { idioma })}
+            options={[
+              { value: 'spa', label: 'Español, si lo trae' },
+              { value: 'orig', label: 'El del fichero' },
+            ]}
+          />
+        </Field>
+        <Field label="Modo de escucha" hint="«Diálogos» sube las voces; «Noche» además baja las escenas fuertes. Los dos convierten el sonido, no la imagen.">
+          <Select
+            value={a.mode}
+            onChange={(mode) => update('audio', { mode })}
+            options={[
+              { value: 'normal', label: 'Normal' },
+              { value: 'dialogue', label: 'Diálogos realzados' },
+              { value: 'night', label: 'Noche' },
+            ]}
+          />
+        </Field>
+        <Field label="Igualar el volumen" hint="Entre unas películas y otras. También convierte el sonido.">
+          <Toggle checked={a.normalize} onChange={(normalize) => update('audio', { normalize })} />
+        </Field>
+        {!APPLE && (
+          <Field label="Mezclar a estéreo" hint="Quítalo solo si escuchas por un equipo con 5.1.">
+            <Toggle checked={a.downmixStereo} onChange={(downmixStereo) => update('audio', { downmixStereo })} />
+          </Field>
+        )}
+        {!(APPLE && TACTIL) && (
+          <Field label="Volumen inicial">
+            <Slider value={Math.round(a.defaultVolume * 100)} min={10} max={100} step={5} suffix="%" onChange={(v) => update('audio', { defaultVolume: v / 100 })} />
+          </Field>
+        )}
+      </Panel>
+
+      <Panel title="Subtítulos">
         <Field label="Tamaño del texto">
           <Slider value={s.size} min={60} max={220} step={10} suffix="%" onChange={(size) => update('subtitles', { size })} />
         </Field>
@@ -193,7 +164,61 @@ function SubtitlesTab() {
           />
         </Field>
       </Panel>
+    </div>
+  );
+}
 
+function AparienciaTab() {
+  const { prefs, update } = usePreferences();
+  const v = prefs.interface;
+  return (
+    <Panel title="Apariencia">
+      <Field label={t('uiLanguage', v.language)} hint={t('uiLanguageHint', v.language)}>
+        <Select
+          value={v.language}
+          onChange={(language) => update('interface', { language: language as 'en' | 'es' })}
+          options={[
+            { value: 'en', label: 'English' },
+            { value: 'es', label: 'Español' },
+          ]}
+        />
+      </Field>
+      <Field label="Tráiler en portada" hint="De fondo, en la cabecera.">
+        <Toggle checked={v.heroTrailer ?? true} onChange={(heroTrailer) => update('interface', { heroTrailer })} />
+      </Field>
+      <Field label="Música de cabecera en ficha">
+        <Toggle checked={v.sintoniaFicha} onChange={(sintoniaFicha) => update('interface', { sintoniaFicha })} />
+      </Field>
+      <Field label="Estuche coleccionista 3D" hint="El cartel en perspectiva, con su disco.">
+        <Toggle checked={v.case3D} onChange={(case3D) => update('interface', { case3D })} />
+      </Field>
+      <Field label="Reducir movimiento" hint="Quita animaciones y transiciones.">
+        <Toggle checked={v.reduceMotion} onChange={(reduceMotion) => update('interface', { reduceMotion })} />
+      </Field>
+    </Panel>
+  );
+}
+
+function BuscarSubtitulosPanel() {
+  const [fetchFor, setFetchFor] = useState('');
+
+  const { data: available } = useQuery({ queryKey: ['subs-available'], queryFn: api.subtitlesAvailable });
+  // Igual que en la transcripción: si no se invalida al arrancar, el estado se
+  // queda congelado y parece que el botón no hace nada.
+  const cola = useQueryClient();
+  const { data: job } = useQuery({
+    queryKey: ['subs-job'],
+    queryFn: api.subtitlesJob,
+    refetchInterval: (q) => (q.state.data?.running ? 1500 : 20000),
+    refetchIntervalInBackground: true,
+  });
+
+  const start = useMutation({
+    mutationFn: () => api.subtitlesFetch({ fileId: Number(fetchFor), languages: 'es,en', forced: true }),
+    onSuccess: () => cola.invalidateQueries({ queryKey: ['subs-job'] }),
+  });
+
+  return (
       <Panel
         title="Buscar subtítulos que faltan"
         subtitle="Usa el buscador del pipeline: mira primero en tu propia biblioteca, luego OpenSubtitles por hash del fichero, y comprueba la sincronía contra el audio antes de aceptar nada. Si no puede demostrar que encaja, lo rechaza."
@@ -226,7 +251,6 @@ function SubtitlesTab() {
           </>
         )}
       </Panel>
-    </div>
   );
 }
 
@@ -234,11 +258,8 @@ function LibraryTab() {
   const queryClient = useQueryClient();
   const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: api.stats });
   const { data: libraries } = useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
-  const { data: sessions } = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: 4000 });
   const { data: serverSettings } = useQuery({ queryKey: ['server-settings'], queryFn: api.serverSettings });
   const [message, setMessage] = useState('');
-  const [code, setCode] = useState('');
-  const [pairResult, setPairResult] = useState('');
 
   const [modalLib, setModalLib] = useState(false);
   const [libNombre, setLibNombre] = useState('Películas');
@@ -263,14 +284,6 @@ function LibraryTab() {
       queryClient.invalidateQueries({ queryKey: ['libraries'] });
       queryClient.invalidateQueries({ queryKey: ['server-settings'] });
       scan.mutate();
-    },
-  });
-
-  const pair = useMutation({
-    mutationFn: () => api.pairDevice(code),
-    onSuccess: (r) => {
-      setPairResult(`Televisión conectada al perfil de ${r.user}.`);
-      setCode('');
     },
   });
 
@@ -411,24 +424,23 @@ function LibraryTab() {
         )}
       </Panel>
 
-      <Panel title="Reproducciones activas" subtitle="Qué está sirviendo el servidor ahora mismo y en qué modo.">
-        {sessions && sessions.length > 0 ? (
-          <div className="space-y-2">
-            {sessions.map((s) => (
-              <div key={s.id} className="rounded-xl bg-white/4 px-3 py-2.5 text-[13px]">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium">{s.title}</span>
-                  <span className="rounded-md bg-accent/18 px-2 py-0.5 text-[11px] text-accent-soft">{s.mode}</span>
-                </div>
-                {s.reasons.length > 0 && <div className="mt-1 text-[11px] text-mist-600">{s.reasons.join(' · ')}</div>}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-mist-500">Nadie está viendo nada ahora mismo.</p>
-        )}
-      </Panel>
+      {message && <p className="text-center text-sm text-mist-400">{message}</p>}
+    </div>
+  );
+}
 
+function EmparejarPanel() {
+  const [code, setCode] = useState('');
+  const [pairResult, setPairResult] = useState('');
+  const pair = useMutation({
+    mutationFn: () => api.pairDevice(code),
+    onSuccess: (r) => {
+      setPairResult(`Televisión conectada al perfil de ${r.user}.`);
+      setCode('');
+    },
+  });
+
+  return (
       <Panel
         title="Emparejar televisión"
         subtitle="La app de la tele muestra un código de seis cifras. Escríbelo aquí y quedará conectada a tu perfil, sin tener que teclear contraseñas con el mando."
@@ -444,9 +456,6 @@ function LibraryTab() {
         {pairResult && <p className="text-[13px] text-emerald-400">{pairResult}</p>}
         {pair.error && <p className="text-[13px] text-red-400">{(pair.error as Error).message}</p>}
       </Panel>
-
-      {message && <p className="text-center text-sm text-mist-400">{message}</p>}
-    </div>
   );
 }
 
@@ -1000,7 +1009,7 @@ function PinTab() {
           inputMode="numeric"
           value={repetido}
           onChange={(e) => setRepetido(e.target.value.replace(/\D/g, ''))}
-          placeholder="Reptelo"
+          placeholder="Repítelo"
           className="w-full rounded-xl bg-white/6 px-4 py-2.5 text-[14px] outline-none ring-1 ring-white/10 focus:ring-white/25"
         />
         {nuevo !== repetido && repetido.length > 0 && (
@@ -1238,7 +1247,7 @@ function MiniaturasPanel() {
   );
 }
 
-function ServerTab() {
+function AvanzadoTab() {
   const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ['server-settings'], queryFn: api.serverSettings });
   const [caps, setCaps] = useState<Awaited<ReturnType<typeof api.capabilities>> | null>(null);
@@ -1270,8 +1279,8 @@ function ServerTab() {
   return (
     <div className="space-y-5">
       <Panel
-        title="Hardware"
-        subtitle="Prueba de verdad cada codificador con una película tuya, en vez de fiarse de lo que ffmpeg dice traer compilado."
+        title="Hardware de este servidor"
+        subtitle="Mide el ordenador que convierte los vídeos, no el aparato en el que estás. Lo que admite cada iPhone, iPad, tele o navegador se detecta solo al reproducir. Solo hace falta si cambias de gráfica."
         action={<Button variant="ghost" onClick={() => detect.mutate()} disabled={detect.isPending}>{detect.isPending ? 'Probando…' : 'Detectar'}</Button>}
       >
         {detect.isPending && <p className="text-[13px] text-mist-500">Codificando fragmentos de prueba. Tarda entre medio minuto y dos minutos.</p>}
@@ -1314,7 +1323,7 @@ function ServerTab() {
         {!caps && !detect.isPending && <p className="text-[13px] text-mist-500">Sin datos todavía. Pulsa «Detectar» para medir este equipo.</p>}
       </Panel>
 
-      <Panel title="Transcodificación">
+      <Panel title="Conversión" subtitle="Solo se usa cuando un aparato no puede con el original.">
         <Field label="Aceleración por hardware" hint="Quick Sync usa la GPU Intel. Sin ella, todo recae en la CPU.">
           <Select
             value={settings?.hwaccel ?? 'qsv'}
@@ -1332,8 +1341,8 @@ function ServerTab() {
             value={settings?.transcodeCodec ?? 'h264'}
             onChange={(transcodeCodec) => save.mutate({ transcodeCodec: transcodeCodec as any })}
             options={[
-              { value: 'h264', label: 'H.264 / AVC (Recomendado · compatibilidad universal)' },
-              { value: 'hevc', label: 'HEVC / H.265 (Ahorro de ancho de banda · clientes modernos)' },
+              { value: 'h264', label: 'H.264 (recomendado)' },
+              { value: 'hevc', label: 'HEVC' },
             ]}
           />
         </Field>
@@ -1344,14 +1353,9 @@ function ServerTab() {
           <Toggle checked={settings?.tonemap ?? true} onChange={(tonemap) => save.mutate({ tonemap })} />
         </Field>
         <Field label="Carpeta temporal">
-          <span className="font-mono text-[12px] text-mist-500">{settings?.transcodeDir}</span>
+          <span className="block max-w-[45vw] text-right font-mono text-[12px] break-all text-mist-500 sm:max-w-80">{settings?.transcodeDir}</span>
         </Field>
       </Panel>
-
-      <MantenimientoPanel />
-
-      <MiniaturasPanel />
-      <CapitulosPanel />
 
       {message && <p className="text-center text-sm text-mist-400">{message}</p>}
     </div>
@@ -1543,7 +1547,7 @@ function TabsBar({
           <button
             key={t.key}
             onClick={() => onSelectTab(t.key as Tab)}
-            className={`relative shrink-0 rounded-full px-4 py-1.5 text-[13px] transition-colors duration-200 ${
+            className={`relative shrink-0 rounded-full px-2.5 py-1.5 text-[12.5px] sm:px-4 sm:text-[13px] transition-colors duration-200 ${
               activeTab === t.key ? 'text-ink-950' : 'text-mist-400 hover:text-mist-100'
             }`}
           >
@@ -1579,34 +1583,61 @@ function TabsBar({
   );
 }
 
+function CuentaTab({ admin }: { admin: boolean }) {
+  return (
+    <div className="space-y-5">
+      <EmparejarPanel />
+      {/* El administrador cambia el suyo en Servidor → Usuarios. */}
+      {!admin && <section className="glass rounded-[var(--radius-panel)] p-6"><PinTab /></section>}
+      <Historial />
+    </div>
+  );
+}
+
+function ServidorTab({ apartado, elegir }: { apartado: Apartado; elegir: (a: Apartado) => void }) {
+  return (
+    <>
+      <div className="mb-5 flex flex-wrap gap-2">
+        {APARTADOS.map((x) => (
+          <button
+            key={x.key}
+            onClick={() => elegir(x.key)}
+            aria-pressed={apartado === x.key}
+            className={`min-h-9 rounded-full px-3.5 text-[12.5px] transition-colors ${apartado === x.key ? 'bg-accent/18 text-accent-soft ring-1 ring-accent/40' : 'bg-white/6 text-mist-400 hover:bg-white/12 hover:text-mist-100'}`}
+          >
+            {x.label}
+          </button>
+        ))}
+      </div>
+      {apartado === 'estado' && <div className="space-y-5"><MantenimientoPanel /><Actividad /></div>}
+      {apartado === 'biblioteca' && <div className="space-y-5"><LibraryTab /><MiniaturasPanel /><CapitulosPanel /><BuscarSubtitulosPanel /></div>}
+      {apartado === 'usuarios' && <UsuariosTab />}
+      {apartado === 'analisis' && <AnalysisPanels />}
+      {apartado === 'avanzado' && <AvanzadoTab />}
+      {apartado === 'licencia' && <LicenciaTab />}
+    </>
+  );
+}
+
 export default function Settings() {
-  const [tab, setTab] = useState<Tab>('playback');
+  // En la dirección, para que «atrás» y recargar vuelvan al mismo sitio.
+  const [params, setParams] = useSearchParams();
   const { data: yo } = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: Infinity });
-  // Solo el administrador ve gestión, escaneo, análisis y servidor. Los demás solo ven sus preferencias personales y PIN.
-  const pestanas = TABS.filter((t) => {
-    const soloAdmin = ['usuarios', 'actividad', 'server', 'library', 'analysis', 'licencia'];
-    if (soloAdmin.includes(t.key)) return yo?.is_admin === 1;
-    if (t.key === 'pin') return yo?.is_admin !== 1;
-    return true;
-  });
+  const admin = yo?.is_admin === 1;
+  const pestanas = TABS.filter((x) => x.key !== 'servidor' || admin);
+  const tab = pestanas.find((x) => x.key === params.get('ver'))?.key ?? 'reproduccion';
+  const apartado = APARTADOS.find((x) => x.key === params.get('apartado'))?.key ?? 'estado';
 
   return (
     <div className="mx-auto max-w-3xl px-4 page-pt page-pb sm:px-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Ajustes</h1>
 
-      <TabsBar tabs={pestanas} activeTab={tab} onSelectTab={setTab} />
+      <TabsBar tabs={pestanas} activeTab={tab} onSelectTab={(ver) => setParams({ ver }, { replace: true })} />
 
-      {tab === 'playback' && <PlaybackTab />}
-      {tab === 'audio' && <AudioTab />}
-      {tab === 'subtitles' && <SubtitlesTab />}
-      {tab === 'library' && <LibraryTab />}
-      {tab === 'analysis' && <AnalysisPanels />}
-      {tab === 'usuarios' && <UsuariosTab />}
-      {tab === 'pin' && <PinTab />}
-      {tab === 'actividad' && <Actividad />}
-      {tab === 'historial' && <Historial />}
-      {tab === 'server' && <ServerTab />}
-      {tab === 'licencia' && <LicenciaTab />}
+      {tab === 'reproduccion' && <ReproduccionTab />}
+      {tab === 'apariencia' && <AparienciaTab />}
+      {tab === 'cuenta' && <CuentaTab admin={admin} />}
+      {tab === 'servidor' && <ServidorTab apartado={apartado} elegir={(x) => setParams({ ver: 'servidor', apartado: x }, { replace: true })} />}
     </div>
   );
 }

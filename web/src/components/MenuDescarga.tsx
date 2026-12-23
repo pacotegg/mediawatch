@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, esApple, type CodecDescarga, type PerfilDescarga, type PlayInfo } from '../lib/api.ts';
+import { pistaDeEntrada } from '../lib/calidad.ts';
+import { usePreferences } from '../lib/preferences.tsx';
 import { fileSize, languageName } from '../lib/format.ts';
 
 /** Vídeo + audio, en kbps: lo mismo que pide el servidor (`descarga-apple.ts`). `apple` no recodifica casi nunca. */
@@ -38,6 +40,7 @@ function Interruptor({ texto, pie, activo, cambiar }: { texto: string; pie?: str
 /** Elegir la copia: tamaño, idioma y subtítulos antes de pedirla. Hoja desde abajo en el móvil, ventana en lo demás. */
 export default function MenuDescarga({ fileId, titulo, alCerrar }: { fileId: number; titulo: string; alCerrar: () => void }) {
   const { data: info, error } = useQuery({ queryKey: ['play-info-descarga', fileId], queryFn: () => api.playInfo(fileId), retry: false });
+  const { prefs } = usePreferences();
   const [perfil, setPerfil] = useState<PerfilDescarga | null>(null);
   const [audio, setAudio] = useState<number | null>(null);
   const [subs, setSubs] = useState(true);
@@ -68,8 +71,8 @@ export default function MenuDescarga({ fileId, titulo, alCerrar }: { fileId: num
     return l;
   }, [info]);
 
-  const elegido = perfil ?? (opciones.some(([p]) => p === 'fhd') ? 'fhd' : 'apple');
-  const pista = audio ?? info?.audio.find((a) => a.default)?.id ?? info?.audio[0]?.id ?? null;
+  const elegido = perfil ?? (opciones.some(([p]) => p === prefs.playback.descarga) ? prefs.playback.descarga : 'apple');
+  const pista = audio ?? (info ? pistaDeEntrada(info.audio, prefs.audio.idioma)?.id : null) ?? null;
   const conSubs = info?.subtitles.some((s) => !/pgs|dvd/.test(s.codec)) ?? false;
   const recodifica = elegido !== 'original' && elegido !== 'apple';
 

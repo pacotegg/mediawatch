@@ -1,3 +1,4 @@
+import { calidadesGuardadas } from './calidad.ts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export type Preferences = {
@@ -8,14 +9,21 @@ export type Preferences = {
     autoSkipIntro: boolean;
     seekStep: number;
     seekStepLarge: number;
-    /** Trocear en HLS para que la calidad se adapte a la red. */
+    /** De antes de separar casa y fuera: ya no se cambia, solo se lee (`calidadesGuardadas`). */
     adaptativo: 'auto' | 'siempre' | 'nunca';
+    /** Altura, `ORIGINAL` o `AUTOMATICA` (lib/calidad.ts). */
+    calidadCasa: number;
+    calidadFuera: number;
+    /** El perfil de descarga que sale marcado. */
+    descarga: 'apple' | 'fhd' | 'tablet' | 'movil';
   };
   audio: {
     downmixStereo: boolean;
     normalize: boolean;
     defaultVolume: number;
     mode: 'normal' | 'dialogue' | 'night';
+    /** Con qué idioma empezar: español si lo trae, o el del fichero. */
+    idioma: 'spa' | 'orig';
   };
   subtitles: {
     size: number;
@@ -34,8 +42,8 @@ export type Preferences = {
 };
 
 export const DEFAULTS: Preferences = {
-  playback: { maxHeight: 0, resume: true, autoPlayNext: true, autoSkipIntro: true, seekStep: 10, seekStepLarge: 60, adaptativo: 'auto' },
-  audio: { downmixStereo: true, normalize: false, defaultVolume: 1, mode: 'normal' },
+  playback: { maxHeight: 0, resume: true, autoPlayNext: true, autoSkipIntro: true, seekStep: 10, seekStepLarge: 60, adaptativo: 'auto', calidadCasa: -1, calidadFuera: 0, descarga: 'fhd' },
+  audio: { downmixStereo: true, normalize: false, defaultVolume: 1, mode: 'normal', idioma: 'orig' },
   subtitles: { size: 100, color: '#ffffff', background: 'shadow', offset: 0 },
   interface: { reduceMotion: false, showWatched: true, sintoniaFicha: false, heroTrailer: true, case3D: true, language: 'en' },
 };
@@ -65,9 +73,11 @@ function conValoresPorDefecto(stored: Partial<Preferences> | null | undefined): 
   const hasExistingData = Boolean(stored && Object.keys(stored).length > 0);
   const fallbackLang = hasExistingData ? 'es' : 'en';
 
+  const idioma = (stored?.interface?.language ?? fallbackLang) === 'es' ? 'spa' : 'orig';
+
   return {
-    playback: { ...DEFAULTS.playback, ...stored?.playback },
-    audio: { ...DEFAULTS.audio, ...stored?.audio },
+    playback: { ...DEFAULTS.playback, ...stored?.playback, ...calidadesGuardadas(stored?.playback ?? {}) },
+    audio: { ...DEFAULTS.audio, idioma, ...stored?.audio },
     subtitles: { ...DEFAULTS.subtitles, ...stored?.subtitles },
     interface: {
       ...DEFAULTS.interface,

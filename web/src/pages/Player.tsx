@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type HlsInstancia from 'hls.js';
+import { AUTOMATICA, ORIGINAL, pistaDeEntrada } from '../lib/calidad.ts';
 import { api, appleUrl, enRedLocal, esApple, hlsUrl, img, streamUrl, subtitlePgsUrl, subtitleSync, subtitleUrl, trickplaySheet, type PlayInfo, type Trickplay } from '../lib/api.ts';
 import { escritorio } from '../lib/escritorio.ts';
 import { clock, languageName } from '../lib/format.ts';
@@ -18,14 +19,13 @@ const HIDE_AFTER_MS = 3200;
 const SAVE_EVERY_MS = 10_000;
 
 /** 0 = lo que diga Ajustes («automática» si se trocea); -1 = el original pase lo que pase. */
-const ORIGINAL = -1;
 const ALTURAS = [
   { label: '1080p', value: 1080 },
   { label: '720p', value: 720 },
   { label: '480p', value: 480 },
 ];
 
-function opcionesDeCalidad(info: PlayInfo | undefined, apple: boolean, adaptativa: boolean): { label: string; value: number }[] {
+function opcionesDeCalidad(info: PlayInfo | undefined, apple: boolean): { label: string; value: number }[] {
   if (apple) {
     return [
       { label: 'Automática', value: 0 },
@@ -34,7 +34,7 @@ function opcionesDeCalidad(info: PlayInfo | undefined, apple: boolean, adaptativ
         : { label: c.legible, value: Number(c.nombre) }),
     ];
   }
-  return adaptativa ? [{ label: 'Automática', value: 0 }, { label: 'Original', value: ORIGINAL }, ...ALTURAS] : [{ label: 'Original', value: 0 }, ...ALTURAS];
+  return [{ label: 'Automática', value: 0 }, { label: 'Original', value: ORIGINAL }, ...ALTURAS];
 }
 
 function Icon({ path, size = 22 }: { path: string; size?: number }) {
@@ -348,7 +348,8 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
   const [menu, setMenu] = useState<'audio' | 'subs' | 'quality' | 'chapters' | 'info' | null>(null);
   const [audioTrack, setAudioTrack] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
-  const [maxHeight, setMaxHeight] = useState(prefs.playback.maxHeight);
+  /** La elegida en el menú para esta reproducción; sin elegir, la de los ajustes para donde se esté. */
+  const [calidadElegida, setMaxHeight] = useState<number | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const [hover, setHover] = useState<{ time: number; x: number } | null>(null);
   const trackInitRef = useRef(false);
@@ -535,20 +536,21 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
    * conexión, sin trocear y sin recodificar. Fuera, HLS baja la calidad sola si
    * la línea no da y reintenta trozo a trozo en vez de tumbar la película.
    */
-  const adaptativo = prefs.playback.adaptativo ?? 'auto';
   /*
    * En Safari (iPhone, iPad, Mac) va siempre por HLS nativo, también en casa: es lo único que le da 4K con HDR y Dolby, y la
    * tubería no le sirve. La excepción es un fichero que ya puede abrir tal cual (MP4) sin tocarle el sonido.
    */
   const pistaDeFabrica = info ? (info.audio.find((a) => a.default) ?? info.audio[0])?.id : undefined;
   const casa = enRedLocal() || info?.enCasa === true;
+  const maxHeight = calidadElegida ?? (casa ? prefs.playback.calidadCasa : prefs.playback.calidadFuera);
   const directoApple = info?.plan.mode === 'direct' && maxHeight <= 0 && audioDelayMs === 0 && !prefs.audio.normalize
     && (prefs.audio.mode ?? 'normal') === 'normal' && (audioTrack === null || audioTrack === pistaDeFabrica);
   const apple = !conMpv && !local && esApple();
   const usaApple = apple && !directoApple;
-  const partido = adaptativo === 'siempre' || (adaptativo === 'auto' && !casa);
-  const usaHls = !apple && !local && partido && maxHeight !== ORIGINAL;
-  const calidades = opcionesDeCalidad(info, apple, partido);
+  // En casa, un tope de altura va por la tubería: la línea sobra y se ahorra trocear.
+  const usaHls = !apple && !local && (maxHeight === AUTOMATICA || (maxHeight > 0 && !casa));
+  const calidades = opcionesDeCalidad(info, apple);
+  const vaOriginal = maxHeight <= 0 && info?.calidades?.[0]?.nombre === 'original';
 
   // Con HLS la lista cubre la película entera, así que saltar es instantáneo y
   // no hay que recargar la fuente como con la tubería transcodificada.
@@ -583,7 +585,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
       const elegido = local ? pistasDe(local.g)?.audio : info.savedAudio;
       const savedId = elegido != null ? Number(elegido) : null;
       const exists = savedId !== null && info.audio.some((a) => a.id === savedId);
-      setAudioTrack(exists ? savedId! : (info.audio.find((a) => a.default)?.id ?? info.audio[0]?.id ?? 0));
+      setAudioTrack(exists ? savedId! : (pistaDeEntrada(info.audio, prefs.audio.idioma)?.id ?? 0));
     }
     if (!trackInitRef.current) {
       trackInitRef.current = true;
@@ -604,8 +606,8 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
             normalize: prefs.audio.normalize,
             audioMode: prefs.audio.mode,
             audioDelayMs,
-            // En casa la línea sobra: si se ofrecen más calidades, Safari puede empezar por una convertida.
-            calidad: maxHeight === ORIGINAL || (maxHeight === 0 && adaptativo !== 'siempre' && casa && info.calidades?.[0]?.nombre === 'original') ? 'original' : maxHeight > 0 ? String(maxHeight) : undefined,
+            // Con «Original» va sola: si se ofrecen más, Safari puede empezar por una convertida.
+            calidad: maxHeight === ORIGINAL && vaOriginal ? 'original' : maxHeight > 0 ? String(maxHeight) : undefined,
           })
         : usaHls
         ? hlsUrl(fileId, {
@@ -1684,7 +1686,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
                 {info && (
                   <div className="mt-0.5 text-[11px] text-mist-400 flex flex-wrap items-center gap-x-2">
                     <span>
-                      {local ? 'Guardada en este dispositivo' : usaApple ? (info.calidades?.[0]?.nombre === 'original' && maxHeight <= 0 ? 'Original' : 'Convertido') : info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
+                      {local ? 'Guardada en este dispositivo' : usaApple ? (vaOriginal ? 'Original' : 'Convertido') : info.plan.mode === 'direct' ? 'Reproducción directa' : info.plan.mode === 'remux' ? 'Remultiplexado' : 'Transcodificando'}
                       {info.video ? ` · ${info.video.width}×${info.video.height} ${info.video.codec.toUpperCase()}` : ''}
                     </span>
                     {finishTime && (
@@ -2051,7 +2053,7 @@ function PlayerWeb({ aviso, conMpv = false, local }: { aviso: string | null; con
                       {info?.bitrate ? <div className="flex justify-between text-mist-400"><span>Bitrate</span><span className="text-white">{Math.round(info.bitrate / 1000000)} Mb/s</span></div> : null}
                       {info?.video ? <div className="flex justify-between text-mist-400"><span>Vídeo</span><span className="text-white">{info.video.codec.toUpperCase()} · {info.video.width}×{info.video.height} {info.video.hdr || ''}</span></div> : null}
                       {info?.size ? <div className="flex justify-between text-mist-400"><span>Tamaño</span><span className="text-white">{(info.size / (1024**3)).toFixed(2)} GB</span></div> : null}
-                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaApple ? (maxHeight === ORIGINAL ? 'Original (HLS)' : maxHeight > 0 ? `HLS ${maxHeight}p` : 'HLS automático') : usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
+                      <div className="flex justify-between text-mist-400"><span>Modo</span><span className="text-accent">{usaApple ? (maxHeight === ORIGINAL && vaOriginal ? 'Original (HLS)' : maxHeight > 0 ? `HLS ${maxHeight}p` : 'HLS automático') : usaHls ? 'HLS Adaptativo' : info?.plan.mode === 'direct' ? 'Directo' : 'Transcodificado'}</span></div>
                     </div>
                   </Menu>
                 </div>
