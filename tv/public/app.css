@@ -726,18 +726,31 @@ body.rend-rapido .lamina img {
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: #09090c;
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.85), -12px 12px 30px rgba(0, 0, 0, 0.6);
   transform: rotateY(-14deg) rotateX(2deg);
   transform-style: preserve-3d;
-  /* Solo el borde: animar la sombra (50-65 px de difuminado) obligaba a repintarla en cada fotograma del foco. */
-  transition: border-color 0.25s;
   /* Por encima del disco, que va detrás y solo asoma al enfocar. */
   z-index: 2;
 }
 
+/*
+ * La sombra, en una pieza aparte que nunca cambia: en la caja se repintaba con el foco, 64-71 ms por pulsación contra 30
+ * sin ella (QN93A, 23/12/2026). Va entre el disco y la caja, como antes.
+ */
+.estuche-3d-tv::after {
+  content: '';
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  border-radius: 8px;
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.85), -12px 12px 30px rgba(0, 0, 0, 0.6);
+  transform: rotateY(-14deg) rotateX(2deg);
+  will-change: transform;
+  z-index: 1;
+  pointer-events: none;
+}
+
 .estuche-3d-tv.enfocado .estuche-caja-tv {
   border-color: rgba(240, 165, 74, 0.85);
-  box-shadow: 0 0 0 3px rgba(240, 165, 74, 0.5), 0 30px 65px rgba(0, 0, 0, 0.95);
+  box-shadow: 0 0 0 3px rgba(240, 165, 74, 0.5);
 }
 
 .estuche-lomo-sup-tv {
@@ -878,6 +891,8 @@ body.rend-rapido .lamina img {
   align-items: center;
   pointer-events: none;
   z-index: 8;
+  /* Capa propia: sin ella, cada cambio de foco de la ficha repintaba las sombras de los logos (175 ms en la QN93A, 23/12/2026). */
+  will-change: transform;
 }
 
 .estudio-logo-tv-wrap.sin-estuche {
@@ -1617,7 +1632,8 @@ body.rend-rapido .lamina img {
   margin-bottom: 0;
 }
 
-/* Sinopsis que se corta: se sube a ella desde los botones y OK la abre entera. El fondo va aparte para animar solo la opacidad. */
+/* Sinopsis que se corta: se sube a ella desde los botones y OK la abre entera. El marco sale sin animar: animarlo
+   hacía redibujar otra capa de la ficha en cada pulsación, 99-117 ms contra 26-31 (QN93A, 23/12/2026). */
 .sinopsis-caja {
   position: relative;
 }
@@ -1635,7 +1651,6 @@ body.rend-rapido .lamina img {
   background: rgba(255, 255, 255, 0.1);
   box-shadow: 0 0 0 4px rgba(240, 165, 74, 0.75);
   opacity: 0;
-  transition: opacity 0.14s ease-out;
 }
 .sinopsis-caja.enfocado::before {
   opacity: 1;
@@ -1652,7 +1667,6 @@ body.rend-rapido .lamina img {
   font-size: 18px;
   font-weight: 600;
   opacity: 0;
-  transition: opacity 0.14s ease-out;
 }
 .sinopsis-caja.enfocado .sinopsis-ok {
   opacity: 1;
@@ -3446,7 +3460,6 @@ body.rend-medio .tarjeta.enfocado .lamina {
   white-space: nowrap;
   color: var(--texto);
   opacity: 0;
-  transition: opacity 0.15s linear;
   pointer-events: none;
 }
 
@@ -4206,6 +4219,16 @@ body.rend-medio .tarjeta.enfocado .lamina {
 .episodio.enfocado {
   background: none;
   color: #fff;
+}
+
+/* Temporadas muy largas: lejos del foco solo queda el hueco (main.ts, dibujarEpisodiosCerca). */
+.episodio.lejos .ep-imagen {
+  visibility: hidden;
+  will-change: auto;
+}
+
+.episodio.lejos .ep-imagen > * {
+  display: none;
 }
 
 .ep-imagen {

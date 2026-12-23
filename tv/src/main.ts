@@ -110,7 +110,7 @@ const ICONOS: Record<string, string> = {
 };
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-const VERSION_APP = '3.68.28';
+const VERSION_APP = '3.68.29';
 
 function versionTizen(): string {
   try {
@@ -2519,7 +2519,23 @@ let precargaCartel = 0;
 let cartelPrecargado: HTMLImageElement | null = null;
 /** Solo para que el navegador no las suelte. */
 let fichaPrecargada: HTMLImageElement[] = [];
+/*
+ * En una temporada muy larga solo se dibujan los episodios de alrededor del foco (cinco filas por lado): con 243 puestos,
+ * cada pulsación paraba 84 ms en la QN93A y así, 42 (23/12/2026). Con pocos no se nota y se dejan todos.
+ */
+function dibujarEpisodiosCerca(lista: HTMLElement, i: number) {
+  if (lista.children.length <= 60) return;
+  for (let n = 0; n < lista.children.length; n++) {
+    const lejos = Math.abs(n - i) > 30;
+    const el = lista.children[n];
+    if (el.classList.contains('lejos') !== lejos) el.classList.toggle('lejos', lejos);
+  }
+}
+
 alEnfocarEnTodas((el) => {
+  if (el.classList.contains('episodio') && el.parentElement) {
+    dibujarEpisodiosCerca(el.parentElement, Array.prototype.indexOf.call(el.parentElement.children, el));
+  }
   dibujarFilas(el);
   window.clearTimeout(precargaCartel);
   if (!el.classList.contains('tarjeta')) return;
@@ -3454,6 +3470,7 @@ function formatoAspecto(ancho?: number | null, alto?: number | null): string {
           );
         })
         .join('') + '</div>';
+      dibujarEpisodiosCerca(caja.firstElementChild as HTMLElement, 0);
       observarImagenes();
 
       caja.querySelectorAll<HTMLElement>('.episodio').forEach((el) => {
