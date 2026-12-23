@@ -435,6 +435,28 @@ export const api = {
     pedir<{ enCurso: boolean; fin: number | null; codigo: number | null; revisadas: number; guardadas: number; conCapitulos: number }>(
       '/api/mantenimiento/capitulos',
     ),
+  actoresLanzar: () => pedir<{ lanzado: boolean }>('/api/mantenimiento/actores', { method: 'POST', body: '{}' }),
+  actoresParar: () => pedir<{ parando: boolean }>('/api/mantenimiento/actores/parar', { method: 'POST', body: '{}' }),
+  actoresEstado: () =>
+    pedir<{
+      enCurso: boolean; fin: number | null; codigo: number | null; parada: boolean;
+      avance: {
+        fase: 'identificar' | 'fichas' | 'fotos' | 'traducir'; hechos: number; total: number;
+        fotos: number; biografias: number; traducidas: number; fallos: number;
+        espera: '' | 'viendo' | 'traductor'; error: string | null;
+      } | null;
+    }>('/api/mantenimiento/actores'),
+  avisosSalud: () => pedir<{ avisos: { nivel: 'error' | 'aviso'; texto: string }[] }>('/api/mantenimiento/avisos'),
+  // Medir la caché recorre decenas de miles de ficheros, y copiar la base tarda: tope largo y sin aviso de «va lento».
+  estadoMantenimiento: () =>
+    pedir<{ baseDeDatos: { bytes: number }; cacheImagenes: { bytes: number }; trickplay: { bytes: number }; copias: { total: number; ultima: string | null } }>(
+      '/api/mantenimiento/estado', undefined, 60000, false),
+  copiaSeguridad: () => pedir<{ ruta: string }>('/api/mantenimiento/copia', { method: 'POST', body: '{}' }, 300000, false),
+  limpiarCache: () =>
+    pedir<{ cacheImagenes: number; trickplayHuerfano: number }>('/api/mantenimiento/limpiar', { method: 'POST', body: '{}' }, 300000, false),
+  estadoReinicio: () => pedir<{ pendiente: boolean; salePara: number | null; viendo: number }>('/api/mantenimiento/reinicio'),
+  pedirReinicio: () => pedir<{ pendiente: boolean }>('/api/mantenimiento/reinicio', { method: 'POST', body: JSON.stringify({ modo: 'cuando-libre' }) }),
+  cancelarReinicio: () => pedir<{ pendiente: boolean }>('/api/mantenimiento/reinicio/cancelar', { method: 'POST', body: '{}' }),
   estadoOmdb: () =>
     pedir<{ lote: { running: boolean; total: number; hechos: number; anadidas: number; sinDatos: number; actual: string; error: string | null }; configurada: boolean }>(
       '/api/omdb/estado',

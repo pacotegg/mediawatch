@@ -19,8 +19,6 @@ export type Ajustes = {
   tamanoSubtitulos: number;
   /** Fondo tras el texto: 'sombra' basta casi siempre, 'caja' para cine ruidoso. */
   fondoSubtitulos: 'sombra' | 'caja';
-  /** Retardo por defecto de los subtítulos, en milisegundos. */
-  retardoSubtitulos: number;
   /**
    * Cuántos píxeles se SUBEN los subtítulos respecto a su sitio de siempre.
    * Negativo los baja. Hay teles con la imagen recortada por abajo y películas
@@ -79,7 +77,6 @@ const POR_DEFECTO: Ajustes = {
   ocultos: [],
   tamanoSubtitulos: 100,
   fondoSubtitulos: 'sombra',
-  retardoSubtitulos: 0,
   subirSubtitulos: 0,
   modoAudio: 'normal',
   passthroughAvanzado: false,
@@ -112,7 +109,6 @@ export function cargarAjustes(): Ajustes {
         ocultos: guardado.ocultos || [],
         tamanoSubtitulos: guardado.tamanoSubtitulos || POR_DEFECTO.tamanoSubtitulos,
         fondoSubtitulos: guardado.fondoSubtitulos === 'caja' ? 'caja' : 'sombra',
-        retardoSubtitulos: guardado.retardoSubtitulos || 0,
         // `??`: cero es «donde siempre», no «sin valor».
         subirSubtitulos: guardado.subirSubtitulos ?? 0,
         modoAudio: guardado.modoAudio || POR_DEFECTO.modoAudio,
@@ -153,6 +149,12 @@ export function guardarAjustes(cambios: Partial<Ajustes>) {
     /* sin almacenamiento: valdrá solo para esta sesión */
   }
   aplicarRendimiento();
+}
+
+/** Todo como recién instalado, menos el idioma y el orden del menú (que tiene su propio «Restablecer»). */
+export function restablecerAjustes() {
+  const { idiomaInterfaz, ordenMenu, ocultos } = actuales;
+  guardarAjustes(Object.assign({}, POR_DEFECTO, { idiomaInterfaz, ordenMenu, ocultos }));
 }
 
 /** El modo se aplica con una clase en <body> y lo resuelve el CSS. */

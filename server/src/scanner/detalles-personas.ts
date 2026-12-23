@@ -14,13 +14,15 @@
  *    comprobación, un homónimo se llevaría la foto de otro.
  *
  * Una persona sin nada en ninguna fuente queda con la biografía en cadena
- * vacía (no NULL): así la siguiente pasada no vuelve a pedirla.
+ * vacía (no NULL): así la siguiente pasada no vuelve a pedirla. A los principales que siguen sin foto se les vuelve a
+ * mirar cuando su ficha tiene más de 30 días, porque TMDb va añadiendo; la biografía guardada no se pisa.
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, DATA_DIR } from '../config.ts';
 import { db } from '../db.ts';
 import { descargar } from './tmdb.ts';
+import { PRINCIPALES } from './traducir-biografias.ts';
 import { buscarPersonaTvdb } from './tvdb.ts';
 
 const API = 'https://api.themoviedb.org/3';
@@ -81,12 +83,13 @@ async function enParalelo<T>(lista: T[], hilos: number, tarea: (x: T) => Promise
   await Promise.all(Array.from({ length: hilos }, trabajador));
 }
 
-export async function completarDetalles(): Promise<void> {
+/** `antes` se llama antes de cada persona y puede esperar (alguien viendo algo). */
+export async function completarDetalles(opciones: { antes?: () => Promise<unknown> } = {}): Promise<void> {
   if (estado.enCurso) return;
   Object.assign(estado, { enCurso: true, fase: 'tmdb', hechos: 0, total: 0, biografias: 0, fotos: 0, fotosTvdb: 0, error: null, ultimo: '' });
   mkdirSync(DIR, { recursive: true });
 
-  const guardar = db.prepare(`UPDATE people_details SET biography = ?, birthday = ?, deathday = ?, birthplace = ?, profile = ?, imdb_id = ?, fetched_at = ?
+  const guardar = db.prepare(`UPDATE people_details SET biography = COALESCE(NULLIF(biography, ''), ?), birthday = ?, deathday = ?, birthplace = ?, profile = COALESCE(?, profile), imdb_id = ?, fetched_at = ?
                               WHERE person_id = ?`);
   const ponerFoto = db.prepare('UPDATE people SET thumb = ? WHERE id = ? AND thumb IS NULL');
   const apuntarTvdb = db.prepare('UPDATE people_details SET tvdb_id = ? WHERE person_id = ?');
@@ -95,11 +98,15 @@ export async function completarDetalles(): Promise<void> {
     // ---- 1. la ficha por id de TMDb
     const pendientes = db
       .prepare(`SELECT p.id, p.name, d.tmdb_id, p.thumb FROM people_details d JOIN people p ON p.id = d.person_id
-                WHERE d.tmdb_id IS NOT NULL AND d.biography IS NULL AND d.birthday IS NULL ORDER BY p.id`)
-      .all() as Persona[];
+                WHERE d.tmdb_id IS NOT NULL AND (
+                  (d.biography IS NULL AND d.birthday IS NULL)
+                  OR (p.thumb IS NULL AND d.fetched_at < ? AND p.id IN (${PRINCIPALES}))
+                ) ORDER BY p.id IN (${PRINCIPALES}) DESC, p.id`)
+      .all(new Date(Date.now() - 30 * 86_400_000).toISOString()) as Persona[];
     estado.total = pendientes.length;
 
     await enParalelo(pendientes, HILOS_TMDB, async (p) => {
+      await opciones.antes?.();
       try {
         const ficha = await tmdb<FichaTmdb>(`/person/${p.tmdb_id}`, config.tmdbLanguage);
         if (!ficha) { guardar.run('', null, null, null, null, null, new Date().toISOString(), p.id); return; }
@@ -131,11 +138,12 @@ export async function completarDetalles(): Promise<void> {
     estado.hechos = 0;
     const sinFoto = db
       .prepare(`SELECT p.id, p.name, d.imdb_id FROM people p JOIN people_details d ON d.person_id = p.id
-                WHERE p.thumb IS NULL AND d.imdb_id IS NOT NULL AND d.tvdb_id IS NULL ORDER BY p.id`)
+                WHERE p.thumb IS NULL AND d.imdb_id IS NOT NULL AND d.tvdb_id IS NULL ORDER BY p.id IN (${PRINCIPALES}) DESC, p.id`)
       .all() as { id: number; name: string; imdb_id: string }[];
     estado.total = sinFoto.length;
 
     await enParalelo(sinFoto, HILOS_TVDB, async (p) => {
+      await opciones.antes?.();
       try {
         const encontrada = await buscarPersonaTvdb(p.name, p.imdb_id);
         // 0 = buscada y sin resultado válido; así no se repite en la próxima pasada.

@@ -3203,7 +3203,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
 /* ------------------------------------------------------------- ajustes */
 
 .ajustes {
-  padding: 40px 120px 60px 150px;
+  padding: 40px 120px 90px 150px;
 }
 
 .ajustes-cabecera {
@@ -3217,7 +3217,7 @@ body.rend-medio .tarjeta.enfocado .lamina {
 .ajustes-pestanas {
   display: block;
   white-space: normal;
-  margin-bottom: 34px;
+  margin-bottom: 14px;
 }
 
 .pestana-ajustes {
@@ -3252,39 +3252,74 @@ body.rend-medio .tarjeta.enfocado .lamina {
 }
 
 .grupo {
-  margin-bottom: 40px;
-  max-width: 1400px;
+  margin-bottom: 30px;
 }
 
 .grupo h2 {
-  margin: 0 0 6px;
-  font-size: 28px;
+  margin: 0 0 10px;
+  font-size: 22px;
   font-weight: 600;
+  color: var(--texto-ter);
+}
+
+/* Una fila por ajuste: el nombre a la izquierda y las opciones a la derecha, del mismo ancho, para que cuadren entre filas. */
+.fila-ajuste {
+  display: flex;
+  align-items: center;
+  min-height: 78px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.fila-ajuste[hidden] {
+  display: none;
+}
+
+.fila-nombre {
+  flex: 0 0 600px;
+  width: 600px;
+  padding-right: 30px;
+  font-size: 24px;
+  line-height: 1.3;
   color: var(--texto);
 }
 
-.grupo .pista-ayuda {
-  margin: 0 0 16px;
+.fila-nombre small {
+  display: block;
+  margin-top: 4px;
   font-size: 19px;
   color: var(--texto-ter);
-  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.opciones {
-  font-size: 0;
+.fila-control {
+  flex: 1;
+  display: flex;
 }
 
 .eleccion {
-  display: inline-block;
-  height: 60px;
-  padding: 0 30px;
-  margin: 0 12px 12px 0;
+  flex: 0 0 250px;
+  height: 58px;
+  padding: 0;
+  margin-right: 12px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.09);
   color: var(--texto-sec);
   font-size: 22px;
-  line-height: 60px;
+  line-height: 58px;
+  text-align: center;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.eleccion:last-child {
+  margin-right: 0;
+}
+
+.eleccion.oculto {
+  display: none;
 }
 
 .eleccion.activa {
@@ -3292,9 +3327,96 @@ body.rend-medio .tarjeta.enfocado .lamina {
   color: var(--acento-claro);
 }
 
+.eleccion.parar {
+  background: rgba(229, 72, 77, 0.28);
+  color: #ffb3b5;
+}
+
 .eleccion.enfocado {
   background: #fff;
   color: var(--fondo);
+}
+
+/* Sí/no: un interruptor dibujado y la palabra. */
+.interruptor i {
+  position: relative;
+  top: -3px;
+  display: inline-block;
+  width: 52px;
+  height: 28px;
+  margin-right: 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.2);
+  vertical-align: middle;
+}
+
+.interruptor i::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.interruptor span {
+  position: relative;
+  top: -3px;
+  display: inline-block;
+  width: 34px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.interruptor.enfocado i {
+  background: #a5a8b5;
+}
+
+.interruptor.activa i {
+  background: var(--acento);
+}
+
+.interruptor.activa i::after {
+  left: 28px;
+}
+
+/* La explicación de lo enfocado, siempre en el mismo sitio. */
+.ayuda-ajuste {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 84px;
+  padding: 0 120px 0 150px;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 21px;
+  line-height: 1.35;
+  color: var(--texto-sec);
+  opacity: 0;
+}
+
+.ayuda-ajuste.visible {
+  opacity: 1;
+}
+
+.aviso-salud {
+  margin: 0 0 10px;
+  padding: 14px 20px;
+  border-left: 5px solid var(--acento);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 21px;
+  line-height: 1.4;
+  color: var(--texto-sec);
+}
+
+.aviso-salud.grave {
+  border-left-color: #e5484d;
 }
 
 .orden-fila {

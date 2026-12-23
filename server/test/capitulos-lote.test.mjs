@@ -82,3 +82,23 @@ test('el administrador la lanza, termina sin error y queda en el registro', asyn
   assert.match(readFileSync(join(datos, 'capitulos-lote.log'), 'utf8'), /Finalizado: 0 películas/);
   assert.equal(estado.conCapitulos, 0);
 });
+
+test('actores: se lanza, termina sin error y se puede parar', async () => {
+  assert.equal((await pedir('GET', '/api/mantenimiento/actores')).json.enCurso, false);
+  assert.equal((await pedir('POST', '/api/mantenimiento/actores/parar', {})).json.parando, false);
+  assert.equal((await pedir('POST', '/api/mantenimiento/actores', {})).codigo, 200);
+  let estado;
+  for (let i = 0; i < 120; i++) {
+    estado = (await pedir('GET', '/api/mantenimiento/actores')).json;
+    if (!estado.enCurso) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert.equal(estado.codigo, 0, readFileSync(join(datos, 'personas-lote.log'), 'utf8'));
+  assert.equal(estado.avance.fase, 'traducir');
+
+  assert.equal((await pedir('POST', '/api/mantenimiento/actores', {})).codigo, 200);
+  assert.equal((await pedir('POST', '/api/mantenimiento/actores/parar', {})).json.parando, true);
+  for (let i = 0; i < 40 && (estado = (await pedir('GET', '/api/mantenimiento/actores')).json).enCurso; i++) await new Promise((r) => setTimeout(r, 250));
+  assert.equal(estado.enCurso, false);
+  assert.equal(estado.parada, true);
+});

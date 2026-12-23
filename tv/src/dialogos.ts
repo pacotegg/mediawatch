@@ -1,15 +1,16 @@
 /** Ventanas sueltas que usan varias pantallas: sinopsis, biografía, reseña, confirmar y lista de opciones. */
 import { indexar, actual, manejadorActual, enfocar, alPulsar, TECLA } from './nav.ts';
 import { esc, marco } from './comun.ts';
+import { tr } from './i18n.ts';
 
 /** Pregunta antes de algo irreversible. «Volver» del mando cancela. */
-export function confirmar(titulo: string, detalle: string, alAceptar: () => void) {
+export function confirmar(titulo: string, detalle: string, alAceptar: () => void, si = 'Sí, eliminar') {
   const capa = document.createElement('div');
   capa.className = 'capa';
   capa.innerHTML =
     '<div class="panel"><h3>' + esc(titulo) + '</h3><p class="dato">' + esc(detalle) + '</p>' +
-    '<button class="linea" data-nav data-cancelar>Cancelar</button>' +
-    '<button class="linea peligro" data-nav data-aceptar>Sí, eliminar</button></div>';
+    '<button class="linea" data-nav data-cancelar>' + tr('Cancelar', 'Cancel') + '</button>' +
+    '<button class="linea peligro" data-nav data-aceptar>' + esc(si) + '</button></div>';
   marco.appendChild(capa);
   indexar();
   const anterior = actual();

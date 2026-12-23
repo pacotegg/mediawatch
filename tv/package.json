@@ -1,6 +1,6 @@
 {
   "name": "@tvwatch/tv",
-  "version": "3.68.34",
+  "version": "3.69.0",
   "private": true,
   "type": "module",
   "scripts": {

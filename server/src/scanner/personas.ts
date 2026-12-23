@@ -81,7 +81,8 @@ async function creditosDe(kind: string, tmdbId: number): Promise<Credito[]> {
   return [...(r?.cast ?? []), ...(r?.crew ?? [])];
 }
 
-export async function completarPersonas(opciones: { todos?: boolean } = {}): Promise<void> {
+/** `antes` se llama antes de cada título y puede esperar (alguien viendo algo). */
+export async function completarPersonas(opciones: { todos?: boolean; antes?: () => Promise<unknown> } = {}): Promise<void> {
   if (estado.enCurso) return;
   const reciente = opciones.todos ? '9999' : new Date(Date.now() - 30 * 86_400_000).toISOString();
   const items = db
@@ -99,6 +100,7 @@ export async function completarPersonas(opciones: { todos?: boolean } = {}): Pro
 
   try {
     for (const it of items) {
+      await opciones.antes?.();
       try {
         const creditos = await creditosDe(it.kind, it.tmdb_id);
         if (creditos.length === 0) estado.sinCredits++;

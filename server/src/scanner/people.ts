@@ -54,13 +54,16 @@ export async function traducirConGemini(texto: string): Promise<string | null> {
   }
 }
 
+/**
+ * ¿Está en inglés? Gana el idioma con más palabras cortas propias. Antes bastaba una tilde para darlo por español, y se
+ * escapaban 1.626 biografías con un nombre acentuado; y «actor» bastaba para darlo por inglés (medido el 23/12/2026).
+ */
 export function esTextoEnIngles(texto: string): boolean {
   if (!texto || texto.trim().length < 15) return false;
-  const tieneEspanol = /[áéíóúñ¿¡]/.test(texto) ||
-    /\b(nació|nacer|película|películas|conocido|conocida|hijo|hija|estadounidense|español|española|británico|británica|fue|estudió|comenzó)\b/i.test(texto);
-  if (tieneEspanol) return false;
-  const tieneIngles = /\b(born|is an?|was an?|known for|directed|starred|actor|actress|filmmaker|career|graduated|appeared|best known|in|the|and|of)\b/i.test(texto);
-  return tieneIngles;
+  const cuantas = (re: RegExp) => (texto.match(re) ?? []).length;
+  const ingles = cuantas(/\b(the|and|of|was|is|an|his|her|with|for|born|known|who|he|she)\b/gi);
+  const espanol = cuantas(/\b(el|la|los|las|de|del|una?|y|que|con|su|fue|es|en|por|como)\b/gi);
+  return ingles > espanol;
 }
 
 const traduccionesEnMarcha = new Set<number>();

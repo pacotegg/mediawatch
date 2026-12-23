@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, fork, spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, createWriteStream, readdirSync, statfsSync, statSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { avisosSmart, avisosWindows } from '../media/salud-discos.ts';
 import { enviarMensaje } from '../media/avisos.ts';
 import { hayAlguienViendo } from '../media/ocupado.ts';
 import { crearReinicio, type ModoReinicio } from '../media/reinicio.ts';
+import type { AvanceActores } from '../cli/personas-lote.ts';
 
 /*
  * Tamaño total y número de ficheros de una carpeta, sin bajar a subcarpetas
@@ -280,8 +281,54 @@ export default async function mantenimientoRoutes(app: FastifyInstance) {
     loteCapitulos.proceso?.kill();
     return { parando: Boolean(loteCapitulos.proceso) };
   });
+
+  /*
+   * Actores y actrices: fotos, biografías y traducción (`cli/personas-lote.ts`, 23/12/2026). Proceso aparte porque son
+   * horas; se puede parar y al volver a lanzarla sigue por lo que falta. Registro en data/personas-lote.log.
+   */
+  app.get('/api/mantenimiento/actores', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'No autorizado' });
+    const { proceso, ...resto } = loteActores;
+    return { enCurso: Boolean(proceso), ...resto };
+  });
+
+  app.post('/api/mantenimiento/actores', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador puede completar los actores' });
+    if (loteActores.proceso) return reply.code(409).send({ error: 'Ya está en marcha' });
+    const registro = createWriteStream(REGISTRO_ACTORES, { flags: 'w' });
+    registro.on('error', (e) => app.log.error(e));
+    const hijo = fork(fileURLToPath(new URL('../cli/personas-lote.ts', import.meta.url)), [], {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      silent: true,
+      // `fork` se lo pasa a `spawn`, aunque sus tipos no lo digan: sin ventana de consola.
+      ...{ windowsHide: true },
+      // Tope: 23.000 traducciones a 4-5 s son algo más de un día.
+      timeout: 3 * 24 * 3600_000,
+    });
+    loteActores = { proceso: hijo, inicio: Date.now(), fin: null, codigo: null, parada: false, avance: null };
+    hijo.stdout?.pipe(registro, { end: false });
+    hijo.stderr?.pipe(registro, { end: false });
+    hijo.on('message', (m) => { loteActores.avance = m as AvanceActores; });
+    hijo.on('error', (e) => { registro.write(`\nNo se pudo lanzar: ${e.message}\n`); });
+    hijo.on('close', (codigo) => {
+      loteActores = { ...loteActores, proceso: null, fin: Date.now(), codigo };
+      registro.end();
+    });
+    return { lanzado: true };
+  });
+
+  app.post('/api/mantenimiento/actores/parar', async (req, reply) => {
+    if (!requireUser(req).is_admin) return reply.code(403).send({ error: 'Solo un administrador' });
+    const { proceso } = loteActores;
+    if (proceso) { loteActores.parada = true; proceso.kill(); }
+    return { parando: Boolean(proceso) };
+  });
 }
 
+const REGISTRO_ACTORES = join(DATA_DIR, 'personas-lote.log');
+let loteActores: { proceso: ChildProcess | null; inicio: number | null; fin: number | null; codigo: number | null; parada: boolean; avance: AvanceActores | null } = {
+  proceso: null, inicio: null, fin: null, codigo: null, parada: false, avance: null,
+};
 const REGISTRO_CAPITULOS = join(DATA_DIR, 'capitulos-lote.log');
 let loteCapitulos: { proceso: ChildProcess | null; inicio: number | null; fin: number | null; codigo: number | null } = {
   proceso: null,
