@@ -26,11 +26,14 @@ async function tmdb<T>(path: string, params: Record<string, string>): Promise<T 
   return (await res.json()) as T;
 }
 
+/** Flash-Lite: 4 s por lote de diez. `gemini-flash-latest`, el de antes, tardaba 47 s o no contestaba (medido el 23/12/2026). */
+export const MODELO_TRADUCTOR = 'gemini-3.5-flash-lite';
+
 export async function traducirConGemini(texto: string): Promise<string | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || !texto.trim()) return null;
   try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_TRADUCTOR}:generateContent`, {
       signal: AbortSignal.timeout(30_000),
       method: 'POST',
       // La clave por cabecera y no en la URL: las URL acaban en registros de proxys y de errores.

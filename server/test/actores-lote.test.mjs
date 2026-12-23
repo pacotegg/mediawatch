@@ -13,7 +13,7 @@ process.env.MEDIAWATCH_DATA_DIR = datos;
 writeFileSync(join(datos, 'config.json'), JSON.stringify({ tmdbApiKey: 'de-prueba' }));
 const { db } = await import('../src/db.ts');
 const { esTextoEnIngles } = await import('../src/scanner/people.ts');
-const { biografiasEnIngles, traducirBiografias, trocear } = await import('../src/scanner/traducir-biografias.ts');
+const { biografiasEnIngles, cuadra, enLotes, traducirBiografias, trocear } = await import('../src/scanner/traducir-biografias.ts');
 const { completarDetalles } = await import('../src/scanner/detalles-personas.ts');
 after(() => { db.close(); rmSync(datos, { recursive: true, force: true }); });
 
@@ -68,6 +68,57 @@ test('fichas: las que faltan y los principales sin foto de hace más de 30 días
   const bio = (id) => db.prepare('SELECT biography b FROM people_details WHERE person_id = ?').get(id).b;
   assert.match(bio(4), /ciudad de Madrid/);
   assert.equal(bio(6), 'Texto nuevo de TMDb.');
+});
+
+test('lotes: Gemini por su número, lo que no cuadra o falta va a Google', async () => {
+  const bio = (ano) => `She was born in ${ano} and she is an American actress known for her work in the theatre and for the films of the nineties.`;
+  const es = (ano) => `Nació en ${ano} y es una actriz estadounidense conocida por su trabajo en el teatro y por las películas de los años noventa.`;
+  db.exec('DELETE FROM people_details');
+  const anos = [1941, 1952, 1963, 1974];
+  anos.forEach((a, i) => { persona(20 + i, 'Lote ' + a, 'x.jpg'); detalle(20 + i, 30 + i, bio(a), viejo); });
+  const pedidas = [];
+  const real = globalThis.fetch;
+  const clave = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'de-prueba';
+  // Desordenadas, la 2 con el texto de otra persona y sin la 3: solo valen la 0 y la 1.
+  let gemini = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify([{ n: 1, texto: es(1952) }, { n: 0, texto: es(1941) }, { n: 2, texto: es(1888) }, { n: 9, texto: es(1) }]) }] } }] }));
+  globalThis.fetch = async (url, op) => {
+    if (String(url).includes('generativelanguage')) { pedidas.push('gemini'); return gemini(); }
+    const ano = /(19\d\d)/.exec(decodeURIComponent(op.body))[1];
+    pedidas.push(ano);
+    return new Response(JSON.stringify([[[es(ano) + ' G', '']]]));
+  };
+  const leer = () => db.prepare('SELECT biography b FROM people_details ORDER BY person_id').all().map((x) => x.b);
+  const esperas = [];
+  const espera = async (ms) => { esperas.push(ms); };
+  try {
+    const r = await traducirBiografias({ espera });
+    assert.deepEqual([r.gemini, r.google, r.fallos, r.traducidas], [2, 2, 0, 4]);
+    assert.deepEqual(pedidas, ['gemini', '1963', '1974']);
+    assert.deepEqual(leer(), [es(1941), es(1952), es(1963) + ' G', es(1974) + ' G']);
+
+    // Sin cupo: un reintento al minuto y todo por Google, sin perder ninguna.
+    anos.forEach((a, i) => db.prepare('UPDATE people_details SET biography = ? WHERE person_id = ?').run(bio(a), 20 + i));
+    pedidas.length = 0; esperas.length = 0;
+    gemini = () => new Response('{}', { status: 429 });
+    const s = await traducirBiografias({ espera });
+    assert.deepEqual([s.gemini, s.google, s.fallos], [0, 4, 0]);
+    assert.deepEqual(pedidas.slice(0, 2), ['gemini', 'gemini']);
+    assert.equal(esperas[0], 60_000);
+  } finally {
+    globalThis.fetch = real;
+    if (clave === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = clave;
+  }
+});
+
+test('enLotes: tope de 20 y de letras, sin perder ni desordenar', () => {
+  const lista = Array.from({ length: 45 }, (_, i) => ({ i, biography: 'x'.repeat(i === 30 ? 40_000 : 100) }));
+  const lotes = enLotes(lista);
+  assert.deepEqual(lotes.flat(), lista);
+  assert.ok(lotes.every((l) => l.length <= 20));
+  assert.deepEqual(lotes.find((l) => l.some((x) => x.i === 30)).map((x) => x.i), [30]);
+  assert.equal(cuadra('He was born in 1950 and died in 1999 in the city of Paris.', 'Nació en 1950 y murió en 1999 en la ciudad de París.'), true);
+  assert.equal(cuadra('He was born in 1950 and died in 1999 in the city of Paris.', 'He was born in 1950 and died in 1999 in the city of Paris.'), false);
 });
 
 test('trocear no pierde texto', () => {

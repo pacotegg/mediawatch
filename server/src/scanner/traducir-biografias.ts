@@ -2,14 +2,14 @@
  * Traduce al español las biografías de personas que quedaron en inglés. Lo usan `cli/traducir-biografias.ts` y la tarea
  * «Actores y actrices» de Ajustes (`cli/personas-lote.ts`).
  *
- * Primero se prueba Gemini (traduce con más naturalidad); si no hay cupo, el traductor web de Google (sin clave; no es
- * una API oficial), despacio. Si Google corta (403/429) se espera 30 min y se sigue. Solo coge las que siguen en inglés,
+ * Van en lotes a Gemini Flash-Lite. Lo que no traduzca (sin cupo, caído, o una respuesta que no cuadra) va al traductor
+ * web de Google (sin clave; no es una API oficial), una a una y despacio; el lote siguiente vuelve a probar Gemini. Si Google corta (403/429) se espera 30 min y se sigue. Solo coge las que siguen en inglés,
  * así que se puede parar en cualquier momento: cada biografía se guarda con su propio UPDATE.
  */
 import { db } from '../db.ts';
-import { esTextoEnIngles, traducirConGemini } from './people.ts';
+import { esTextoEnIngles, MODELO_TRADUCTOR } from './people.ts';
 
-const espera = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const dormir = (ms: number): Promise<unknown> => new Promise((ok) => setTimeout(ok, ms));
 
 /** Los que de verdad se ven en una ficha: 15 primeros del reparto, dirección y guion. */
 export const PRINCIPALES = "SELECT person_id FROM item_people WHERE ord < 15 OR role <> 'actor'";
@@ -28,7 +28,7 @@ export function trocear(texto: string): string[] {
 
 class Negado extends Error {}
 
-async function traducirConGoogle(texto: string): Promise<string> {
+async function traducirConGoogle(texto: string, espera: typeof dormir): Promise<string> {
   const partes: string[] = [];
   for (const trozo of trocear(texto)) {
     const res = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t', {
@@ -46,6 +46,67 @@ async function traducirConGoogle(texto: string): Promise<string> {
   return partes.join(' ').trim();
 }
 
+const POR_LOTE = 20;
+const LETRAS_POR_LOTE = 30_000;
+
+/** Lotes de hasta 20 biografías o 30.000 letras, sin cambiar el orden. */
+export function enLotes<T extends { biography: string }>(lista: T[]): T[][] {
+  const lotes: T[][] = [];
+  let letras = 0;
+  for (const f of lista) {
+    const actual = lotes[lotes.length - 1];
+    if (!actual || actual.length >= POR_LOTE || letras + f.biography.length > LETRAS_POR_LOTE) { lotes.push([f]); letras = 0; }
+    else actual.push(f);
+    letras += f.biography.length;
+  }
+  return lotes;
+}
+
+/** ¿Puede ser la traducción de ese texto? Ni cortada, ni en inglés, ni la de otra persona (se comparan los años). */
+export function cuadra(original: string, traducida: string): boolean {
+  if (traducida.length < original.length * 0.5 || esTextoEnIngles(traducida)) return false;
+  const anos = [...new Set(original.match(/\b(1[89]|20)\d\d\b/g) ?? [])];
+  return anos.filter((a) => traducida.includes(a)).length >= anos.length / 2;
+}
+
+const INSTRUCCIONES = 'Traduce al español de España, de forma natural y profesional, el campo «texto» de cada una de estas biografías de cine y televisión. '
+  + 'Traduce el texto entero, sin resumir ni añadir nada. Respeta los títulos de las obras. Sin formato Markdown. '
+  + 'Devuelve un array JSON con un objeto {"n", "texto"} por biografía, con el mismo «n» que traía:\n';
+
+/** Traduce un lote. Devuelve las que cuadran, por su posición; `null` si Gemini no contestó y 'cupo' si no queda cupo. */
+async function loteConGemini(textos: string[]): Promise<Map<number, string> | 'cupo' | null> {
+  const clave = process.env.GEMINI_API_KEY;
+  if (!clave) return 'cupo';
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_TRADUCTOR}:generateContent`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(120_000),
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': clave },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: INSTRUCCIONES + JSON.stringify(textos.map((texto, n) => ({ n, texto }))) }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    });
+    if (!res.ok) {
+      console.log(`${new Date().toISOString().slice(11, 19)}  Gemini respondió ${res.status}`);
+      return res.status === 429 ? 'cupo' : null;
+    }
+    const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    const filas = JSON.parse((j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')) as { n?: unknown; texto?: unknown }[];
+    const buenas = new Map<number, string>();
+    for (const f of filas) {
+      const n = Number(f?.n);
+      if (typeof f?.texto !== 'string' || textos[n] === undefined) continue;
+      const texto = f.texto.trim();
+      if (cuadra(textos[n], texto)) buenas.set(n, texto);
+    }
+    return buenas;
+  } catch (err) {
+    console.log(`${new Date().toISOString().slice(11, 19)}  Gemini: ${(err as Error).name}`);
+    return null;
+  }
+}
+
 export type Pendiente = { person_id: number; name: string; biography: string };
 
 /** Biografías que siguen en inglés, las de los principales primero. */
@@ -59,11 +120,13 @@ export type Traducidas = { hechas: number; total: number; traducidas: number; fa
 
 export type OpcionesTraducir = {
   limite?: number;
-  /** Se llama antes de cada una; puede esperar (alguien viendo algo). */
+  /** Se llama antes de cada lote y de cada una que vaya a Google; puede esperar (alguien viendo algo). */
   antes?: () => Promise<unknown>;
   alAvanzar?: (e: Traducidas) => void;
   /** Solo para las pruebas: cambia Gemini y Google por esto. */
   traductor?: (texto: string) => Promise<string>;
+  /** Solo para las pruebas: no esperar de verdad. */
+  espera?: typeof dormir;
 };
 
 export async function traducirBiografias(op: OpcionesTraducir = {}): Promise<Traducidas> {
@@ -72,17 +135,23 @@ export async function traducirBiografias(op: OpcionesTraducir = {}): Promise<Tra
   const avisar = () => op.alAvanzar?.({ ...e });
   avisar();
 
-  let geminiFallosSeguidos = 0;
-  const alternando = async (texto: string): Promise<string> => {
-    // Tras 5 fallos seguidos de Gemini (sin cupo), se vuelve a probar cada 50 biografías.
-    if (geminiFallosSeguidos < 5 || (e.gemini + e.google) % 50 === 0) {
-      const g = await traducirConGemini(texto);
-      if (g) { geminiFallosSeguidos = 0; e.gemini++; return g; }
-      geminiFallosSeguidos++;
+  const espera = op.espera ?? dormir;
+  let sinCupo = false;
+  /** Un segundo intento si falla: el límite por minuto se pasa solo. Sin cupo del día, se prueba una vez por lote. */
+  const conGemini = async (textos: string[]): Promise<Map<number, string>> => {
+    let r = await loteConGemini(textos);
+    if (r === null || (r === 'cupo' && !sinCupo && process.env.GEMINI_API_KEY)) {
+      await espera(r === 'cupo' ? 60_000 : 10_000);
+      r = await loteConGemini(textos);
     }
+    sinCupo = r === 'cupo';
+    return r instanceof Map ? r : new Map();
+  };
+
+  const conGoogle = async (texto: string): Promise<string> => {
     for (;;) {
       try {
-        const t = await traducirConGoogle(texto);
+        const t = await traducirConGoogle(texto, espera);
         e.google++;
         await espera(3_000);
         return t;
@@ -98,26 +167,33 @@ export async function traducirBiografias(op: OpcionesTraducir = {}): Promise<Tra
   };
 
   const guardar = db.prepare('UPDATE people_details SET biography = ? WHERE person_id = ? AND biography = ?');
-  for (const f of lista) {
+  for (const lote of enLotes(lista)) {
     await op.antes?.();
-    try {
-      const es = await (op.traductor ?? alternando)(f.biography);
-      if (es.length < f.biography.length * 0.5) throw new Error('traducción demasiado corta');
-      for (let intento = 1; ; intento++) {
-        try { guardar.run(es, f.person_id, f.biography); break; } catch (err) {
-          if (!/locked|BUSY/i.test((err as Error).message) || intento >= 120) throw err;
-          await espera(15_000);
+    const deGemini = op.traductor ? new Map<number, string>() : await conGemini(lote.map((f) => f.biography));
+    for (const [n, f] of lote.entries()) {
+      try {
+        let es = deGemini.get(n);
+        if (es) e.gemini++;
+        else {
+          if (n > 0) await op.antes?.();
+          es = await (op.traductor ?? conGoogle)(f.biography);
+          if (es.length < f.biography.length * 0.5) throw new Error('traducción demasiado corta');
         }
+        for (let intento = 1; ; intento++) {
+          try { guardar.run(es, f.person_id, f.biography); break; } catch (err) {
+            if (!/locked|BUSY/i.test((err as Error).message) || intento >= 120) throw err;
+            await espera(15_000);
+          }
+        }
+        e.traducidas++;
+      } catch (err) {
+        e.fallos++;
+        console.log(`${f.name}: ${(err as Error).message}`);
       }
-      e.traducidas++;
-    } catch (err) {
-      e.fallos++;
-      console.log(`${f.name}: ${(err as Error).message}`);
+      e.hechas++;
+      e.ultimo = f.name;
+      avisar();
     }
-    e.hechas++;
-    e.ultimo = f.name;
-    avisar();
-    if (!op.traductor) await espera(300);
   }
   return e;
 }
