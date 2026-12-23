@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import Guardadas from '../components/Guardadas.tsx';
 import { api } from '../lib/api.ts';
-import { guardar, ponerAlDia, sePuedeGuardar, useOffline } from '../lib/offline.ts';
+import { anadirBajado, guardar, ponerAlDia, sePuedeGuardar, useOffline } from '../lib/offline.ts';
 
 function tamano(bytes: number | null) {
   if (!bytes) return '';
@@ -69,6 +69,20 @@ export default function Descargas() {
         <p className="mb-4 text-[12.5px] text-mist-500">
           {window.isSecureContext ? 'Este navegador no deja guardar vídeos dentro de la web; puedes bajarlos como fichero.' : 'Para guardarlas dentro de la web, entra por la dirección segura (https). Desde esta solo se pueden bajar como fichero.'}
         </p>
+      )}
+      {sePuedeGuardar() && descargas.some((d) => d.estado === 'lista' && d.perfil !== 'original' && !guardadas.some((g) => g.id === d.id && g.hechos >= g.bytes)) && (
+        <div className="glass mb-6 flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] p-3">
+          <p className="min-w-full flex-1 text-[12.5px] leading-relaxed text-mist-400 sm:min-w-0">
+            ¿Vas a apagar la pantalla? Usa «Bajar fichero», que lo baja el navegador, y cuando acabe añádelo aquí. Después puedes borrar el fichero.
+          </p>
+          <label className="grid min-h-11 cursor-pointer place-items-center rounded-full bg-white/10 px-4 text-[12.5px] font-semibold hover:bg-white/16 focus-within:ring-2 focus-within:ring-accent">
+            Añadir una ya bajada
+            <input
+              type="file" accept="video/mp4,.mp4,.m4v" className="sr-only"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void anadirBajado(f, descargas); }}
+            />
+          </label>
+        </div>
       )}
       {guardadas.length > 0 && descargas.length > 0 && <h2 className="mb-3 text-[17px] font-semibold">Listas en el servidor</h2>}
       {isLoading && <p className="text-[13px] text-mist-500">Cargando…</p>}

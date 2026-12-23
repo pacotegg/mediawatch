@@ -4,7 +4,7 @@
  */
 type Acceso = { getSize(): number; write(b: Uint8Array, o: { at: number }): number; truncate(n: number): void; flush(): void; close(): void };
 type Orden =
-  | { tipo: 'bajar'; carpeta: string; nombre: string; url: string; bytes: number }
+  | { tipo: 'bajar'; carpeta: string; nombre: string; url: string; bytes: number; fichero?: File }
   | { tipo: 'parar' }
   | { tipo: 'guardar'; id: number; carpeta: string; nombre: string; datos: ArrayBuffer };
 
@@ -48,6 +48,14 @@ async function bajar(o: Extract<Orden, { tipo: 'bajar' }>) {
     while (pos < o.bytes) {
       if (orden.aborted) { a.flush(); postMessage({ tipo: 'parada', hechos: pos }); return; }
       try {
+        if (o.fichero) {
+          const b = await o.fichero.slice(pos, pos + TROZO / 4).arrayBuffer().catch(() => null);
+          if (!b?.byteLength) throw definitivo('no se pudo leer el fichero elegido');
+          escribir(a, new Uint8Array(b), pos);
+          pos += b.byteLength;
+          postMessage({ tipo: 'avance', hechos: pos });
+          continue;
+        }
         const res = await fetch(o.url, {
           headers: { Range: `bytes=${pos}-${Math.min(pos + TROZO, o.bytes) - 1}` }, credentials: 'same-origin', signal: orden, cache: 'no-store',
         });

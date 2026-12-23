@@ -154,7 +154,7 @@ export async function guardar(d: DescargaItem) {
     await medirSitio();
     // Se avisa y no se prohíbe: Brave dice siempre 2 GB para no dar pistas, y deja usar mucho más.
     if (estado.libre !== null && estado.libre < d.bytes
-      && !window.confirm(`Ocupa ${fileSize(d.bytes)} y el navegador dice que solo deja usar ${fileSize(estado.libre)}. Puede quedarse a medias. ¿Probar de todos modos?`)) return;
+      && !window.confirm(`Ocupa ${fileSize(d.bytes)} y el navegador dice que solo deja usar ${fileSize(estado.libre)}. Puede quedarse a medias. ¿Probar de todos modos?`)) { bajados.delete(d.id); return; }
     const [info, copia, tramos] = await Promise.all([
       api.playInfo(d.file_id), api.descargaPistas(d.id), d.episode_id ? api.skipRanges(d.episode_id).catch(() => null) : null,
     ]);
@@ -178,6 +178,21 @@ export async function guardar(d: DescargaItem) {
   } finally {
     poner({ preparando: null });
   }
+}
+
+/** Ficheros bajados con el navegador que se están metiendo aquí. Si se corta a medias, el resto se baja del servidor. */
+const bajados = new Map<number, File>();
+
+/** Añadir uno que se bajó con «Bajar fichero», que sigue con la pantalla apagada. Se reconoce por el tamaño exacto. */
+export async function anadirBajado(f: File, lista: DescargaItem[]) {
+  const d = lista.find((x) => x.estado === 'lista' && x.perfil !== 'original' && x.bytes === f.size);
+  if (!d) { poner({ error: 'Ese fichero no es ninguna de tus descargas, o no se bajó entero. La copia tiene que seguir en la lista del servidor.' }); return; }
+  const g = estado.guardadas.find((x) => x.id === d.id);
+  if (g && g.hechos >= g.bytes) { poner({ error: `${d.titulo} ya está en este dispositivo.` }); return; }
+  if (estado.preparando !== null || estado.activa?.id === d.id || estado.cola.includes(d.id)) { poner({ error: `${d.titulo} ya se está guardando. Párala antes de añadir el fichero.` }); return; }
+  bajados.set(d.id, f);
+  if (g) seguir(d.id);
+  else await guardar(d);
 }
 
 /** Aparte del vídeo: sacar los subtítulos de una película grande tarda lo suyo la primera vez, y no hay por qué esperar para empezar a bajar. */
@@ -255,8 +270,9 @@ async function trabajar() {
       if (!g) continue;
       const error = await new Promise<string | undefined>((bien) => {
         alTerminar = bien;
-        obrero().postMessage({ tipo: 'bajar', carpeta: perfilGuardado(), nombre: `${id}.mp4`, url: new URL(api.descargaUrl(id), location.origin).href, bytes: g.bytes });
+        obrero().postMessage({ tipo: 'bajar', carpeta: perfilGuardado(), nombre: `${id}.mp4`, url: new URL(api.descargaUrl(id), location.origin).href, bytes: g.bytes, fichero: bajados.get(id) });
       });
+      bajados.delete(id);
       const hechos = (await fichero(`${id}.mp4`))?.size ?? 0;
       poner({ activa: null, error: error ? `${g.titulo}: ${error}.` : estado.error, guardadas: estado.guardadas.map((x) => (x.id === id ? { ...x, hechos } : x)) });
     }
