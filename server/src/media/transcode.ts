@@ -159,6 +159,16 @@ function topeDeTasa(plan: PlaybackPlan): string[] {
   return ['-maxrate', `${plan.maxKbps}k`, '-bufsize', `${plan.maxKbps * 2}k`];
 }
 
+/**
+ * El vídeo entero dentro de la caja 16:9 de esa altura. Fijando solo el alto, una panorámica de 3840x1600 salía a 2592x1080,
+ * que un decodificador de 1080p no lee (Chromecast HD, 24/12/2026). Lo mismo que `dimensiones` en hls.ts.
+ */
+function encajar(v: { width: number; height: number }, alto: number): { w: number; h: number } {
+  const par = (n: number) => Math.round(n / 2) * 2;
+  const factor = Math.min(alto / v.height, (alto * 16) / 9 / v.width);
+  return { w: par(v.width * factor), h: par(v.height * factor) };
+}
+
 /** `exacta`: igual que en la entrada, que tiene que casar con el filtro (ver decodificador.ts). */
 export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): string[] {
   if (plan.videoAction === 'copy') return ['-c:v', 'copy'];
@@ -174,8 +184,8 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
     // que lee Main 10 y que su pantalla es HDR: 10 bits (p010) y sin tonemap; los metadatos HDR pasan solos.
     const vpp: string[] = [];
     if (needsScale && info.video) {
-      const width = Math.round((info.video.width * plan.targetHeight) / info.video.height / 2) * 2;
-      vpp.push(`w=${width}`, `h=${plan.targetHeight}`);
+      const { w, h } = encajar(info.video, plan.targetHeight);
+      vpp.push(`w=${w}`, `h=${h}`);
     }
     const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap);
     filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}${filtro}`);
@@ -193,7 +203,10 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
     ];
   }
 
-  if (needsScale) filters.push(`scale=-2:${plan.targetHeight}`);
+  if (needsScale && info.video) {
+    const { w, h } = encajar(info.video, plan.targetHeight);
+    filters.push(`scale=${w}:${h}`);
+  }
 
   if (config.hwaccel === 'nvenc') {
     const encoder = isHevc ? 'hevc_nvenc' : 'h264_nvenc';
