@@ -76,6 +76,7 @@ private object RutasTele {
   const val FAVORITAS = "favoritas"
   const val WATCHLIST = "watchlist"
   const val AJUSTES = "ajustes"
+  const val HISTORIAL = "historial"
   const val BIBLIOTECA = "biblioteca/{id}/{nombre}"
   const val FICHA = "ficha/{id}"
   const val REPRODUCTOR = "ver/{fileId}/{itemId}/{episodioId}/{desde}"
@@ -103,7 +104,7 @@ fun NavegacionTele() {
   val entrada by nav.currentBackStackEntryAsState()
   val ruta = entrada?.destination?.route
   val bibliotecaActual = if (ruta == RutasTele.BIBLIOTECA) entrada?.arguments?.getInt("id") else null
-  val conBarra = ruta == RutasTele.PORTADA || ruta == RutasTele.BUSCAR || ruta == RutasTele.FAVORITAS || ruta == RutasTele.WATCHLIST || ruta == RutasTele.AJUSTES || ruta == RutasTele.BIBLIOTECA
+  val conBarra = ruta == RutasTele.PORTADA || ruta == RutasTele.BUSCAR || ruta == RutasTele.FAVORITAS || ruta == RutasTele.WATCHLIST || ruta == RutasTele.AJUSTES || ruta == RutasTele.HISTORIAL || ruta == RutasTele.BIBLIOTECA
 
   fun aConexion() {
     Ajustes.olvidarSesion()
@@ -116,22 +117,28 @@ fun NavegacionTele() {
     nav.navigate(r) { popUpTo(RutasTele.PORTADA); launchSingleTop = true }
   }
 
+  // Con poca memoria (Chromecast, casi todas las Google TV) solo se funde: escalar dos pantallas enteras a la vez daba tirones.
+  val modesto = casa.tvwatch.ui.formato().modesto
   Box(Modifier.fillMaxSize().background(Fondo)) {
     NavHost(
       navController = nav,
       startDestination = if (Ajustes.configurado) RutasTele.PORTADA else RutasTele.CONEXION,
       modifier = Modifier.fillMaxSize().padding(start = if (conBarra) RAIL else 0.dp),
       enterTransition = {
-        fadeIn(Movimiento.aparecer(240)) + scaleIn(initialScale = 0.95f, animationSpec = Movimiento.aparecer(280))
+        if (modesto) fadeIn(Movimiento.aparecer(160))
+        else fadeIn(Movimiento.aparecer(240)) + scaleIn(initialScale = 0.95f, animationSpec = Movimiento.aparecer(280))
       },
       exitTransition = {
-        fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 1.02f, animationSpec = Movimiento.aparecer(200))
+        if (modesto) fadeOut(Movimiento.aparecer(100))
+        else fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 1.02f, animationSpec = Movimiento.aparecer(200))
       },
       popEnterTransition = {
-        fadeIn(Movimiento.aparecer(200)) + scaleIn(initialScale = 1.02f, animationSpec = Movimiento.aparecer(220))
+        if (modesto) fadeIn(Movimiento.aparecer(160))
+        else fadeIn(Movimiento.aparecer(200)) + scaleIn(initialScale = 1.02f, animationSpec = Movimiento.aparecer(220))
       },
       popExitTransition = {
-        fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 0.95f, animationSpec = Movimiento.aparecer(180))
+        if (modesto) fadeOut(Movimiento.aparecer(100))
+        else fadeOut(Movimiento.aparecer(160)) + scaleOut(targetScale = 0.95f, animationSpec = Movimiento.aparecer(180))
       },
     ) {
       composable(RutasTele.CONEXION) {
@@ -147,6 +154,9 @@ fun NavegacionTele() {
         FavoritasTele(alAbrirFicha = { nav.navigate(RutasTele.ficha(it)) }, alPerderSesion = ::aConexion)
       }
       composable(RutasTele.AJUSTES) { AjustesTele() }
+      composable(RutasTele.HISTORIAL) {
+        HistorialTele(alAbrirFicha = { nav.navigate(RutasTele.ficha(it)) }, alPerderSesion = ::aConexion)
+      }
       composable(RutasTele.WATCHLIST) {
         WatchlistTele(alAbrirFicha = { nav.navigate(RutasTele.ficha(it)) }, alPerderSesion = ::aConexion)
       }
@@ -205,7 +215,12 @@ private fun BarraLateral(ruta: String?, bibliotecaActual: Int?, irA: (String) ->
     } catch (_: Exception) { /* sin bibliotecas en la barra hasta la próxima */ }
   }
   var abierta by remember { mutableStateOf(false) }
-  val ancho by animateDpAsState(if (abierta) 250.dp else RAIL, Movimiento.suave(), label = "barra")
+  val modesto = casa.tvwatch.ui.formato().modesto
+  val ancho by animateDpAsState(
+    if (abierta) 250.dp else RAIL,
+    if (modesto) androidx.compose.animation.core.snap() else Movimiento.suave(),
+    label = "barra",
+  )
 
   Column(
     Modifier
@@ -240,6 +255,7 @@ private fun BarraLateral(ruta: String?, bibliotecaActual: Int?, irA: (String) ->
     EntradaBarra("Ver más tarde", ruta == "watchlist", abierta, alPulsar = { irA("watchlist") }) {
       IconoMarcador(it, rellena = ruta == "watchlist", tamano = 22.dp)
     }
+    EntradaBarra("Mi historial", ruta == "historial", abierta, alPulsar = { irA("historial") }) { IconoHistorial(it) }
     }
     if (abierta) {
       val ctx = LocalContext.current

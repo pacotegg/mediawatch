@@ -12,6 +12,18 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.1 — 24/12/2026
+
+- Google TV: ir adelante y atrás ya no se atasca. Las pulsaciones seguidas se juntan en un solo salto, con la miniatura de adónde vas; OK salta sin esperar.
+- Google TV: con ▲ se llega a los iconos de arriba (capítulos y opciones), y Atrás cierra cada panel a la primera. El icono de enviar a otra tele ya no sale en la propia tele.
+- Google TV: Ajustes con muchas más opciones para cualquier perfil: actualizar la app, calidad, sonido, tamaño de pantalla, velocidad con el servidor y vaciar imágenes guardadas.
+- Google TV: «Mi historial» en el menú, con tus cifras, lo más visto y lo último que has visto.
+- Google TV: se ve siempre en la calidad que elijas, original de fábrica. Si la conexión no llega y hay cortes, avisa; en Ajustes puedes pedir que baje sola.
+- Google TV: datos sobre el vídeo, para saber si va original o convertido y a qué velocidad llega.
+- Google TV: menús más fluidos, y al volver de una ficha sigues en la misma película.
+- Las fotos de los capítulos ya se ven, también en móvil y tablet.
+- Si algo falla a media película, sigue por donde iba en vez de volver al principio, también en móvil y tablet.
+
 ## 5.0 — 23/12/2026
 
 - La imagen de cada película llega hasta el borde de arriba, y la ficha toma el color de su cartel. Al tocar un cartel, crece hasta convertirse en la ficha.

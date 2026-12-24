@@ -23,6 +23,12 @@ class ProcesadorDeEscucha : BaseAudioProcessor() {
   }
 
   override fun onFlush() {
+    // Lo pueden vaciar sin formato puesto (canales = -1), al reabrir el flujo: reservar esa memoria tumbaba la reproducción.
+    if (inputAudioFormat.channelCount <= 0) {
+      escucha = null
+      marco = FloatArray(0)
+      return
+    }
     escucha = Escucha(inputAudioFormat.channelCount, inputAudioFormat.sampleRate)
     marco = FloatArray(inputAudioFormat.channelCount)
   }

@@ -1,5 +1,11 @@
 package casa.tvwatch.ui
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -106,9 +112,17 @@ fun leerHistorialCompleto(contexto: Context): List<SeccionNovedades> =
 fun DialogoHistorialCompleto(alCerrar: () -> Unit) {
   val contexto = LocalContext.current
   val secciones = remember { leerHistorialCompleto(contexto) }
+  val desplazamiento = rememberScrollState()
+  val ambito = androidx.compose.runtime.rememberCoroutineScope()
 
   AlertDialog(
     onDismissRequest = alCerrar,
+    // Con el mando de la tele: ▲ ▼ desplazan el texto. Solo hay un botón, así que no le quitan el foco a nadie.
+    modifier = Modifier.onPreviewKeyEvent { e ->
+      val paso = when (e.key) { Key.DirectionDown -> 400f; Key.DirectionUp -> -400f; else -> return@onPreviewKeyEvent false }
+      if (e.type == KeyEventType.KeyDown) ambito.launch { desplazamiento.animateScrollBy(paso) }
+      true
+    },
     containerColor = FondoTarjeta,
     title = {
       Row(
@@ -126,7 +140,7 @@ fun DialogoHistorialCompleto(alCerrar: () -> Unit) {
       Column(
         Modifier
           .fillMaxWidth()
-          .verticalScroll(rememberScrollState()),
+          .verticalScroll(desplazamiento),
       ) {
         if (secciones.isEmpty()) {
           Text("No se pudo cargar el historial.", color = TextoTenue, fontSize = 14.sp)

@@ -38,6 +38,7 @@ import android.widget.Toast
 import androidx.compose.runtime.rememberCoroutineScope
 import casa.tvwatch.datos.Api
 import casa.tvwatch.datos.Ajustes
+import casa.tvwatch.tele.resaltarFoco
 import casa.tvwatch.datos.Calidad
 import casa.tvwatch.datos.Registro
 import casa.tvwatch.datos.Servidor
@@ -586,6 +587,7 @@ internal fun FilaBoton(
     Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(8.dp))
+      .resaltarFoco()
       .clickable(onClick = alPulsar)
       .padding(vertical = 6.dp),
     horizontalArrangement = Arrangement.SpaceBetween,

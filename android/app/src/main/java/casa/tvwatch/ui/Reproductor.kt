@@ -339,6 +339,8 @@ private fun Reproduciendo(
   VigilarTemporizador(reproductor)
   /** En la tele, OK pulsa «Saltar cabecera» mientras este está enfocado. */
   var tramoEnfocado by remember { mutableStateOf(false) }
+  /** En la tele: icono de arriba en el que está el mando (0 el primero), o null si está en el vídeo. */
+  var iconoTele by remember { mutableStateOf<Int?>(null) }
 
   /*
    * Desfase de subtítulos, en milisegundos y con signo. Lo aplica el servidor
@@ -846,11 +848,24 @@ private fun Reproduciendo(
    * se reabre una sola vez en el punto final.
    */
   var saltoPendiente by remember(fileId) { mutableStateOf<Double?>(null) }
-  LaunchedEffect(saltoPendiente) {
-    val destino = saltoPendiente ?: return@LaunchedEffect
-    delay(450)
+  fun aplicarSalto() {
+    val destino = saltoPendiente ?: return
     saltoPendiente = null
+    // En la tele también se acumulan los saltos del vídeo directo, y esos no hace falta reabrirlos.
+    if (!porTuberia && reproductor.isCurrentMediaItemSeekable) {
+      reproductor.seekTo((destino * 1000).toLong())
+      return
+    }
+    porTuberia = true
     reabrir(destino)
+  }
+  LaunchedEffect(saltoPendiente) {
+    if (saltoPendiente == null) return@LaunchedEffect
+    // Con el mando se pulsa más despacio que con el dedo: con 450 ms, cada pulsación era un ffmpeg nuevo, y cada uno
+    // tarda 2-4 s en dar imagen (Chromecast HD, 24/12/2026: cinco reaperturas en nueve segundos). Si aún está cargando
+    // el salto anterior es que se sigue buscando, y se espera más. OK salta sin esperar.
+    delay(if (!esTele) 450 else if (cargando) 1_300 else 800)
+    aplicarSalto()
   }
 
   /**
@@ -873,7 +888,6 @@ private fun Reproduciendo(
       reproductor.seekTo((segundos * 1000).toLong())
       return
     }
-    porTuberia = true
     saltoPendiente = segundos
   }
 
@@ -900,8 +914,15 @@ private fun Reproduciendo(
   var reintentosDeCarga by remember(fileId) { mutableStateOf(0) }
   LaunchedEffect(cargando, desdeDeLaTuberia) {
     if (!cargando) return@LaunchedEffect
-    delay(20_000)
-    if (!cargando || fallo.isNotEmpty()) return@LaunchedEffect
+    // Mientras siga llegando vídeo, aunque sea despacio, se espera: reabrir tiraba lo cargado y con poca línea no arrancaba nunca.
+    delay(2_000)
+    var cargado = BytesRecibidos.total
+    while (true) {
+      delay(18_000)
+      if (!cargando || fallo.isNotEmpty()) return@LaunchedEffect
+      if (BytesRecibidos.total <= cargado) break
+      cargado = BytesRecibidos.total
+    }
     if (reintentosDeCarga < 1) {
       reintentosDeCarga++
       val donde = if (porTuberia) desdeDeLaTuberia else reproductor.currentPosition / 1000.0
@@ -921,7 +942,7 @@ private fun Reproduciendo(
    * servidor, que es algo que cualquier aparato reproduce. Solo una vez: si
    * también falla eso, entonces sí hay algo que contar.
    */
-  DisposableEffect(reproductor) {
+  DisposableEffect(reproductor, fileId) {
     val oyente = object : Player.Listener {
       override fun onPlaybackStateChanged(estado: Int) {
         cargando = estado == Player.STATE_BUFFERING
@@ -951,12 +972,14 @@ private fun Reproduciendo(
         nueva: Player.PositionInfo,
         motivo: Int,
       ) {
-        if (arrastre == null) {
+        if (arrastre == null && saltoPendiente == null) {
           posicionUi = (if (porTuberia) desdeDeLaTuberia else 0.0) + nueva.positionMs / 1000.0
         }
       }
       override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-        val donde = desfase + reproductor.currentPosition / 1000.0
+        // En vivo y no `desfase`, que aquí se quedó con el 0 de cuando se abrió: con el vídeo convertido, cualquier error
+        // devolvía la película al principio (24/12/2026).
+        val donde = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0
         if (rescates == 0) {
           /*
            * Quitar `raw=1` no basta: si el servidor cree que el vídeo va
@@ -984,6 +1007,9 @@ private fun Reproduciendo(
   androidx.activity.compose.BackHandler {
     when {
       menuAbierto -> menuAbierto = false
+      bandejaCapitulosAbierta -> bandejaCapitulosAbierta = false
+      hudSincroniaVisible -> hudSincroniaVisible = false
+      esTele && iconoTele != null -> iconoTele = null
       esTele && tramoEnfocado -> tramoEnfocado = false
       esTele && controlesVisibles -> controlesVisibles = false
       else -> salir()
@@ -993,27 +1019,57 @@ private fun Reproduciendo(
   /*
    * El mando de la tele. OK pausa, ◀ ▶ saltan 10 s atrás y 30 s adelante (lo
    * de Plex y lo mismo que los botones del móvil), ▼ o Menú abren las pistas,
-   * ▲ enseña los controles. Mientras está el botón de saltar cabecera, OK lo
-   * pulsa; cualquier flecha lo suelta. Con el menú, la cuenta atrás o un
-   * fallo a la vista, las flechas son del foco normal y no se tocan aquí.
+   * ▲ sube a los iconos de arriba (◀ ▶ entre ellos, OK abre, ▼ vuelve). Mientras
+   * está el botón de saltar cabecera, OK lo pulsa; cualquier flecha lo suelta.
+   * Con un menú, los capítulos, la cuenta atrás o un fallo a la vista, las
+   * flechas son del foco normal y no se tocan aquí.
+   *
+   * Los saltos se acumulan y se hace uno solo, como en la Samsung.
    */
+  val conCapitulos = (info?.chapters?.size ?: 0) > 1
+  val ultimoIcono = if (conCapitulos) 1 else 0
   fun saltarTele(seg: Double) {
     tocar()
     tramoEnfocado = false
     val base = saltoPendiente ?: (desfase + reproductor.currentPosition / 1000.0)
     val destino = (base + seg).coerceIn(0.0, maxOf(0.0, duracionConocida - 2))
     posicionUi = destino
-    irA(destino)
+    saltoPendiente = destino
     val atras = seg < 0
     indicadorSalto = atras to ((indicadorSalto?.takeIf { it.first == atras }?.second ?: 0) + kotlin.math.abs(seg).toInt())
   }
   fun teclaTele(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
     if (e.type != KeyEventType.KeyDown) return false
-    if (menuAbierto || cuentaAtras != null || finDeSaga || fallo.isNotEmpty()) return false
+    // Atrás se atiende aquí: con el foco dentro de un panel, Compose se queda la primera pulsación para soltar el foco.
+    if (e.key == Key.Back && (menuAbierto || bandejaCapitulosAbierta || hudSincroniaVisible)) {
+      menuAbierto = false; bandejaCapitulosAbierta = false; hudSincroniaVisible = false
+      return true
+    }
+    if (menuAbierto || bandejaCapitulosAbierta || hudSincroniaVisible || dialogoCandidatosVisible) return false
+    if (cuentaAtras != null || finDeSaga || fallo.isNotEmpty()) return false
+    val icono = iconoTele
+    if (icono != null) {
+      tocar()
+      when (e.key) {
+        Key.DirectionLeft -> { iconoTele = maxOf(0, icono - 1); return true }
+        Key.DirectionRight -> { iconoTele = minOf(ultimoIcono, icono + 1); return true }
+        Key.DirectionUp -> return true
+        Key.DirectionDown -> { iconoTele = null; return true }
+        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+          iconoTele = null
+          if (conCapitulos && icono == 0) bandejaCapitulosAbierta = true else menuAbierto = true
+          return true
+        }
+        else -> iconoTele = null
+      }
+    }
     when (e.key) {
       Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
         val tramo = tramoALaVista
-        if (tramoEnfocado && tramo != null) {
+        if (saltoPendiente != null) {
+          tocar()
+          aplicarSalto()
+        } else if (tramoEnfocado && tramo != null) {
           val encadena = tramo.kind == "credits" && siguiente != null
           tramosSaltados += tramo.kind + tramo.desde
           tramoALaVista = null
@@ -1033,16 +1089,22 @@ private fun Reproduciendo(
       Key.MediaNext -> { if (siguiente != null) irAEpisodio(siguiente) }
       Key.MediaPrevious -> { if (anterior != null) irAEpisodio(anterior) }
       Key.DirectionDown, Key.Menu -> { tramoEnfocado = false; menuAbierto = true }
-      Key.DirectionUp -> { tocar(); if (tramoALaVista != null) tramoEnfocado = true }
+      Key.DirectionUp -> {
+        tocar()
+        if (tramoALaVista != null && !tramoEnfocado) tramoEnfocado = true
+        else { tramoEnfocado = false; iconoTele = ultimoIcono }
+      }
       else -> return false
     }
     return true
   }
   // Tras cerrar el menú, la cuenta atrás o un fallo, el foco vuelve al vídeo:
   // sin él, las teclas no llegarían a nadie.
-  LaunchedEffect(menuAbierto, cuentaAtras == null, fallo.isEmpty()) {
-    if (esTele && !menuAbierto && cuentaAtras == null && fallo.isEmpty()) runCatching { focoVideo.requestFocus() }
+  val algoEncima = menuAbierto || bandejaCapitulosAbierta || hudSincroniaVisible || dialogoCandidatosVisible
+  LaunchedEffect(algoEncima, cuentaAtras == null, fallo.isEmpty()) {
+    if (esTele && !algoEncima && cuentaAtras == null && fallo.isEmpty()) runCatching { focoVideo.requestFocus() }
   }
+  LaunchedEffect(controlesVisibles) { if (!controlesVisibles) iconoTele = null }
   LaunchedEffect(tramoALaVista) { if (esTele) tramoEnfocado = tramoALaVista != null }
 
   // Se esconden solos a los 5 s del último toque, como en la tele, y solo si
@@ -1074,11 +1136,24 @@ private fun Reproduciendo(
    */
   LaunchedEffect(fileId) {
     while (true) {
-      if (arrastre == null) {
+      // Con un salto a medias, la barra se queda donde se va a ir: si no, volvía atrás entre pulsaciones.
+      if (arrastre == null && saltoPendiente == null) {
         posicionUi = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0
       }
       delay(250)
     }
+  }
+
+  if (esTele) {
+    VigilarLinea(
+      reproductor, fileId, calidad, info,
+      // Solo para esta reproducción: la calidad guardada no se toca.
+      alBajar = { c ->
+        val donde = desfase + reproductor.currentPosition / 1000.0
+        calidad = c
+        ambito.launch { cargar(donde) }
+      },
+    )
   }
 
   /* ------------------------------------------------------------ pantalla */
@@ -1159,6 +1234,8 @@ private fun Reproduciendo(
       )
     }
 
+    if (esTele) CapaDeLinea(reproductor, info, calidad)
+
     AnimatedVisibility(
       visible = mensajeAdmin.isNotEmpty(),
       enter = fadeIn(Movimiento.aparecer(250)),
@@ -1216,6 +1293,7 @@ private fun Reproduciendo(
         alSiguienteEpisodio = if (siguiente != null) ({ tocar(); irAEpisodio(siguiente) }) else null,
         capitulos = info?.chapters ?: emptyList(),
       )
+      if (esTele) saltoPendiente?.let { PreviaDeSalto(fileId, trickplay, it, duracionConocida) }
     }
 
     /*
@@ -1237,7 +1315,8 @@ private fun Reproduciendo(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Box(
+        // En la tele se sale con Atrás: una flecha a la que no se llega con el mando sobra.
+        if (esTele) Spacer(Modifier.width(24.dp)) else Box(
           Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(24.dp))
@@ -1255,7 +1334,8 @@ private fun Reproduciendo(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f).padding(end = 12.dp),
         )
-        if (!info?.chapters.isNullOrEmpty() && (info?.chapters?.size ?: 0) > 1) {
+        if (esTele) IconosDeArribaTele(conCapitulos, iconoTele)
+        if (!esTele && conCapitulos) {
           Box(
             Modifier
               .padding(end = 4.dp)
@@ -1276,7 +1356,7 @@ private fun Reproduciendo(
         // La rueda dentada de siempre, sin pastilla ni texto: es el gesto que
         // ya está aprendido y deja el hueco para el título, que es lo que
         // interesa leer. Zona de toque de 48 dp aunque el dibujo mida 24.
-        Box(
+        if (!esTele) Box(
           Modifier
             .padding(end = 4.dp)
             .size(48.dp)
@@ -1499,6 +1579,7 @@ private fun Reproduciendo(
             mensajeAdmin = ""
           }
         },
+        alIrA = { irA(it) },
         alCerrar = { menuAbierto = false },
       )
     }
@@ -1848,6 +1929,7 @@ private fun MenuDePistas(
   esSerie: Boolean = false,
   alMarcarTramo: (String) -> Unit = {},
   esExtra: Boolean = false,
+  alIrA: (Double) -> Unit,
   alCerrar: () -> Unit,
 ) {
   // En la tele el foco entra por la pista que suena; sin él, el mando no llega al menú.
@@ -1895,7 +1977,7 @@ private fun MenuDePistas(
           )
           if (!a.compatible) {
             Text(
-              "      este móvil no la lee: el servidor la convierte",
+              "      este aparato no la lee: el servidor la convierte",
               color = TextoTenue,
               fontSize = 11.sp,
             )
@@ -2092,7 +2174,8 @@ private fun MenuDePistas(
               .resaltarFoco()
               .clickable {
                 alCerrar()
-                reproductor.seekTo((cap.start * 1000).toLong())
+                // Por `irA` y no `seekTo`: con el vídeo convertido el flujo no admite saltos.
+                alIrA(cap.start)
               }
               .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2160,6 +2243,16 @@ private fun MenuDePistas(
       Spacer(Modifier.height(14.dp))
       Text("Información técnica", color = Texto, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
       Spacer(Modifier.height(6.dp))
+      if (casa.tvwatch.tele.Tele.es(LocalContext.current)) {
+        Text(
+          (if (DatosEnPantalla.visibles) "\u2713  " else "     ") + "Datos sobre el vídeo (original o convertido, velocidad, cortes)",
+          color = if (DatosEnPantalla.visibles) Realce else Texto,
+          fontSize = 14.sp,
+          modifier = Modifier.fillMaxWidth().resaltarFoco()
+            .clickable { DatosEnPantalla.visibles = !DatosEnPantalla.visibles; alCerrar() }
+            .padding(vertical = 9.dp),
+        )
+      }
       info?.let { inf ->
         val lineas = listOfNotNull(
           "Contenedor" to inf.container.ifEmpty { "MKV" },
@@ -2809,6 +2902,9 @@ private fun HudSincroniaSubtitulos(
   alGuardar: () -> Unit,
   alCerrar: () -> Unit,
 ) {
+  // Con el mando, el foco entra en «+250 ms»; en el móvil no hace nada.
+  val foco = remember { FocusRequester() }
+  LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
   Box(
     modifier = Modifier
       .fillMaxSize()
@@ -2860,6 +2956,7 @@ private fun HudSincroniaSubtitulos(
           modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0x33FFFFFF))
+            .focusRequester(foco)
             .resaltarFoco()
             .clickable { alCambiar(retardoMs + 250) }
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2940,6 +3037,8 @@ private fun FotoCapituloTrickplay(
   val request = remember(urlHoja) {
     ImageRequest.Builder(context)
       .data(urlHoja)
+      // Sin tamaño, Coil espera a que se pinte para saberlo, y aquí no se pinta hasta que está: no se veía ninguna.
+      .size(coil.size.Size.ORIGINAL)
       .apply { Ajustes.token?.let { addHeader("Authorization", "Bearer $it") } }
       .build()
   }
@@ -2997,8 +3096,19 @@ private fun BandejaCapitulos(
   }
 
   val listState = rememberLazyListState()
+  // En la tele el foco entra por el capítulo que suena; sin él, el mando no llega a la bandeja.
+  val esTele = casa.tvwatch.tele.Tele.es(LocalContext.current)
+  val focoActivo = remember { FocusRequester() }
+  val alAbrir = remember { indiceActivo }
+  LaunchedEffect(Unit) {
+    if (!esTele) return@LaunchedEffect
+    listState.scrollToItem(maxOf(0, alAbrir - 1))
+    androidx.compose.runtime.withFrameNanos { }
+    runCatching { focoActivo.requestFocus() }
+  }
   LaunchedEffect(indiceActivo) {
-    if (indiceActivo in capitulos.indices) {
+    // Con el mando no: movería la lista mientras se busca otro capítulo.
+    if (!esTele && indiceActivo in capitulos.indices) {
       listState.animateScrollToItem(maxOf(0, indiceActivo - 1))
     }
   }
@@ -3089,6 +3199,7 @@ private fun BandejaCapitulos(
             modifier = Modifier
               .width(200.dp)
               .clip(RoundedCornerShape(14.dp))
+              .then(if (idx == alAbrir) Modifier.focusRequester(focoActivo) else Modifier)
               .resaltarFoco(RoundedCornerShape(14.dp))
               .clickable { alElegir(cap.start) }
           ) {
@@ -3205,6 +3316,63 @@ private fun BandejaCapitulos(
           }
         }
       }
+    }
+  }
+}
+
+/**
+ * Capítulos y opciones, arriba a la derecha en la tele. Solo dibuja: quién manda es `teclaTele`. El que tiene el mando va
+ * en blanco y con su nombre. Aparte de `Reproduciendo` por el tamaño de esa función (ver `TarjetaSiguienteEpisodio`).
+ */
+@Composable
+private fun IconosDeArribaTele(conCapitulos: Boolean, enfocado: Int?) {
+  val iconos = buildList {
+    if (conCapitulos) add(Icons.AutoMirrored.Filled.List to "Capítulos")
+    add(Icons.Default.Settings to "Audio, subtítulos y opciones")
+  }
+  Row(Modifier.padding(end = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    iconos.forEachIndexed { i, (dibujo, nombre) ->
+      val foco = i == enfocado
+      val tinta = if (foco) Color(0xFF111114) else Color.White
+      Row(
+        Modifier
+          .height(44.dp)
+          .clip(RoundedCornerShape(100.dp))
+          .background(if (foco) Color.White else Color(0x33FFFFFF))
+          .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(dibujo, contentDescription = nombre, tint = tinta, modifier = Modifier.size(22.dp))
+        if (foco) {
+          Spacer(Modifier.width(8.dp))
+          Text(nombre, color = tinta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+      }
+    }
+  }
+}
+
+/** En la tele, mientras se elige a dónde saltar: el fotograma y la hora, encima de la barra y a su altura. */
+@Composable
+private fun PreviaDeSalto(fileId: Int, trickplay: TrickplayManifest?, segundos: Double, duracion: Double) {
+  if (duracion <= 0) return
+  val fraccion = (segundos / duracion).coerceIn(0.0, 1.0).toFloat()
+  Box(
+    Modifier.fillMaxSize().padding(start = 80.dp, end = 80.dp, bottom = 84.dp),
+    contentAlignment = androidx.compose.ui.BiasAlignment(fraccion * 2 - 1, 1f),
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      if (!trickplay?.times.isNullOrEmpty()) {
+        FotoCapituloTrickplay(
+          fileId, segundos, trickplay,
+          Modifier.width(240.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).border(2.dp, Color.White, RoundedCornerShape(10.dp)),
+        )
+        Spacer(Modifier.height(6.dp))
+      }
+      Text(
+        tiempo(segundos), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+      )
     }
   }
 }

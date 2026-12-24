@@ -40,6 +40,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,15 +86,19 @@ import kotlinx.coroutines.withContext
  * con un pequeño retraso, para no cargar diez imágenes al pasar de largo.
  */
 @Composable
-private fun FondoDelEnfocado(t: Titulo?) {
+private fun FondoDelEnfocado(leer: () -> Titulo?) {
+  // Se lee aquí dentro, y no fuera: si no, cada flecha rehacía la pantalla entera.
+  val t = leer()
+  // En un aparato modesto el fondo no se mueve: el zoom de 6 s repintaba la pantalla entera todo el rato.
+  val modesto = casa.tvwatch.ui.formato().modesto
   var mostrado by remember { mutableStateOf(t) }
   LaunchedEffect(t?.id) {
-    delay(250)
+    delay(if (modesto) 400 else 250)
     mostrado = t
   }
-  Crossfade(mostrado, label = "fondo", animationSpec = Movimiento.aparecer(350)) { m ->
+  Crossfade(mostrado, label = "fondo", animationSpec = Movimiento.aparecer(if (modesto) 220 else 350)) { m ->
     var activo by remember(m?.id) { mutableStateOf(false) }
-    LaunchedEffect(m?.id) { activo = true }
+    LaunchedEffect(m?.id) { activo = !modesto }
     val escala by animateFloatAsState(
       targetValue = if (activo) 1.04f else 1.0f,
       animationSpec = tween(6000, easing = LinearEasing),
@@ -104,7 +109,7 @@ private fun FondoDelEnfocado(t: Titulo?) {
     Box(Modifier.fillMaxSize().clipToBounds()) {
       if (m != null && m.tieneFondo == 1) {
         Imagen(
-          recordarUrl(m.id, "fanart", 1280),
+          recordarUrl(m.id, "fanart", if (modesto) 960 else 1280),
           null,
           Modifier.fillMaxSize().graphicsLayer { scaleX = escala; scaleY = escala },
         )
@@ -117,8 +122,17 @@ private fun FondoDelEnfocado(t: Titulo?) {
 
 /** Título (o logotipo), año, duración, nota y sinopsis del enfocado. */
 @Composable
-private fun InfoDelEnfocado(t: Titulo?, modifier: Modifier = Modifier) {
-  if (t == null) return
+private fun InfoDelEnfocado(leer: () -> Titulo?, modifier: Modifier = Modifier) {
+  // Al pasar deprisa por una fila, los datos esperan a que se pare: cargar cada logotipo de paso costaba fotogramas.
+  val actual = leer()
+  var t by remember { mutableStateOf(actual) }
+  LaunchedEffect(actual?.id) { if (t != null) delay(120); t = actual }
+  InfoDe(t, modifier)
+}
+
+@Composable
+private fun InfoDe(t: Titulo?, modifier: Modifier) {
+  if (t == null) { Spacer(modifier); return }
   Column(modifier.width(520.dp)) {
     if (t.tieneLogo == 1) {
       Imagen(
@@ -172,6 +186,11 @@ private fun TarjetaApaisada(t: Titulo, modifier: Modifier, alFoco: () -> Unit, a
   }
 }
 
+/** La tarjeta a la que devolver el foco al volver de una ficha. Se gasta al usarla, para no recomponer todas las tarjetas en cada flecha. */
+private class Vuelta(private var clave: Any?) {
+  fun toca(k: Any): Boolean = (k == clave).also { if (it) clave = null }
+}
+
 /**
  * La portada, a lo Plex: arriba los datos del título enfocado sobre su
  * fotograma, abajo las filas. La fila enfocada sube a su sitio fijo, así que
@@ -187,11 +206,16 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
   var enfocado by remember { mutableStateOf<Titulo?>(null) }
   /** «fila:id» de la última tarjeta enfocada: al volver de una ficha, el foco vuelve ahí. */
   var ultimo by rememberSaveable { mutableStateOf<String?>(null) }
+  val vuelta = remember { Vuelta(Snapshot.withoutReadObservation { ultimo }) }
+  val filaActual = remember { intArrayOf(-1) }
+  val volviendo = remember { Snapshot.withoutReadObservation { ultimo != null } }
 
   LaunchedEffect(intento) {
     fallo = ""
     try {
-      val p = withContext(Dispatchers.IO) { Api.portada() }
+      // Los destacados se sortean en cada petición: al volver de una ficha se dejan los que había, o la tarjeta de la que se
+      // venía desaparece y el foco se va a la barra lateral.
+      val p = withContext(Dispatchers.IO) { Api.portada() }.let { if (volviendo && heroes.isNotEmpty()) it.copy(hero = heroes) else it }
       val b = withContext(Dispatchers.IO) { Api.bibliotecas() }
       Cache.guardarPortada(p, b)
       filas = p.rows
@@ -220,10 +244,10 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
   val ambito = rememberCoroutineScope()
 
   Box(Modifier.fillMaxSize()) {
-    FondoDelEnfocado(enfocado ?: heroes.firstOrNull())
+    FondoDelEnfocado { enfocado ?: heroes.firstOrNull() }
     Column(Modifier.fillMaxSize()) {
       InfoDelEnfocado(
-        enfocado ?: heroes.firstOrNull(),
+        { enfocado ?: heroes.firstOrNull() },
         Modifier.padding(start = AireTele.lado, top = AireTele.arriba + 8.dp).height(190.dp),
       )
       LazyColumn(
@@ -234,11 +258,11 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
         itemsIndexed(todas, key = { _, f -> f.key }) { i, fila ->
           FilaTele(
             fila = fila,
-            ultimo = ultimo,
+            vuelta = vuelta,
             alEnfocar = { t ->
               enfocado = t
               ultimo = fila.key + ":" + t.id
-              ambito.launch { lista.animateScrollToItem(i) }
+              if (filaActual[0] != i) { filaActual[0] = i; ambito.launch { lista.animateScrollToItem(i) } }
             },
             alPulsar = alAbrirFicha,
           )
@@ -249,7 +273,7 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
 }
 
 @Composable
-private fun FilaTele(fila: FilaPortada, ultimo: String?, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit) {
+private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit) {
   if (fila.items.isEmpty()) return
   Column(Modifier.padding(bottom = 18.dp)) {
     Text(fila.title, color = Texto, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = AireTele.lado, bottom = 10.dp))
@@ -261,7 +285,7 @@ private fun FilaTele(fila: FilaPortada, ultimo: String?, alEnfocar: (Titulo) -> 
         val clave = fila.key + ":" + t.id
         val pedir = remember { FocusRequester() }
         val m = Modifier.focusRequester(pedir)
-        if (clave == ultimo) LaunchedEffect(Unit) { runCatching { pedir.requestFocus() } }
+        LaunchedEffect(Unit) { if (vuelta.toca(clave)) runCatching { pedir.requestFocus() } }
         if (fila.kind == "progress") {
           TarjetaApaisada(t, m, alFoco = { alEnfocar(t) }, alPulsar = alPulsar)
         } else {
@@ -285,6 +309,8 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
   var enfocado by remember(libraryId) { mutableStateOf<Titulo?>(null) }
   var ultimoFila by rememberSaveable(libraryId) { mutableStateOf<String?>(null) }
   var cargandoRecomendado by remember(libraryId) { mutableStateOf(false) }
+  val vueltaFila = remember(libraryId, pestana) { Vuelta(Snapshot.withoutReadObservation { ultimoFila }) }
+  val filaActual = remember(libraryId, pestana) { intArrayOf(-1) }
 
   LaunchedEffect(libraryId, pestana) {
     if (pestana != "recomendado" || recientes != null) return@LaunchedEffect
@@ -312,6 +338,7 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
   var cargando by remember(libraryId, filtro) { mutableStateOf(false) }
   var fallo by remember(libraryId, filtro) { mutableStateOf("") }
   var ultimo by rememberSaveable(libraryId) { mutableStateOf(-1) }
+  val vuelta = remember(libraryId, pestana) { Vuelta(Snapshot.withoutReadObservation { ultimo }) }
   val rejilla = rememberLazyGridState()
 
   suspend fun traerMas() {
@@ -351,7 +378,7 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
 
   Box(Modifier.fillMaxSize()) {
     if (pestana == "recomendado") {
-      FondoDelEnfocado(enfocado ?: filasRecomendado.firstOrNull()?.items?.firstOrNull())
+      FondoDelEnfocado { enfocado ?: filasRecomendado.firstOrNull()?.items?.firstOrNull() }
     }
     Column(Modifier.fillMaxSize().background(if (pestana == "recomendado") Color.Transparent else Fondo).padding(top = AireTele.arriba)) {
       Row(Modifier.padding(horizontal = AireTele.lado), verticalAlignment = Alignment.CenterVertically) {
@@ -379,7 +406,7 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
           filasRecomendado.isEmpty() -> AvisoTele("No hay títulos en esta biblioteca.")
           else -> {
             InfoDelEnfocado(
-              enfocado ?: filasRecomendado.firstOrNull()?.items?.firstOrNull(),
+              { enfocado ?: filasRecomendado.firstOrNull()?.items?.firstOrNull() },
               Modifier.padding(start = AireTele.lado, top = 8.dp).height(190.dp),
             )
             LazyColumn(
@@ -390,11 +417,11 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
               itemsIndexed(filasRecomendado, key = { _, f -> f.key }) { i, fila ->
                 FilaTele(
                   fila = fila,
-                  ultimo = ultimoFila,
+                  vuelta = vueltaFila,
                   alEnfocar = { t ->
                     enfocado = t
                     ultimoFila = fila.key + ":" + t.id
-                    ambito.launch { lista.animateScrollToItem(i) }
+                    if (filaActual[0] != i) { filaActual[0] = i; ambito.launch { lista.animateScrollToItem(i) } }
                   },
                   alPulsar = alAbrirFicha,
                 )
@@ -417,7 +444,7 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
           ) {
             itemsIndexed(items, key = { _, t -> t.id }) { i, t ->
               val pedir = remember { FocusRequester() }
-              if (i == ultimo) LaunchedEffect(Unit) { runCatching { pedir.requestFocus() } }
+              LaunchedEffect(Unit) { if (vuelta.toca(i)) runCatching { pedir.requestFocus() } }
               CartelTele(
                 t,
                 ancho = null,

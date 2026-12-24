@@ -82,7 +82,7 @@ fun PantallaHistorial() {
 }
 
 @Composable
-private fun Estadisticas(resumen: casa.tvwatch.datos.ResumenHistorial) {
+internal fun Estadisticas(resumen: casa.tvwatch.datos.ResumenHistorial) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     listOf(
       resumen.peliculas.toString() to "películas",
@@ -109,7 +109,7 @@ private val FRANJA_TEXTO = mapOf(
 )
 
 @Composable
-private fun Curiosidades(c: CuriosidadesHistorial) {
+internal fun Curiosidades(c: CuriosidadesHistorial) {
   val notas = buildList {
     c.generoFavorito?.let { add("Tu género favorito es ${it.nombre.lowercase()}: ${decimal(it.horas)} horas.") }
     c.maraton?.let { add("Tu mayor maratón: ${it.episodios} episodios de ${it.titulo} el mismo día.") }
@@ -203,7 +203,7 @@ private fun fecha(iso: String): String = try {
 } catch (e: Exception) { iso }
 
 @Composable
-private fun FilaVisto(f: FilaHistorial) {
+internal fun FilaVisto(f: FilaHistorial) {
   Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
     Imagen(
       recordarUrl(f.itemId, "poster", 90),

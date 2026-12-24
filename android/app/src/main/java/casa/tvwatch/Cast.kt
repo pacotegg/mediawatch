@@ -477,6 +477,8 @@ object Cast {
  */
 @Composable
 fun BotonDeCast(modifier: Modifier = Modifier, color: Color = Color.White) {
+  // En una tele con Google TV la app ya está en la pantalla grande: no hay nada a donde enviar.
+  if (casa.tvwatch.tele.Tele.es(androidx.compose.ui.platform.LocalContext.current)) return
   AndroidView(
     modifier = modifier,
     factory = { ctx ->

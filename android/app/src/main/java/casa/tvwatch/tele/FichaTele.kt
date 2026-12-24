@@ -666,8 +666,9 @@ private fun Estuche3DTele(
 ) {
   var enfocado by remember { mutableStateOf(false) }
 
-  val transicionInf = rememberInfiniteTransition(label = "brillo")
-  val desplazamientoBrillo by transicionInf.animateFloat(
+  // El brillo que cruza el estuche repinta la ficha sin parar: en un aparato modesto se queda quieto, fuera de la caja.
+  val modesto = casa.tvwatch.ui.formato().modesto
+  val desplazamientoBrillo by if (modesto) remember { androidx.compose.runtime.mutableFloatStateOf(-1.5f) } else rememberInfiniteTransition(label = "brillo").animateFloat(
     initialValue = -1.5f,
     targetValue = 2.5f,
     animationSpec = infiniteRepeatable(

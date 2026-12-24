@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -81,6 +82,7 @@ class ReproduccionService : MediaSessionService() {
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(30_000)
+        .setTransferListener(casa.tvwatch.ui.BytesRecibidos)
         .setDefaultRequestProperties(buildMap { Ajustes.token?.let { put("Authorization", "Bearer $it") } })
         .createDataSource()
     }
@@ -134,7 +136,8 @@ class ReproduccionService : MediaSessionService() {
     }
 
     sesion = MediaSession.Builder(this, reproductor)
-      .setBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), fuente))
+      // Con memoria: sin ella, el cartel se volvía a pedir en cada cambio de estado (30 veces en minuto y medio, 24/12/2026).
+      .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), fuente)))
       .setCallback(object : MediaSession.Callback {
         // Los elementos llegan con su URL desde la pantalla; se aceptan tal cual.
         override fun onAddMediaItems(
