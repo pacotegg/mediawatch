@@ -19,6 +19,7 @@ import { readFile, readdir, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import { entradaQsv } from './decodificador.ts';
+import { vppSdr } from './tono.ts';
 import { clavesDeMkv, type Clave } from './indice-mkv.ts';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import type { MediaInfo } from './probe.ts';
@@ -421,9 +422,9 @@ function argumentos(p: PeticionApple, fichero: number, dir: string, prueba: bool
   if (copia) {
     video = ['-c:v', 'copy', ...(info.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), '-strict', 'unofficial'];
   } else if (esQsv) {
-    const tono = info.video?.hdr && !hdr && config.tonemap ? ':tonemap=1' : '';
+    const medidasVpp = [`w=${peldanyo.ancho}`, `h=${peldanyo.alto}`];
     video = [
-      '-vf', `${entrada.filtro}vpp_qsv=w=${peldanyo.ancho}:h=${peldanyo.alto}${tono}:format=${hdr ? 'p010' : 'nv12'}`,
+      '-vf', `${entrada.filtro}${hdr ? `vpp_qsv=${medidasVpp.join(':')}:format=p010` : vppSdr(medidasVpp, Boolean(info.video?.hdr) && config.tonemap)}`,
       '-c:v', hevc ? 'hevc_qsv' : 'h264_qsv', '-preset', 'veryfast', ...tasa, '-look_ahead', '0',
       '-profile:v', hevc ? (hdr ? 'main10' : 'main') : 'high', '-g', String(gop), '-forced_idr', '1',
     ];

@@ -21,6 +21,7 @@ import { db } from '../db.ts';
 import { convertirPorPartes } from './conversion-por-partes.ts';
 import { argumentosConOpciones, segundosHechos, sePuedeCopiar, type Opciones, type SubExterno } from './descarga-apple.ts';
 import { mediaInfo, type MediaInfo } from './probe.ts';
+import { vppSdr } from './tono.ts';
 
 const DIR = join(config.transcodeDir, 'descargas');
 mkdirSync(DIR, { recursive: true });
@@ -225,8 +226,6 @@ function lanzar(id: number, origen: string, duracion: number, perfil: Exclude<Pe
   const vppParts = [
     ancho > 0 ? `w=${ancho}` : 'w=-1',
     `h=${alto}`,
-    'format=nv12',
-    ...(esHdr ? ['tonemap=1'] : []),
     'async_depth=8',
   ];
 
@@ -243,7 +242,7 @@ function lanzar(id: number, origen: string, duracion: number, perfil: Exclude<Pe
       '-init_hw_device', 'qsv=qsv:hw,child_device_type=d3d11va,child_device=0',
       '-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv',
     ];
-    filtro = `vpp_qsv=${vppParts.join(':')}`;
+    filtro = vppSdr(vppParts, esHdr);
     codecArgs = [
       ...(esH264
         ? ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-profile:v', 'high']

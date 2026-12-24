@@ -6,6 +6,7 @@
  */
 import { config } from '../config.ts';
 import { entradaQsv } from './decodificador.ts';
+import { vppSdr } from './tono.ts';
 import type { MediaInfo } from './probe.ts';
 
 export type Opciones = { audio?: number; subs?: boolean; hdr?: boolean };
@@ -68,8 +69,9 @@ export function argumentosConOpciones(p: {
     if (hw === 'qsv') {
       const q = entradaQsv(v?.codec, tramo !== null);
       antes = q.antes;
+      const vpp = [`w=${w}`, `h=${h}`, ...(tramo ? ['scale_mode=compute'] : [])];
       video = [
-        '-vf', `${q.filtro}vpp_qsv=w=${w}:h=${h}:format=${hdr ? 'p010' : 'nv12'}${v?.hdr && !hdr ? ':tonemap=1' : ''}${tramo ? ':scale_mode=compute' : ''}`,
+        '-vf', `${q.filtro}${hdr ? `vpp_qsv=${vpp.join(':')}:format=p010` : vppSdr(vpp, Boolean(v?.hdr))}`,
         '-c:v', h264 ? 'h264_qsv' : 'hevc_qsv', '-preset', 'veryfast', '-profile:v', h264 ? 'high' : hdr ? 'main10' : 'main',
         '-global_quality', String(ajustes.crf), ...topes,
       ];

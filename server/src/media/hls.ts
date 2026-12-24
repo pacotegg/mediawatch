@@ -24,6 +24,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
+import { vppSdr } from './tono.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../config.ts';
@@ -265,7 +266,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   if (qsv) {
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     video = [
-      '-vf', `${entrada.filtro}vpp_qsv=w=${ancho}:h=${alto}${p.info.video?.hdr && config.tonemap ? ':tonemap=1' : ''}${isHevc ? '' : ':format=nv12'}`,
+      '-vf', `${entrada.filtro}${vppSdr([`w=${ancho}`, `h=${alto}`], Boolean(p.info.video?.hdr) && config.tonemap)}`,
       '-c:v', encoder,
       '-preset', 'veryfast',
       '-b:v', bitrate,
@@ -343,6 +344,8 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
     '-sn', '-dn', '-map_chapters', '-1',
     ...video,
     ...audio,
+    // Copiado (Dolby), el sonido saldría desde el fotograma clave anterior: 4 s de más en el primer trozo (medido).
+    '-copypriorss:a', '0',
     '-max_muxing_queue_size', '4096',
     // Los tiempos del trozo tienen que coincidir con su posición real en la
     // película, o el reproductor la coloca donde no es al cambiar de calidad.

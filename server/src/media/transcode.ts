@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
+import { vppSdr } from './tono.ts';
 import type { Readable } from 'node:stream';
 import { config } from '../config.ts';
 import type { MediaInfo } from './probe.ts';
@@ -176,13 +177,8 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
       const width = Math.round((info.video.width * plan.targetHeight) / info.video.height / 2) * 2;
       vpp.push(`w=${width}`, `h=${plan.targetHeight}`);
     }
-    if (plan.hdr10) {
-      vpp.push('format=p010');
-    } else {
-      if (info.video?.hdr && config.tonemap) vpp.push('tonemap=1');
-      vpp.push('format=nv12');
-    }
-    filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}vpp_qsv=${vpp.join(':')}`);
+    const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap);
+    filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}${filtro}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     return [
@@ -320,7 +316,9 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
       ? entradaQsv(info.video?.codec, startSeconds > 0).antes
       : [];
 
-  const seek = startSeconds > 0 ? ['-ss', String(startSeconds)] : [];
+  // Copiando la imagen, el corte cae en el fotograma clave anterior: el sonido convertido tiene que salir también de ahí, no del
+  // segundo pedido (hasta 10 s después, y solo constaba en la lista de edición; ver abajo).
+  const seek = startSeconds > 0 ? [...(plan.videoAction === 'copy' ? ['-noaccurate_seek'] : []), '-ss', String(startSeconds)] : [];
 
   return [
     '-hide_banner',
@@ -334,6 +332,13 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
     '-map_chapters', '-1',
     ...videoArgs(plan, info, startSeconds > 0),
     ...audioArgs(plan, opts.audioOptions, opts.audioDelayMs ?? 0),
+    /*
+     * Imagen y sonido tienen que empezar a la vez. El sonido copiado salía desde el fotograma clave anterior al salto (hasta
+     * 10 s antes) y la imagen recodificada desde el segundo pedido; la diferencia solo iba en una lista de edición de dos
+     * entradas, que Media3 (la app Android) no lee: «Endgame» iba 7 s descuadrada (24/12/2026). Sin fotogramas B
+     * porque su retardo (83 ms) también iba en esa lista.
+     */
+    ...(plan.videoAction === 'encode' ? ['-bf', '0', '-copypriorss:a', '0'] : []),
     '-max_muxing_queue_size', '4096',
     '-avoid_negative_ts', 'make_zero',
     /*

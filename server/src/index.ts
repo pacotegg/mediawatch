@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import { DATA_DIR, MODO_PORTABLE, ROOT, config } from './config.ts';
 import { backupBaseDeDatosEnWorker, db } from './db.ts';
 import { limpiarCache as limpiarCacheImagenes } from './media/images.ts';
+import { probarPlacebo } from './media/tono.ts';
 import { hayAlguienViendo } from './media/ocupado.ts';
 import { comprimirImagenesDeLaBiblioteca } from './media/imagenes-webp.ts';
 import { limpiarHuerfanas as limpiarTrickplayHuerfano, reanudarLoteSiPendiente } from './media/trickplay.ts';
@@ -805,6 +806,9 @@ if (existsSync(webDist)) {
 }
 
 await app.listen({ port: config.port, host: config.host });
+
+// Si este equipo puede pasar HDR a SDR con libplacebo (ver media/tono.ts). Sin esperar: mientras, se usa el de la grafica.
+if (config.tonemap && config.hwaccel === 'qsv') void probarPlacebo().then((ok) => console.log(`[tono] HDR a SDR con ${ok ? 'libplacebo' : 'la grafica (sin libplacebo)'}`));
 
 // Si el servidor se queda "vivo pero sin responder" (20/10/2026, dos veces en 14 h, sin rastro), esto distingue un
 // listener cerrado de un bucle atascado: el primero deja estas lineas en latido.log, el segundo no deja nada.
