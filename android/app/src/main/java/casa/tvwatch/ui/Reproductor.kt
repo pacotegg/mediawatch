@@ -1262,7 +1262,8 @@ private fun Reproduciendo(
     }
 
     if ((cargando || saltoPendiente != null) && fallo.isEmpty()) {
-      CircularProgressIndicator(color = Realce, modifier = Modifier.align(Alignment.Center).size(44.dp), strokeWidth = 3.dp)
+      if (esTele) RuedaLigera(Modifier.align(Alignment.Center).size(44.dp))
+      else CircularProgressIndicator(color = Realce, modifier = Modifier.align(Alignment.Center).size(44.dp), strokeWidth = 3.dp)
     }
 
     AnimatedVisibility(
@@ -3356,6 +3357,24 @@ private fun IconosDeArribaTele(conCapitulos: Boolean, enfocado: Int?) {
           Text(nombre, color = tinta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
       }
+    }
+  }
+}
+
+/**
+ * La rueda de carga en la tele: doce puntos y once pasos por segundo. La de Material pinta a 60, y en un Fire TV eso eran 50 ms
+ * por fotograma justo mientras el aparato tiene que abrir el vídeo (25/12/2026).
+ */
+@Composable
+private fun RuedaLigera(modifier: Modifier) {
+  var paso by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+  LaunchedEffect(Unit) { while (true) { delay(90); paso = (paso + 1) % 12 } }
+  Canvas(modifier) {
+    val r = size.minDimension / 2
+    for (i in 0 until 12) {
+      val a = Math.toRadians(i * 30.0)
+      val atras = (paso - i + 12) % 12
+      drawCircle(Realce.copy(alpha = 1f - atras * 0.075f), r * 0.11f, Offset(center.x + (r * 0.85f * Math.cos(a)).toFloat(), center.y + (r * 0.85f * Math.sin(a)).toFloat()))
     }
   }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,16 +141,16 @@ private fun FondoDePortada(m: Titulo?) {
 
 /** Título (o logotipo), año, duración, nota y sinopsis del enfocado. */
 @Composable
-private fun InfoDelEnfocado(leer: () -> Titulo?, modifier: Modifier = Modifier) {
+private fun InfoDelEnfocado(leer: () -> Titulo?, modifier: Modifier = Modifier, lineas: Int = 3) {
   // Al pasar deprisa por una fila, los datos esperan a que se pare: cargar cada logotipo de paso costaba fotogramas.
   val actual = leer()
   var t by remember { mutableStateOf(actual) }
   LaunchedEffect(actual?.id) { if (t != null) delay(120); t = actual }
-  InfoDe(t, modifier)
+  InfoDe(t, modifier, lineas)
 }
 
 @Composable
-private fun InfoDe(t: Titulo?, modifier: Modifier) {
+private fun InfoDe(t: Titulo?, modifier: Modifier, lineas: Int) {
   if (t == null) { Spacer(modifier); return }
   Column(modifier.width(520.dp)) {
     if (t.tieneLogo == 1) {
@@ -160,7 +162,7 @@ private fun InfoDe(t: Titulo?, modifier: Modifier) {
         alineacion = Alignment.CenterStart,
       )
     } else {
-      Text(t.title, color = Texto, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(t.title, color = Texto, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = lineas - 1, overflow = TextOverflow.Ellipsis)
     }
     Spacer(Modifier.height(10.dp))
     Text(
@@ -174,7 +176,7 @@ private fun InfoDe(t: Titulo?, modifier: Modifier) {
     )
     t.plot?.takeIf { it.isNotBlank() }?.let {
       Spacer(Modifier.height(8.dp))
-      Text(it, color = TextoSuave, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+      Text(it, color = TextoSuave, fontSize = 14.sp, lineHeight = 20.sp, maxLines = lineas, overflow = TextOverflow.Ellipsis)
     }
   }
 }
@@ -269,9 +271,9 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
         { enfocado ?: heroes.firstOrNull() },
         Modifier.padding(start = AireTele.lado, top = AireTele.arriba + 8.dp).height(190.dp),
       )
-      LazyColumn(
+      FilasFijas { aLoAncho -> LazyColumn(
         state = lista,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().sinSalirPorAbajo(),
         contentPadding = PaddingValues(bottom = 200.dp),
       ) {
         itemsIndexed(todas, key = { _, f -> f.key }) { i, fila ->
@@ -287,19 +289,20 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
               if (filaActual[0] != i) { filaActual[0] = i; ambito.launch { lista.animateScrollToItem(i) } }
             },
             alPulsar = alAbrirFicha,
+            aLoAncho = aLoAncho,
           )
         }
-      }
+      } }
     }
   }
 }
 
 @Composable
-private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, esInicio: (Titulo) -> Boolean = { false }, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit) {
+private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, esInicio: (Titulo) -> Boolean = { false }, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit, aLoAncho: @Composable (@Composable () -> Unit) -> Unit) {
   if (fila.items.isEmpty()) return
   Column(Modifier.padding(bottom = 18.dp)) {
     Text(fila.title, color = Texto, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = AireTele.lado, bottom = 10.dp))
-    LazyRow(
+    aLoAncho { LazyRow(
       contentPadding = PaddingValues(horizontal = AireTele.lado, vertical = 8.dp),
       horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -314,7 +317,7 @@ private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, esInicio: (Titulo) -> Bo
           CartelTele(t, modifier = Modifier.onFocusChanged { if (it.hasFocus) alEnfocar(t) }, focoModifier = m, alPulsar = alPulsar)
         }
       }
-    }
+    } }
   }
 }
 
@@ -410,14 +413,17 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
         Spacer(Modifier.width(8.dp))
         Pestana("Biblioteca", activa = pestana == "biblioteca") { pestana = "biblioteca" }
         if (pestana == "biblioteca") {
-          Spacer(Modifier.width(16.dp))
-          if (total >= 0) Text("$total", color = TextoTenue, fontSize = 15.sp)
-          Spacer(Modifier.weight(1f))
+          Spacer(Modifier.width(12.dp))
+          if (total >= 0) Text("$total", color = TextoTenue, fontSize = 15.sp, maxLines = 1)
+          Spacer(Modifier.width(12.dp))
+          // Con un nombre largo («Documentales») no caben todas: se desplazan en vez de pisar el número y partirse en dos líneas.
+          Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
           ORDENES.forEach { (clave, texto) ->
             Pestana(texto, activa = orden == clave) { if (orden != clave) { orden = clave; ultimo = -1 } }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(2.dp))
           }
           Pestana(if (sinVer) "Sin ver ✓" else "Sin ver", activa = sinVer) { sinVer = !sinVer; ultimo = -1 }
+          }
         }
       }
       Spacer(Modifier.height(10.dp))
@@ -429,11 +435,13 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
           else -> {
             InfoDelEnfocado(
               { enfocado ?: filasRecomendado.firstOrNull()?.items?.firstOrNull() },
-              Modifier.padding(start = AireTele.lado, top = 8.dp).height(190.dp),
+              // Con el nombre y las pestañas encima queda menos sitio: así cabe entera la fila de debajo.
+              Modifier.padding(start = AireTele.lado, top = 8.dp).height(154.dp),
+              lineas = 2,
             )
-            LazyColumn(
+            FilasFijas { aLoAncho -> LazyColumn(
               state = lista,
-              modifier = Modifier.fillMaxSize(),
+              modifier = Modifier.fillMaxSize().sinSalirPorAbajo(),
               contentPadding = PaddingValues(bottom = 200.dp),
             ) {
               itemsIndexed(filasRecomendado, key = { _, f -> f.key }) { i, fila ->
@@ -446,9 +454,10 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
                     if (filaActual[0] != i) { filaActual[0] = i; ambito.launch { lista.animateScrollToItem(i) } }
                   },
                   alPulsar = alAbrirFicha,
+                  aLoAncho = aLoAncho,
                 )
               }
-            }
+            } }
           }
         }
       } else {
@@ -456,10 +465,10 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
           items.isEmpty() && fallo.isNotEmpty() -> AvisoTele(fallo)
           items.isEmpty() && total == 0 -> AvisoTele("Nada con este filtro.")
           items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Realce) }
-          else -> LazyVerticalGrid(
+          else -> RejillaPorFilas { LazyVerticalGrid(
             columns = GridCells.Fixed(7),
             state = rejilla,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().sinSalirPorAbajo(),
             contentPadding = PaddingValues(horizontal = AireTele.lado, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -475,7 +484,7 @@ fun BibliotecaTele(libraryId: Int, nombre: String, alAbrirFicha: (Int) -> Unit, 
                 alPulsar = alAbrirFicha,
               )
             }
-          }
+          } }
         }
       }
     }
@@ -491,12 +500,14 @@ fun Pestana(texto: String, activa: Boolean, especial: Boolean = false, alPulsar:
     color = when { foco -> Color(0xFF111114); activa || especial -> Realce; else -> TextoSuave },
     fontSize = 14.sp,
     fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Normal,
+    maxLines = 1,
+    softWrap = false,
     modifier = Modifier
       .enfocable(RoundedCornerShape(100.dp), escala = 1.05f, aro = Color.Transparent, alFoco = { foco = it }, alPulsar = alPulsar)
       .clip(RoundedCornerShape(100.dp))
       .background(if (foco) Color.White else if (activa) Color(0x22E8B04A) else Color.Transparent)
       .then(if (especial && !activa && !foco) Modifier.border(1.dp, Realce.copy(alpha = 0.6f), RoundedCornerShape(100.dp)) else Modifier)
-      .padding(horizontal = 14.dp, vertical = 7.dp),
+      .padding(horizontal = 12.dp, vertical = 7.dp),
   )
 }
 
@@ -547,15 +558,15 @@ fun FavoritasTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
 
 @Composable
 private fun RejillaSimple(l: List<Titulo>, alAbrirFicha: (Int) -> Unit) {
-  LazyVerticalGrid(
+  RejillaPorFilas { LazyVerticalGrid(
     columns = GridCells.Fixed(7),
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().sinSalirPorAbajo(),
     contentPadding = PaddingValues(horizontal = AireTele.lado, vertical = 12.dp),
     horizontalArrangement = Arrangement.spacedBy(18.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     itemsIndexed(l, key = { _, t -> t.id }) { _, t -> CartelTele(t, ancho = null, alPulsar = alAbrirFicha) }
-  }
+  } }
 }
 
 /**

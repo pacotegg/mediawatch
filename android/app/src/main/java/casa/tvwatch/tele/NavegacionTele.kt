@@ -236,8 +236,8 @@ private fun BarraLateral(ruta: String?, bibliotecaActual: Int?, irA: (String) ->
   ) {
     // Las entradas van en una lista que se desplaza: con todas las bibliotecas no caben en una tele y las de abajo
     // quedaban fuera de pantalla, sin forma de llegar con el mando. Versión y «Cambiar de perfil» quedan fijos abajo.
-    Column(
-      Modifier.weight(1f).verticalScroll(rememberScrollState()),
+    MenuPorEntradas(48.dp) { Column(
+      Modifier.weight(1f).entradasEnteras(48.dp, 6.dp).verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
     EntradaBarra("Buscar", ruta == "buscar", abierta, alPulsar = { irA("buscar") }) { IconoBuscar(it) }
@@ -257,7 +257,7 @@ private fun BarraLateral(ruta: String?, bibliotecaActual: Int?, irA: (String) ->
       IconoMarcador(it, rellena = ruta == "watchlist", tamano = 22.dp)
     }
     EntradaBarra("Mi historial", ruta == "historial", abierta, alPulsar = { irA("historial") }) { IconoHistorial(it) }
-    }
+    } }
     if (abierta) {
       val ctx = LocalContext.current
       val ver = remember {
