@@ -3,7 +3,7 @@ import { config } from '../config.ts';
 
 /*
  * Cupo de conversiones a la vez (25/12/2026). Sin él, una conversión de más ralentizaba todas y se cortaban las que ya iban.
- * Medido en la Arc A730M con el ffmpeg de siempre: 2 de 4K a 4K (con 3, 0,96x), 4 de 4K a 1080p (con 6, 0,77x) y 12 de 1080p
+ * Medido en la Arc A730M con el ffmpeg de siempre: 2 de 4K a 4K (con 3, 0,96x), 3 de 4K a 1440p (a 1,65x; con 4, 1,13x), 4 de 4K a 1080p (con 6, 0,77x) y 12 de 1080p
  * (a 2,9x). En puntos: 4 (3 si sale a 1440p), 2 y medio, con 10 de tope (`config.cupoConversion`; 0 = sin límite, lo de fábrica): caben dos 4K más una a 1080p, a 1,2x.
  * Se suman los procesos VIVOS, no un contador: una conversión mal cerrada no puede dejar el cupo ocupado para siempre.
  */
