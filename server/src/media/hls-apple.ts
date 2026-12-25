@@ -19,6 +19,7 @@ import { readFile, readdir, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import { entradaQsv } from './decodificador.ts';
+import { anotarConversion, puntosDe } from './cupo.ts';
 import { vppSdr } from './tono.ts';
 import { clavesDeMkv, type Clave } from './indice-mkv.ts';
 import { prioridadDeReproduccion } from './prioridad.ts';
@@ -474,6 +475,7 @@ function lanzar(p: PeticionApple, fichero: number, prueba = false): Sesion {
   mkdirSync(dir, { recursive: true });
   const proc = spawn(config.ffmpeg, argumentos(p, fichero, dir, prueba), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, ...(prueba ? { timeout: 60_000 } : {}) });
   prioridadDeReproduccion(proc);
+  if (p.peldanyo.codec !== 'copy') anotarConversion(proc, puntosDe(p.info.video, p.peldanyo.alto), p.dispositivo);
   const s: Sesion = { clave, fileId: p.fileId, dispositivo: p.dispositivo, dir, proc, desde: fichero, ultimo: fichero - 1, borradoHasta: fichero, ultimoUso: Date.now(), muerta: false, horario: null };
   let errores = '';
   proc.stderr!.on('data', (d) => { errores = (errores + d.toString()).slice(-1500); });

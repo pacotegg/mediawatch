@@ -27,3 +27,11 @@ test('sin comprobar libplacebo se usa el de la gráfica, y un SDR no se toca', a
     assert.equal(vppSdr(['w=1920'], false), 'vpp_qsv=w=1920:format=nv12');
   }
 });
+
+test('de 10 bits y sin escalar, no pasa antes por vpp_qsv; en los demás casos, sí', async () => {
+  if (!(await probarPlacebo())) return;
+  assert.match(vppSdr([], true, true, true), /^hwdownload,format=p010,libplacebo=.*format=p010$/);
+  assert.match(vppSdr([], true, true, false), /^vpp_qsv=format=p010,hwdownload/);
+  assert.match(vppSdr(['w=1920'], true, true, true), /^vpp_qsv=w=1920:format=p010,hwdownload/);
+  assert.equal(vppSdr([], false, true, true).includes('hwdownload'), false);
+});

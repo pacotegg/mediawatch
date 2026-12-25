@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
+import { anotarConversion, cabe, MENSAJE_OCUPADO, puntosDe } from '../media/cupo.ts';
 import { argsColchon, claveAnterior, COLCHON, corteLimpio, type ModoCorte } from '../media/claves.ts';
 import { cabecera, cerrarApple, listaDe, maestra, peldanyos, salidaAudio, trozo, type CapsApple } from '../media/hls-apple.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
@@ -495,6 +496,8 @@ export default async function playRoutes(app: FastifyInstance) {
       bitrate: info.duration > 0 ? Math.round((statFichero.size * 8) / info.duration) : 0,
       video: info.video,
       plan,
+      // No cabe ni en 1080p: la app lo dice antes de abrir el vídeo. No es un error porque la ficha también pide esto.
+      ...(plan.videoAction === 'encode' && !cabe(puntosDe(info.video, Math.min(plan.targetHeight, 1080)), sesionDe(req)) ? { ocupado: MENSAJE_OCUPADO } : {}),
       enCasa: await enCasa(req),
       // Las calidades para iPhone, iPad y Safari; solo si las pide, que leer el índice toca el disco.
       ...((req.query as { apple?: string }).apple === '1'
@@ -670,6 +673,8 @@ export default async function playRoutes(app: FastifyInstance) {
 
       // AV1 que la tele no lee: el plan de siempre, pero con el vídeo recodificado a HEVC a su altura y sin tope de tasa.
       const planAv1: PlaybackPlan = { ...plan, videoAction: 'encode', targetHeight: info.video?.height ?? 0, maxKbps: 0, outputCodec: 'hevc' };
+      const puntosAv1 = puntosDe(info.video, planAv1.targetHeight);
+      if (av1Recodificar && !cabe(puntosAv1, sesionDe(req))) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
         ...(corte > 0 ? ['-ss', String(corte)] : []),
@@ -711,6 +716,7 @@ export default async function playRoutes(app: FastifyInstance) {
       let cerrado = false;
       const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       prioridadDeReproduccion(proc);
+      if (av1Recodificar) anotarConversion(proc, puntosAv1, sesionDe(req));
       proc.stderr.on('data', (d) => { if (!cerrado) console.error('[remux-audio]', String(d).trim()); });
       /*
  * Un `spawn` que no arranca —ffmpeg movido, bloqueado por el antivirus, disco
@@ -870,11 +876,20 @@ export default async function playRoutes(app: FastifyInstance) {
       return reply.header('Content-Length', stat.size).send(streamCompleto);
     }
 
+    // Sin sitio para sacarlo en 4K, en 1080p; y si tampoco, se dice, en vez de cortar a quien ya está viendo algo.
+    let planFinal = plan;
+    if (plan.videoAction === 'encode' && !cabe(puntosDe(info.video, plan.targetHeight), sesionDe(req))) {
+      planFinal = planPlayback(info, { ...caps(req), maxHeight: 1080, maxHeightHevc: 1080, maxHeightAv1: 1080 }, audioIndex, tasaDe(statFichero.size, info));
+      const entra = cabe(puntosDe(info.video, planFinal.targetHeight), sesionDe(req));
+      console.log(`[cupo] fichero ${fileId}: ${entra ? 'baja a 1080p' : 'rechazado'}`);
+      if (!entra) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
+    }
+
     const session = startStream({
       sesion: sesionDe(req),
       path: row.path,
       info,
-      plan,
+      plan: planFinal,
       startSeconds: start,
       audioStreamIndex: audioIndex,
       audioDelayMs,
@@ -892,7 +907,7 @@ export default async function playRoutes(app: FastifyInstance) {
     reply
       .header('Content-Type', 'video/mp4')
       .header('Cache-Control', 'no-store')
-      .header('X-TvWatch-Mode', plan.mode)
+      .header('X-TvWatch-Mode', planFinal.mode)
       .header('X-TvWatch-Session', session.id);
 
     req.raw.on('close', () => stopSession(session.id));
@@ -942,6 +957,8 @@ export default async function playRoutes(app: FastifyInstance) {
     const q = req.query as Record<string, string | undefined>;
     const pedidaMaestro = pistaPedida(q.audio);
     if (pedidaMaestro === null) return reply.code(400).send({ error: 'La pista de audio no es válida' });
+    // Solo al empezar: a quien ya está viendo no se le niegan los trozos.
+    if (!cabe(puntosDe(info.video, 1080), sesionDe(req))) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
     const audioIndexMaestro = pedidaMaestro ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
 
     return reply
@@ -1069,8 +1086,11 @@ export default async function playRoutes(app: FastifyInstance) {
     if (!a) return reply;
     // `calidad=720`: esa y las de debajo. «original» va sola: quien la elige no quiere que baje.
     const i = a.calidades.findIndex((p) => p.nombre === a.q.calidad);
-    const elegidas = i < 0 ? a.calidades : a.calidades[i].original ? [a.calidades[i]] : a.calidades.slice(i);
+    let elegidas = i < 0 ? a.calidades : a.calidades[i].original ? [a.calidades[i]] : a.calidades.slice(i);
     if (!elegidas.length) return reply.code(415).send({ error: 'Este vídeo no se puede preparar' });
+    // Sin sitio para convertir se ofrecen solo las que caben; el original copiado no gasta gráfica.
+    elegidas = elegidas.filter((p) => p.codec === 'copy' || cabe(puntosDe(a.info.video, p.alto), sesionDe(req)));
+    if (!elegidas.length) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
     const desde = Math.max(0, Math.min(a.info.duration - 5, Number(a.q.t ?? 0) || 0));
     // El historial se anota aquí, como en /stream: es la única petición que se hace una vez por reproducción.
     if (a.user) {

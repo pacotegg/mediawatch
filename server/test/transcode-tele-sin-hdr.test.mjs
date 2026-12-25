@@ -58,3 +58,11 @@ test('tele sin HDR: el HDR se convierte, sin pasar de la resolución de la panta
 test('sin decir `sinHdr` (móviles y apps anteriores), el HDR sigue yendo original', () => {
   assert.equal(planPlayback(peli('hevc', 'HDR10'), fire, 1).videoAction, 'copy');
 });
+
+test('cualquier aparato que diga su pantalla: si hay que convertir, no se pasa de ella; el original no cambia', () => {
+  const tablet = { ...fire, av1: false };
+  // Líneas de un 16:9 a todo lo ancho: 2560x1600 -> 1440, 2400x1080 -> 1350, 1920x1200 -> 1080, 1280x800 -> 720, 4K -> 2160.
+  for (const [pantalla, alto] of [[1440, 1440], [1350, 1440], [1080, 1080], [720, 720], [2160, 2160], [0, 2160]])
+    assert.equal(planPlayback(peli('av1', null), { ...tablet, pantalla }, 1).targetHeight, alto, String(pantalla));
+  assert.equal(planPlayback(peli('hevc', null), { ...tablet, pantalla: 1080 }, 1).videoAction, 'copy');
+});

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
+import { anotarConversion, puntosDe } from './cupo.ts';
 import { vppSdr } from './tono.ts';
 import type { Readable } from 'node:stream';
 import { config } from '../config.ts';
@@ -41,7 +42,7 @@ export type ClientCaps = {
   hdr10?: boolean;
   /*
    * Tele sin HDR (25/12/2026): el HDR se pasa a color normal aquí en vez de fiarlo al aparato. `pantalla` son
-   * sus líneas: en una de 1080p se convierte a 1080p (4,6x tiempo real) y no a 4K (1,8x), que ella misma reduciría.
+   * sus líneas (desde la app 5.6, las de cualquier aparato, contadas como 16:9; solo mandan si hay que convertir): en una de 1080p se convierte a 1080p (4,6x tiempo real) y no a 4K (1,8x), que ella misma reduciría.
    * `hevc10`: lee HEVC de 10 bits, y así no aparecen bandas.
    */
   sinHdr?: boolean;
@@ -146,7 +147,8 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
   const audioAction: 'copy' | 'encode' = audioOk && !audioPesado ? 'copy' : 'encode';
 
   const alturaPosible = tooTall ? alturaEstandar(tope) : video?.height ?? 0;
-  const targetHeight = aSdr && caps.pantalla ? Math.min(alturaPosible, alturaEstandar(caps.pantalla)) : alturaPosible;
+  // El 15 % de margen: una pantalla de 2400x1080 cuenta como 1350 líneas y merece 1440p, no 1080p.
+  const targetHeight = videoAction === 'encode' && caps.pantalla ? Math.min(alturaPosible, alturaEstandar(caps.pantalla * 1.15)) : alturaPosible;
   // HEVC solo si el servidor lo prefiere, el aparato lo acepta y la salida cabe en su tope HEVC; si no, H.264.
   const topeHevc = alturaReal(caps.maxHeightHevc || caps.maxHeight);
   const outputCodec: 'h264' | 'hevc' =
@@ -210,9 +212,10 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
       const { w, h } = encajar(info.video, plan.targetHeight);
       vpp.push(`w=${w}`, `h=${h}`);
     }
-    const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap, plan.diezBits);
+    const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap, plan.diezBits, Boolean(info.video?.pixFmt?.includes('10')));
     const main10 = plan.hdr10 || filtro.endsWith('format=p010');
-    filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}${filtro}`);
+    // Si solo hay que sacar la imagen de la gráfica, no hace falta pasarla antes a QSV.
+    filters.push(`${filtro.startsWith('hwdownload') ? '' : entradaQsv(info.video?.codec, exacta).filtro}${filtro}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
     return [
@@ -409,6 +412,7 @@ export function startStream(opts: StreamOptions & { fileId: number; userId: numb
   const args = buildFfmpegArgs(opts);
   const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   prioridadDeReproduccion(proc);
+  if (opts.plan.videoAction === 'encode') anotarConversion(proc, puntosDe(opts.info.video, opts.plan.targetHeight), opts.sesion);
   const id = `${opts.fileId}-${Date.now().toString(36)}`;
 
   let stderr = '';

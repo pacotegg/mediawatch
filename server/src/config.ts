@@ -48,6 +48,8 @@ export type AppConfig = {
   transcodeCodec: 'h264' | 'hevc';
   transcodeQuality: number;
   tonemap: boolean;
+  /** Puntos de conversión a la vez (ver media/cupo.ts); 0 = sin límite. */
+  cupoConversion: number;
   tmdbApiKey: string;
   tmdbLanguage: string;
   /** Clave de OMDb: trae IMDb, Rotten Tomatoes y Metacritic de una vez. */
@@ -171,6 +173,7 @@ function defaultConfig(): AppConfig {
     transcodeCodec: (env('MEDIAWATCH_TRANSCODE_CODEC') as 'h264' | 'hevc') || 'h264',
     transcodeQuality: 20,
     tonemap: true,
+    cupoConversion: 0,
     tmdbApiKey: '',
     tmdbLanguage: 'es-ES',
     omdbApiKey: '',

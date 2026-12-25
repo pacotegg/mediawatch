@@ -24,6 +24,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
+import { anotarConversion, puntosDe } from './cupo.ts';
 import { vppSdr } from './tono.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -378,6 +379,7 @@ function arrancar(p: PeticionSegmento, desde: number): Sesion {
 
   const proc = lanzar(argumentos(p, desde, dir), { stdio: ['ignore', 'ignore', 'pipe'] });
   prioridadDeReproduccion(proc);
+  anotarConversion(proc, puntosDe(p.info.video, p.calidad.alto), p.dispositivo);
   const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo };
 
   let errores = '';
