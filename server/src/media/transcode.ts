@@ -39,6 +39,14 @@ export type ClientCaps = {
    * HDR10 real a 1080p: 5,7-6,0x tiempo real frente a 4,8-4,9x pasándolo a SDR, con los metadatos HDR intactos.
    */
   hdr10?: boolean;
+  /*
+   * Tele sin HDR (25/12/2026): el HDR se pasa a color normal aquí en vez de fiarlo al aparato. `pantalla` son
+   * sus líneas: en una de 1080p se convierte a 1080p (4,6x tiempo real) y no a 4K (1,8x), que ella misma reduciría.
+   * `hevc10`: lee HEVC de 10 bits, y así no aparecen bandas.
+   */
+  sinHdr?: boolean;
+  pantalla?: number;
+  hevc10?: boolean;
 };
 
 export type PlaybackPlan = {
@@ -57,6 +65,10 @@ export type PlaybackPlan = {
   outputCodec: 'h264' | 'hevc';
   /** La recodificación conserva el HDR10 (HEVC Main 10, sin tonemap). Solo con `caps.hdr10` y salida HEVC. */
   hdr10?: boolean;
+  /** Tele sin HDR: se recodifica solo para pasarlo a color normal, así que con más calidad. */
+  aSdr?: boolean;
+  /** HDR pasado a SDR, pero en 10 bits. */
+  diezBits?: boolean;
 };
 
 /** 1088 (lo que dicen muchos decodificadores) y similares se quedan en la altura estándar de debajo. */
@@ -72,7 +84,10 @@ function alturaEstandar(h: number): number {
  * («1920») habría recibido 1440p H.264, que su decodificador tampoco puede.
  */
 function alturaReal(tope: number): number {
-  if (tope >= 1920 && tope !== 2160 && tope !== 1440) return alturaEstandar(Math.round((tope * 9) / 16));
+  // 2176 (Fire TV Stick 4K) o 2304 son un 4K apaisado redondeado al bloque del decodificador, no un lado largo: se
+  // leían como 1224 y todo el 4K se le convertía a 1080p (25/12/2026).
+  if (tope >= 2160 && tope <= 2304) return 2160;
+  if (tope >= 1920) return alturaEstandar(Math.round((tope * 9) / 16));
   return tope;
 }
 
@@ -117,7 +132,11 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
   const containerOk = MP4_CONTAINERS.test(info.container);
   if (!containerOk) reasons.push(`contenedor ${info.container} no reproducible en navegador`);
 
-  const videoAction: 'copy' | 'encode' = videoOk && !tooTall && !demasiadoPesado ? 'copy' : 'encode';
+  // Solo con la gráfica de Intel: es la única vía que sabe pasar el HDR a SDR.
+  const aSdr = Boolean(caps.sinHdr && video?.hdr && config.tonemap && config.hwaccel === 'qsv');
+  if (aSdr) reasons.push('la pantalla no muestra HDR');
+
+  const videoAction: 'copy' | 'encode' = videoOk && !tooTall && !demasiadoPesado && !aSdr ? 'copy' : 'encode';
 
   // Por debajo de 4 Mb/s, un AC3 de 640 kb/s copiado tal cual es un tercio del
   // presupuesto: se recodifica a AAC estéreo, que con la calidad baja ya
@@ -126,12 +145,14 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
   if (audioPesado) reasons.push(`audio ${audioCodec} recodificado para caber en ${maxKbps} kb/s`);
   const audioAction: 'copy' | 'encode' = audioOk && !audioPesado ? 'copy' : 'encode';
 
-  const targetHeight = tooTall ? alturaEstandar(tope) : video?.height ?? 0;
+  const alturaPosible = tooTall ? alturaEstandar(tope) : video?.height ?? 0;
+  const targetHeight = aSdr && caps.pantalla ? Math.min(alturaPosible, alturaEstandar(caps.pantalla)) : alturaPosible;
   // HEVC solo si el servidor lo prefiere, el aparato lo acepta y la salida cabe en su tope HEVC; si no, H.264.
   const topeHevc = alturaReal(caps.maxHeightHevc || caps.maxHeight);
   const outputCodec: 'h264' | 'hevc' =
     config.transcodeCodec === 'hevc' && caps.hevc && (!topeHevc || targetHeight <= topeHevc) ? 'hevc' : 'h264';
   const hdr10 = videoAction === 'encode' && outputCodec === 'hevc' && Boolean(caps.hdr10) && video?.hdr === 'HDR10';
+  const diezBits = videoAction === 'encode' && outputCodec === 'hevc' && !hdr10 && Boolean(caps.hevc10 && video?.hdr);
 
   if (containerOk && videoAction === 'copy' && audioAction === 'copy') {
     return { mode: 'direct', videoAction, audioAction, reasons: ['compatible tal cual'], targetHeight: video?.height ?? 0, maxKbps: 0, outputCodec };
@@ -145,6 +166,8 @@ export function planPlayback(info: MediaInfo, caps: ClientCaps, audioIndex: numb
     maxKbps: videoAction === 'encode' ? maxKbps : 0,
     outputCodec,
     hdr10,
+    aSdr,
+    diezBits,
   };
 }
 
@@ -187,7 +210,8 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
       const { w, h } = encajar(info.video, plan.targetHeight);
       vpp.push(`w=${w}`, `h=${h}`);
     }
-    const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap);
+    const filtro = plan.hdr10 ? `vpp_qsv=${[...vpp, 'format=p010'].join(':')}` : vppSdr(vpp, Boolean(info.video?.hdr) && config.tonemap, plan.diezBits);
+    const main10 = plan.hdr10 || filtro.endsWith('format=p010');
     filters.push(`${entradaQsv(info.video?.codec, exacta).filtro}${filtro}`);
 
     const encoder = isHevc ? 'hevc_qsv' : 'h264_qsv';
@@ -195,10 +219,10 @@ export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): 
       '-vf', filters.join(','),
       '-c:v', encoder,
       '-preset', 'veryfast',
-      ...(plan.maxKbps ? ['-b:v', `${plan.maxKbps}k`] : ['-global_quality', String(config.transcodeQuality)]),
+      ...(plan.maxKbps ? ['-b:v', `${plan.maxKbps}k`] : ['-global_quality', String(plan.aSdr ? Math.min(config.transcodeQuality, 15) : config.transcodeQuality)]),
       ...topeDeTasa(plan),
       '-look_ahead', '0',
-      ...(isHevc ? (plan.hdr10 ? ['-profile:v', 'main10'] : []) : ['-profile:v', 'high']),
+      ...(isHevc ? (main10 ? ['-profile:v', 'main10'] : []) : ['-profile:v', 'high']),
       '-g', '120',
     ];
   }

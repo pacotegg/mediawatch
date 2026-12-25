@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import casa.tvwatch.datos.Ajustes
 import casa.tvwatch.datos.Calidad
 import casa.tvwatch.datos.InfoReproduccion
+import casa.tvwatch.datos.Registro
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -84,6 +85,9 @@ internal fun VigilarLinea(
     DatosEnPantalla.cortes = 0
     DatosEnPantalla.aviso = ""
     var listoDesde = 0L
+    /** Para el informe: desde cuándo se espera la imagen (al abrir o saltar) y desde cuándo está parado. */
+    var abriendo = System.currentTimeMillis()
+    var parado = 0L
     var avisado = false
     var espera: Job? = null
     val recientes = ArrayDeque<Long>()
@@ -101,13 +105,19 @@ internal fun VigilarLinea(
       }
     }
     val oyente = object : Player.Listener {
-      override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, motivo: Int) { listoDesde = 0; espera?.cancel() }
+      override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, motivo: Int) { listoDesde = 0; parado = 0; abriendo = System.currentTimeMillis(); espera?.cancel() }
       override fun onMediaItemTransition(m: androidx.media3.common.MediaItem?, motivo: Int) { listoDesde = 0; espera?.cancel() }
       override fun onPlaybackStateChanged(estado: Int) {
         val ahora = System.currentTimeMillis()
         if (estado != Player.STATE_BUFFERING) {
           espera?.cancel()
-          if (estado == Player.STATE_READY && listoDesde == 0L) listoDesde = ahora
+          if (estado == Player.STATE_READY && listoDesde == 0L) {
+            listoDesde = ahora
+            Registro.i("reproductor", "con imagen en ${ahora - abriendo} ms")
+          } else if (estado == Player.STATE_READY && parado > 0) {
+            Registro.w("reproductor", "parón de ${ahora - parado} ms en el segundo ${reproductor.currentPosition / 1000}")
+          }
+          parado = 0
           return
         }
         if (listoDesde == 0L) {
@@ -119,6 +129,7 @@ internal fun VigilarLinea(
         }
         if (!reproductor.playWhenReady) return
         DatosEnPantalla.cortes++
+        parado = ahora
         recientes.addLast(ahora)
         while (recientes.isNotEmpty() && ahora - recientes.first() > 180_000) recientes.removeFirst()
         if (recientes.size >= 2) actuar()

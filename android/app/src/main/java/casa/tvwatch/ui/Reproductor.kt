@@ -467,6 +467,7 @@ private fun Reproduciendo(
       val audioDeseado = pistaAudio ?: savedAudioId
       val elegida = Pistas.elegirAudio(i.audio, audioDeseado, idioma = EleccionDePistas.serieDe(itemId)?.audioIdioma)
       Registro.i("pistas", "reproductor: " + Pistas.describir(i.audio, elegida))
+      Registro.i("reproductor", "fichero=$fileId ${i.video?.codec} ${i.video?.height}p ${i.video?.hdr ?: "SDR"} -> ${i.plan.mode} (${i.plan.reasons.joinToString("; ")}) · ${Capacidades.resumen}")
       pistaAudio = elegida?.id
       /*
        * El servidor ya ha decidido, con lo que este aparato le ha contado de
@@ -1138,7 +1139,9 @@ private fun Reproduciendo(
     while (true) {
       // Con un salto a medias, la barra se queda donde se va a ir: si no, volvía atrás entre pulsaciones.
       if (arrastre == null && saltoPendiente == null) {
-        posicionUi = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0
+        val ahora = (if (porTuberia) desdeDeLaTuberia else 0.0) + reproductor.currentPosition / 1000.0
+        // En la tele, solo al cambiar de segundo: en un Fire TV repintar los controles cuesta 54 ms y se hacía cuatro veces.
+        if (!esTele || ahora.toInt() != posicionUi.toInt()) posicionUi = ahora
       }
       delay(250)
     }

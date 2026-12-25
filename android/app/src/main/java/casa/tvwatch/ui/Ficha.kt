@@ -92,6 +92,7 @@ import casa.tvwatch.datos.Cache
 import casa.tvwatch.datos.Episodio
 import casa.tvwatch.datos.Ficha
 import casa.tvwatch.datos.Resena
+import casa.tvwatch.datos.conVisto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -437,13 +438,16 @@ fun PantallaFicha(
         }
         BotonIcono(if (estaVista) "Vista" else "Marcar vista", if (estaVista) "vistaSi" else "vista", activo = estaVista) {
           val nuevo = !estaVista
+          val antes = f
           estaVista = nuevo
+          ficha = f.conVisto(null, nuevo)
           ambito.launch {
             try {
               withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo) }
               Cache.olvidarFicha(itemId)
             } catch (e: Exception) {
               estaVista = !nuevo
+              ficha = antes
             }
           }
         }
@@ -726,11 +730,7 @@ fun PantallaFicha(
               try {
                 withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo, e.id) }
                 Cache.olvidarFicha(itemId)
-                val progs = f.progress.filter { it.episodioId != e.id }.toMutableList()
-                if (nuevo) {
-                  progs.add(Progreso(episodioId = e.id, watched = 1, position = e.runtime?.times(60) ?: 0.0, duration = e.runtime?.times(60) ?: 0.0))
-                }
-                ficha = f.copy(progress = progs)
+                ficha = f.conVisto(e.id, nuevo)
               } catch (_: Exception) {}
             }
           },

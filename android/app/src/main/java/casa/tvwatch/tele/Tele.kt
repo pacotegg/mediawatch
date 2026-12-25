@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +101,8 @@ fun Modifier.enfocable(
   escala: Float = 1.08f,
   aro: Color = Realce,
   alFoco: (Boolean) -> Unit = {},
+  /** Mantener OK. Si se usa, al soltar no cuenta además como pulsación. */
+  alMantener: (() -> Unit)? = null,
   alPulsar: () -> Unit,
 ): Modifier = composed {
   var foco by remember { mutableStateOf(false) }
@@ -112,7 +115,22 @@ fun Modifier.enfocable(
     .graphicsLayer { scaleX = s; scaleY = s }
     .then(if (foco) Modifier.border(3.dp, aro, forma) else Modifier)
     .onFocusChanged { foco = it.isFocused; alFoco(it.isFocused) }
+    .then(if (alMantener != null) Modifier.mantenerOk(alMantener) else Modifier)
     .clickable(remember { MutableInteractionSource() }, indication = null, onClick = alPulsar)
+}
+
+/** La primera repetición de OK es «mantenido»; esa, las siguientes y el soltar se quedan aquí. */
+private fun Modifier.mantenerOk(accion: () -> Unit): Modifier = composed {
+  val viva by rememberUpdatedState(accion)
+  val mantenido = remember { booleanArrayOf(false) }
+  onPreviewKeyEvent { t ->
+    if (t.key != Key.DirectionCenter && t.key != Key.Enter && t.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+    if (t.type == KeyEventType.KeyDown) {
+      if (t.nativeKeyEvent.repeatCount == 0) { mantenido[0] = false; return@onPreviewKeyEvent false }
+      if (!mantenido[0]) { mantenido[0] = true; viva() }
+      true
+    } else mantenido[0].also { mantenido[0] = false }
+  }
 }
 
 /**

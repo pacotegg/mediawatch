@@ -125,12 +125,19 @@ object Capacidades {
    * un HDR en una pantalla que no lo muestra sale con los colores lavados.
    */
   private var pantallaHdr10 = false
+  /** Una tele que no muestra ningún HDR: el servidor se lo pasa a color normal. En el móvil no, que ya se apaña. */
+  private var teleSinHdr = false
+  /** Líneas de la mejor resolución que admite la pantalla; 0 si no se sabe. */
+  private var altoPantalla = 0
 
   fun iniciar(c: Context) {
     pantallaHdr10 = try {
       val pantalla = (c.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
       @Suppress("DEPRECATION")
-      pantalla?.hdrCapabilities?.supportedHdrTypes?.contains(Display.HdrCapabilities.HDR_TYPE_HDR10) == true
+      val tipos = pantalla?.hdrCapabilities?.supportedHdrTypes
+      teleSinHdr = pantalla != null && (tipos == null || tipos.isEmpty()) && casa.tvwatch.tele.Tele.es(c)
+      altoPantalla = pantalla?.supportedModes?.maxOfOrNull { minOf(it.physicalWidth, it.physicalHeight) } ?: 0
+      tipos?.contains(Display.HdrCapabilities.HDR_TYPE_HDR10) == true
     } catch (e: Exception) {
       false
     }
@@ -253,6 +260,8 @@ object Capacidades {
     if (calidad.kbps > 0) append("&maxKbps=").append(calidad.kbps)
     // Si toca recodificar, que conserve el HDR10. Con `sinHevc` no: va en H.264, que no lo lleva.
     if (hdr10 && hevc && !sinHevc) append("&hdr10=1")
+    if (teleSinHdr) append("&sinHdr=1&pantalla=").append(altoPantalla)
+    if (hevcDiezBits && !sinHevc) append("&hevc10=1")
   }
 
   val consulta: String get() = consulta(false)
@@ -262,5 +271,5 @@ object Capacidades {
     get() = soportados.sorted().joinToString(", ") +
       "  · H.264 hasta " + alturaMaxima + "p, HEVC hasta " + alturaMaximaHevc + "p" +
       (if (av1) ", AV1 hasta " + alturaMaximaAv1 + "p" else ", sin AV1") +
-      (if (hdr10) ", pantalla HDR10" else ", sin HDR10")
+      (if (hdr10) ", pantalla HDR10" else if (teleSinHdr) ", tele sin HDR" else ", sin HDR10") + ", pantalla de ${altoPantalla}p"
 }

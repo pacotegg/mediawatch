@@ -46,6 +46,9 @@ function caps(req: FastifyRequest): ClientCaps {
     maxHeightAv1: Number(q.maxHeightAv1 ?? 0) || 0,
     maxKbps: Number(q.maxKbps ?? 0) || 0,
     hdr10: q.hdr10 === '1',
+    sinHdr: q.sinHdr === '1',
+    pantalla: Number(q.pantalla ?? 0) || 0,
+    hevc10: q.hevc10 === '1',
   };
 }
 

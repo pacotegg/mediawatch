@@ -92,6 +92,7 @@ import casa.tvwatch.datos.Episodio
 import casa.tvwatch.datos.Ficha
 import casa.tvwatch.datos.Resena
 import casa.tvwatch.datos.Trailer
+import casa.tvwatch.datos.conVisto
 import casa.tvwatch.ui.Fondo
 import casa.tvwatch.ui.FondoTarjeta
 import casa.tvwatch.ui.IconoEstrella
@@ -304,8 +305,12 @@ fun FichaTele(
             BotonIcono(if (estaVista) "Vista · quitar" else "Marcar vista", activo = estaVista, alPulsar = {
               val nuevo = !estaVista
               estaVista = nuevo
+              ficha = f.conVisto(null, nuevo)
               ambito.launch {
-                try { withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo) } } catch (_: Exception) { estaVista = !nuevo }
+                try {
+                  withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo) }
+                  Cache.olvidarFicha(itemId)
+                } catch (_: Exception) { estaVista = !nuevo; ficha = f }
               }
             }) { Icon(Icons.Default.Check, null, tint = it) }
           }
@@ -373,7 +378,19 @@ fun FichaTele(
             items(episodios, key = { it.id }) { e ->
               val pedir = remember { FocusRequester() }
               if (e.id == ultimoEpisodio) LaunchedEffect(Unit) { runCatching { pedir.requestFocus() } }
-              TarjetaEpisodio(f, e, Modifier.focusRequester(pedir)) {
+              TarjetaEpisodio(f, e, Modifier.focusRequester(pedir), alMantener = {
+                val nuevo = f.progress.none { it.episodioId == e.id && it.watched == 1 }
+                ficha = f.conVisto(e.id, nuevo)
+                ambito.launch {
+                  try {
+                    withContext(Dispatchers.IO) { Api.marcarVista(itemId, nuevo, e.id) }
+                    Cache.olvidarFicha(itemId)
+                  } catch (_: Exception) {
+                    ficha = f
+                    Toast.makeText(contexto, "No se pudo guardar", Toast.LENGTH_SHORT).show()
+                  }
+                }
+              }) {
                 ultimoEpisodio = e.id
                 alReproducir(e.ficheroId!!, e.id, posicionDe(f, e.id))
               }
@@ -560,7 +577,7 @@ private fun posicionDe(f: Ficha, episodioId: Int): Double {
 }
 
 @Composable
-private fun TarjetaEpisodio(f: Ficha, e: Episodio, modifier: Modifier, alPulsar: () -> Unit) {
+private fun TarjetaEpisodio(f: Ficha, e: Episodio, modifier: Modifier, alMantener: () -> Unit, alPulsar: () -> Unit) {
   var foco by remember { mutableStateOf(false) }
   val p = f.progress.firstOrNull { it.episodioId == e.id }
   val visto = p?.watched == 1
@@ -571,7 +588,7 @@ private fun TarjetaEpisodio(f: Ficha, e: Episodio, modifier: Modifier, alPulsar:
       modifier
         .fillMaxWidth()
         .aspectRatio(16f / 9f)
-        .enfocable(RoundedCornerShape(10.dp), alFoco = { foco = it }, alPulsar = alPulsar)
+        .enfocable(RoundedCornerShape(10.dp), alFoco = { foco = it }, alMantener = alMantener, alPulsar = alPulsar)
         .clip(RoundedCornerShape(10.dp))
         .background(FondoTarjeta),
     ) {
@@ -605,6 +622,12 @@ private fun TarjetaEpisodio(f: Ficha, e: Episodio, modifier: Modifier, alPulsar:
       maxLines = 3,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.height(50.dp),
+    )
+    Text(
+      if (foco) (if (visto) "Mantén OK: marcar no visto" else "Mantén OK: marcar visto") else "",
+      color = Realce,
+      fontSize = 11.sp,
+      maxLines = 1,
     )
   }
 }
