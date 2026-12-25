@@ -1474,7 +1474,7 @@ private fun Reproduciendo(
     }
 
     if (fallo.isNotEmpty()) {
-      Box(Modifier.fillMaxSize().background(Color(0xCC000000)), contentAlignment = Alignment.Center) {
+      Box(Modifier.fillMaxSize().background(Color(0xF2000000)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           Text(fallo, color = Color.White, fontSize = 15.sp)
           Spacer(Modifier.height(16.dp))
