@@ -26,9 +26,13 @@ export function anotarConversion(proc: ChildProcess, puntos: number, sesion?: st
   proc.once('error', quitar);
 }
 
+/** Lo que está convirtiendo Plex, que usa la misma gráfica. Lo pone `mirarPlex` justo antes de cada comprobación. */
+let dePlex = 0;
+export function anotarPlex(puntos: number) { dePlex = puntos; }
+
 /** Puntos en uso. Lo del propio aparato no cuenta: al saltar, su conversión nueva llega antes de que se cierre la vieja. */
 export function puntosEnUso(sesion?: string | null): number {
-  let total = 0;
+  let total = dePlex;
   for (const c of vivas) {
     if (c.proc.exitCode !== null || c.proc.signalCode !== null) continue;
     if (sesion && c.sesion === sesion) continue;

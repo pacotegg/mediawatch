@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as servidorHttp } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,7 +16,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..');
 const hayFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
-let proceso, datos, base, fileId;
+let proceso, datos, base, fileId, plex;
+/** Lo que contesta el Plex de mentira: conversiones con su ficha (1 = 4K, 2 = 1080p, 3 = no está en su base); null = se cuelga. */
+let enPlex = [];
 const abiertas = [];
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,12 +53,27 @@ before(async () => {
   if (!hayFfmpeg) return;
   datos = mkdtempSync(join(tmpdir(), 'mediawatch-test-'));
   const video = join(datos, 'prueba.mkv');
+  // Cuenta como 4K (más de 2000 de ancho y de 1500 de alto) con la mitad de píxeles: los ffmpeg van con prioridad alta y, a
+  // 4K, dejaban esperando a las pruebas que corren a la vez.
   // Con ruido, para que lo convertido pese y no quepa entero en los búferes. MPEG-4: ningún cliente lo lee sin convertir.
-  spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=duration=20:size=3840x2160:rate=24,noise=alls=40:allf=t',
+  spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=duration=20:size=2720x1530:rate=24,noise=alls=80:allf=t',
     '-c:v', 'mpeg4', '-q:v', '12', '-g', '24', video]);
   const puerto = await puertoLibre();
   base = `http://127.0.0.1:${puerto}`;
-  writeFileSync(join(datos, 'config.json'), JSON.stringify({ port: puerto, host: '127.0.0.1', libraries: [], hwaccel: 'none', transcodeDir: join(datos, 'transcode'), cupoConversion: 8 }));
+  plex = servidorHttp((req, res) => {
+    if (enPlex === null) return;
+    if (req.headers['x-plex-token'] !== 'de-prueba') return res.writeHead(401).end();
+    const ts = enPlex.map((p, i) => ({ key: `/transcode/sessions/${i}`, complete: false, ...p }));
+    res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ MediaContainer: req.url === '/transcode/sessions'
+      ? { TranscodeSession: ts } : { Metadata: ts.map((t) => ({ ratingKey: String(t.ficha), TranscodeSession: { key: t.key } })) } }));
+  });
+  await new Promise((r) => plex.listen(0, '127.0.0.1', r));
+  writeFileSync(join(datos, 'plex.token'), 'de-prueba');
+  const dbPlex = new DatabaseSync(join(datos, 'plex.db'));
+  dbPlex.exec('CREATE TABLE media_items (metadata_item_id INTEGER, width INTEGER, height INTEGER); INSERT INTO media_items VALUES (1,3840,2160),(2,1920,1080)');
+  dbPlex.close();
+  const dePlex = { plexDb: join(datos, 'plex.db'), plexTokenFile: join(datos, 'plex.token'), plexBaseUrl: `http://127.0.0.1:${plex.address().port}` };
+  writeFileSync(join(datos, 'config.json'), JSON.stringify({ port: puerto, host: '127.0.0.1', libraries: [], hwaccel: 'none', transcodeDir: join(datos, 'transcode'), cupoConversion: 8, ...dePlex }));
   proceso = spawn(process.execPath, ['src/index.ts'], {
     cwd: SERVER, stdio: 'ignore',
     env: { ...process.env, MEDIAWATCH_DATA_DIR: datos, MEDIAWATCH_HOST: '127.0.0.1', MEDIAWATCH_PORT: String(puerto) },
@@ -75,6 +93,8 @@ before(async () => {
 
 after(async () => {
   for (const v of abiertas) v.cerrar();
+  plex?.closeAllConnections();
+  plex?.close();
   await esperar(500);
   if (proceso && proceso.exitCode === null) { proceso.kill(); await esperar(1500); }
   try { if (datos) rmSync(datos, { recursive: true, force: true }); } catch { /* temporal */ }
@@ -94,7 +114,7 @@ test('baja a 1080p, rechaza con motivo, deja saltar y libera al cerrar', { skip:
   const vb = await ver(b, '&maxHeight=1080');
   const vc = await ver(c);
   assert.deepEqual([va.estado, vb.estado, vc.estado], [200, 200, 200]);
-  assert.equal(await altura(va), 2160, 'la primera va en 4K');
+  assert.equal(await altura(va), 1530, 'la primera va en 4K');
   assert.equal(await altura(vc), 1080, 'la tercera debia bajar a 1080p');
 
   const vd = await ver(d);
@@ -110,7 +130,33 @@ test('baja a 1080p, rechaza con motivo, deja saltar y libera al cerrar', { skip:
   const salto = await ver(a, '&t=5');
   assert.equal(salto.estado, 200, 'saltar con el cupo lleno tiene que funcionar');
   va.cerrar(); vb.cerrar();
-  await esperar(1500);
-  const otra = await ver(d);
+  let otra;
+  for (let i = 0; i < 20 && otra?.estado !== 200; i++) { await esperar(500); otra = await ver(d); }
   assert.equal(otra.estado, 200, 'al cerrar una se libera su sitio');
+});
+
+test('lo que convierte Plex ocupa sitio; lo que copia, no; y si no contesta, no estorba', { skip: !hayFfmpeg && 'sin ffmpeg', timeout: 120_000 }, async () => {
+  for (const v of abiertas) v.cerrar();
+  await esperar(3000);
+  const g = await login();
+  // Con `/info` no se convierte nada: ocho 4K con el procesador retrasaban a las pruebas que miden tiempos.
+  const lleno = async (lista) => {
+    enPlex = lista;
+    const r = await fetch(`${base}/api/play/${fileId}/info?ac3=1`, { headers: { Cookie: g } });
+    return Boolean((await r.json()).ocupado);
+  };
+  const conv = (ficha, height, mas = {}) => ({ ficha, height, videoDecision: 'transcode', ...mas });
+  assert.equal(await lleno([conv(1, 2160), conv(1, 2160)]), true, 'Plex lo llena');
+  assert.equal(await lleno([conv(1, 2160, { videoDecision: 'copy' }), conv(1, 2160, { videoDecision: 'copy' })]), false, 'copiar no gasta');
+  assert.equal(await lleno([conv(1, 2160, { complete: true }), conv(1, 2160, { complete: true })]), false, 'lo terminado tampoco');
+  assert.equal(await lleno([1, 2, 3, 4].map(() => conv(2, 1080))), false, 'cuatro de 1080p son 2 puntos');
+  assert.equal(await lleno([1, 2, 3, 4].map(() => conv(3, 1080))), true, 'sin saber el original, como 4K');
+  const antes = Date.now();
+  assert.equal(await lleno(null), false, 'Plex colgado no deja a nadie sin ver');
+  assert.ok(Date.now() - antes < 5000);
+
+  enPlex = [conv(1, 2160), conv(1, 2160)];
+  assert.equal((await ver(g)).estado, 503);
+  enPlex = [conv(1, 2160), conv(1, 1080)];
+  assert.equal(await altura(await ver(g)), 1080, 'con 6 de 8 puntos en Plex, baja a 1080p');
 });

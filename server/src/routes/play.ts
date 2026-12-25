@@ -3,6 +3,7 @@ import { avanzar, comenzar, nombreCliente } from '../media/historial.ts';
 import { prioridadDeReproduccion } from '../media/prioridad.ts';
 import { entradaQsv } from '../media/decodificador.ts';
 import { anotarConversion, cabe, MENSAJE_OCUPADO, puntosDe } from '../media/cupo.ts';
+import { mirarPlex } from '../media/plex.ts';
 import { argsColchon, claveAnterior, COLCHON, corteLimpio, type ModoCorte } from '../media/claves.ts';
 import { cabecera, cerrarApple, listaDe, maestra, peldanyos, salidaAudio, trozo, type CapsApple } from '../media/hls-apple.ts';
 import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
@@ -441,6 +442,7 @@ export default async function playRoutes(app: FastifyInstance) {
     const info = await mediaInfo(fileId);
     const audioIndex = info.audio[0]?.streamIndex ?? 0;
     const plan = planPlayback(info, caps(req), audioIndex, tasaDe(statFichero.size, info));
+    if (plan.videoAction === 'encode') await mirarPlex();
 
     const external = db
       .prepare('SELECT id, language, forced, external FROM sub_tracks WHERE file_id = ? AND external IS NOT NULL ORDER BY language')
@@ -674,6 +676,7 @@ export default async function playRoutes(app: FastifyInstance) {
       // AV1 que la tele no lee: el plan de siempre, pero con el vídeo recodificado a HEVC a su altura y sin tope de tasa.
       const planAv1: PlaybackPlan = { ...plan, videoAction: 'encode', targetHeight: info.video?.height ?? 0, maxKbps: 0, outputCodec: 'hevc' };
       const puntosAv1 = puntosDe(info.video, planAv1.targetHeight);
+      if (av1Recodificar) await mirarPlex();
       if (av1Recodificar && !cabe(puntosAv1, sesionDe(req))) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
       const args = [
         '-hide_banner', '-loglevel', 'error', '-nostdin',
@@ -878,6 +881,7 @@ export default async function playRoutes(app: FastifyInstance) {
 
     // Sin sitio para sacarlo en 4K, en 1080p; y si tampoco, se dice, en vez de cortar a quien ya está viendo algo.
     let planFinal = plan;
+    if (plan.videoAction === 'encode') await mirarPlex();
     if (plan.videoAction === 'encode' && !cabe(puntosDe(info.video, plan.targetHeight), sesionDe(req))) {
       planFinal = planPlayback(info, { ...caps(req), maxHeight: 1080, maxHeightHevc: 1080, maxHeightAv1: 1080 }, audioIndex, tasaDe(statFichero.size, info));
       const entra = cabe(puntosDe(info.video, planFinal.targetHeight), sesionDe(req));
@@ -958,6 +962,7 @@ export default async function playRoutes(app: FastifyInstance) {
     const pedidaMaestro = pistaPedida(q.audio);
     if (pedidaMaestro === null) return reply.code(400).send({ error: 'La pista de audio no es válida' });
     // Solo al empezar: a quien ya está viendo no se le niegan los trozos.
+    await mirarPlex();
     if (!cabe(puntosDe(info.video, 1080), sesionDe(req))) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
     const audioIndexMaestro = pedidaMaestro ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
 
@@ -1089,6 +1094,7 @@ export default async function playRoutes(app: FastifyInstance) {
     let elegidas = i < 0 ? a.calidades : a.calidades[i].original ? [a.calidades[i]] : a.calidades.slice(i);
     if (!elegidas.length) return reply.code(415).send({ error: 'Este vídeo no se puede preparar' });
     // Sin sitio para convertir se ofrecen solo las que caben; el original copiado no gasta gráfica.
+    if (elegidas.some((p) => p.codec !== 'copy')) await mirarPlex();
     elegidas = elegidas.filter((p) => p.codec === 'copy' || cabe(puntosDe(a.info.video, p.alto), sesionDe(req)));
     if (!elegidas.length) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
     const desde = Math.max(0, Math.min(a.info.duration - 5, Number(a.q.t ?? 0) || 0));

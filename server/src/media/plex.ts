@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { db } from '../db.ts';
 import { config } from '../config.ts';
+import { anotarPlex, puntosDe } from './cupo.ts';
 
 let plexDbInstancia: DatabaseSync | null = null;
 function getPlexDb(): DatabaseSync | null {
@@ -60,6 +61,42 @@ export async function marcarEnPlex(token: string, ratingKey: number, watched: bo
   }
   const resp = await fetch(url, { method, signal: AbortSignal.timeout(3000) });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+}
+
+type ConversionPlex = { key?: string; videoDecision?: string; complete?: boolean; height?: number };
+
+/**
+ * Pregunta a Plex qué vídeo está convirtiendo y lo apunta en el cupo (contesta en 2-28 ms, medido el 25/12/2026). Lo que copia
+ * o pasa solo el audio no cuenta. Si no contesta en un segundo cuenta cero: un Plex parado no puede dejar a nadie sin ver nada.
+ */
+export async function mirarPlex(): Promise<void> {
+  const token = config.cupoConversion > 0 ? traerTokenLocal() : null;
+  if (!token) return;
+  let puntos = 0;
+  try {
+    const signal = AbortSignal.timeout(1000);
+    const pedir = async (ruta: string) => {
+      const r = await fetch(plexBaseUrl() + ruta, { headers: { Accept: 'application/json', 'X-Plex-Token': token }, signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return ((await r.json()) as { MediaContainer?: Record<string, unknown> }).MediaContainer ?? {};
+    };
+    const activas = (((await pedir('/transcode/sessions')).TranscodeSession ?? []) as ConversionPlex[])
+      .filter((t) => t.videoDecision === 'transcode' && !t.complete);
+    if (activas.length) {
+      // La conversión solo dice el tamaño de salida; el del original sale de la ficha. Si no se sabe, se cuenta como 4K.
+      const viendo = ((await pedir('/status/sessions')).Metadata ?? []) as { ratingKey?: string; TranscodeSession?: { key?: string } }[];
+      for (const t of activas) {
+        const ficha = Number(viendo.find((v) => v.TranscodeSession?.key === t.key)?.ratingKey);
+        const m = ficha
+          ? getPlexDb()?.prepare('SELECT width, height FROM media_items WHERE metadata_item_id = ? AND width > 0 ORDER BY width DESC LIMIT 1').get(ficha) as { width: number; height: number } | undefined
+          : undefined;
+        puntos += puntosDe(m ?? { width: 3840, height: 2160 }, t.height ?? 2160);
+      }
+    }
+  } catch (e) {
+    console.log(`[cupo] Plex no contesta: ${(e as Error).message}`);
+  }
+  anotarPlex(puntos);
 }
 
 const ratingKeyCache = new Map<string, number>();
