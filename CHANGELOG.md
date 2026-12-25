@@ -12,6 +12,11 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.6 — 25/12/2026
+
+- Cuando el servidor tiene que convertir un vídeo 4K, lo manda a la resolución de tu pantalla: se ve igual, empieza antes y deja sitio a los demás. Lo que tu aparato lee tal cual sigue yendo original.
+- Si el servidor está ocupado convirtiendo para otros, la app lo dice en vez de culpar al aparato.
+
 ## 5.5 — 25/12/2026
 
 - Tele sin HDR: las películas en HDR llegan ya pasadas a color normal, a la resolución de tu pantalla y con más calidad, con menos bandas en las escenas oscuras. Lo que no es HDR va original, también en 4K y AV1.

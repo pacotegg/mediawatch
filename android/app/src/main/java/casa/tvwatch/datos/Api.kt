@@ -1020,6 +1020,8 @@ data class InfoReproduccion(
   val bitrate: Long = 0,
   val video: Video? = null,
   val plan: Plan = Plan(),
+  /** El motivo, si habría que convertir y el servidor no tiene sitio (desde la 5.6). */
+  val ocupado: String? = null,
   val savedAudio: String? = null,
   val savedSubtitle: String? = null,
   val audio: List<PistaAudio> = emptyList(),

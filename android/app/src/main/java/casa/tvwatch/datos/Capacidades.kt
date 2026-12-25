@@ -129,6 +129,11 @@ object Capacidades {
   private var teleSinHdr = false
   /** Líneas de la mejor resolución que admite la pantalla; 0 si no se sabe. */
   private var altoPantalla = 0
+  /** Las de un vídeo 16:9 a todo lo ancho de la pantalla; 0 si no se sabe. */
+  private var lineasUtiles = 0
+
+  /** El lado largo manda: una tablet de 2560x1600 enseña 1440 líneas de un 16:9, no 1600. */
+  fun lineasDePantalla(ancho: Int, alto: Int): Int = maxOf(ancho, alto) * 9 / 16
 
   fun iniciar(c: Context) {
     pantallaHdr10 = try {
@@ -137,6 +142,7 @@ object Capacidades {
       val tipos = pantalla?.hdrCapabilities?.supportedHdrTypes
       teleSinHdr = pantalla != null && (tipos == null || tipos.isEmpty()) && casa.tvwatch.tele.Tele.es(c)
       altoPantalla = pantalla?.supportedModes?.maxOfOrNull { minOf(it.physicalWidth, it.physicalHeight) } ?: 0
+      lineasUtiles = pantalla?.supportedModes?.maxOfOrNull { lineasDePantalla(it.physicalWidth, it.physicalHeight) } ?: 0
       tipos?.contains(Display.HdrCapabilities.HDR_TYPE_HDR10) == true
     } catch (e: Exception) {
       false
@@ -260,7 +266,9 @@ object Capacidades {
     if (calidad.kbps > 0) append("&maxKbps=").append(calidad.kbps)
     // Si toca recodificar, que conserve el HDR10. Con `sinHevc` no: va en H.264, que no lo lleva.
     if (hdr10 && hevc && !sinHevc) append("&hdr10=1")
-    if (teleSinHdr) append("&sinHdr=1&pantalla=").append(altoPantalla)
+    if (teleSinHdr) append("&sinHdr=1")
+    // Solo cuenta si el servidor tiene que convertir: más líneas de las que caben en la pantalla no se ven y cuestan el doble.
+    if (lineasUtiles > 0) append("&pantalla=").append(lineasUtiles)
     if (hevcDiezBits && !sinHevc) append("&hevc10=1")
   }
 

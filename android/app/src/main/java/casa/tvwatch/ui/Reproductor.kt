@@ -458,6 +458,7 @@ private fun Reproduciendo(
         sinHevc = true
         i = withContext(Dispatchers.IO) { Api.infoDeReproduccion(fileId, sinHevc = true, calidad = calidad) }
       }
+      i.ocupado?.let { fallo = it; return }
       info = i
       trickplay = withContext(Dispatchers.IO) { Api.trickplay(fileId) }
       // La pista que se pone al empezar: la primera que el aparato sepa leer.
@@ -994,7 +995,9 @@ private fun Reproduciendo(
           reabrir(donde)
           return
         }
-        fallo = "Este móvil no puede con este vídeo: " + (error.errorCodeName ?: "fallo del reproductor")
+        fallo = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+          "El servidor no puede dar este vídeo ahora mismo. Prueba en unos minutos."
+        else "Este aparato no puede con este vídeo: " + (error.errorCodeName ?: "fallo del reproductor")
       }
     }
     reproductor.addListener(oyente)
@@ -1483,7 +1486,9 @@ private fun Reproduciendo(
               fallo = ""
               reintentosDeCarga = 0
               val donde = if (porTuberia) desdeDeLaTuberia else reproductor.currentPosition / 1000.0
-              if (porTuberia) reabrir(donde) else { reproductor.prepare(); reproductor.playWhenReady = true }
+              // Sin ficha no llegó a abrirse (servidor ocupado o sin red): se empieza de nuevo.
+              if (info == null) { cargando = true; ambito.launch { cargar(desdeSegundos) } }
+              else if (porTuberia) reabrir(donde) else { reproductor.prepare(); reproductor.playWhenReady = true }
             }.padding(12.dp),
           )
           Text(
