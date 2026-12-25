@@ -12,6 +12,13 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.7 — 25/12/2026
+
+- En la tele, los menús ya no salen cortados: la fila en la que estás se ve entera, con su título y su año.
+- En las bibliotecas, el orden (A–Z, Recientes, Año…) ya no pisa el número de títulos ni se parte en dos líneas.
+- El menú lateral de la tele ya no deja entradas a medias.
+- Al saltar en un vídeo, la rueda de carga es más ligera y no entretiene al aparato mientras lo abre.
+
 ## 5.6 — 25/12/2026
 
 - Cuando el servidor tiene que convertir un vídeo 4K, lo manda a la resolución de tu pantalla: se ve igual, empieza antes y deja sitio a los demás. Lo que tu aparato lee tal cual sigue yendo original.
