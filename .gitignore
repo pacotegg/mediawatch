@@ -14,6 +14,7 @@ android/.gradle/
 android/.kotlin/
 android/local.properties
 *.apk
+*.dm
 __pycache__/
 
 # Permisos que Claude Code ha ido aprobando en ESTA maquina. No es un secreto

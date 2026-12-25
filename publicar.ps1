@@ -28,6 +28,8 @@ $Caddy    = 'C:\Caddy\Caddyfile'
 $IpTele   = '192.168.31.117'
 $Apk      = Join-Path $Repo 'android\app\build\outputs\apk\release\app-release.apk'
 $NombreApk = "MediaWatch-$Android.apk"
+# El perfil de compilacion (Android 12 o mas): con el, el Chromecast compila la app al instalarla desde Ajustes.
+$Perfil    = Join-Path $Repo 'android\app\build\outputs\apk\release\baselineProfiles\0\app-release.dm'
 $Utf8     = [System.Text.UTF8Encoding]::new($false)
 
 function Paso([string]$t) { Write-Host "`n== $t" -ForegroundColor Cyan }
@@ -186,12 +188,14 @@ if (-not $SinApk) {
     try { $ffm = @($zip.Entries | Where-Object { $_.Name -eq 'libffmpegJNI.so' }).Count } finally { $zip.Dispose() }
     if ($ffm -lt 1) { Falla 'el APK no lleva libffmpegJNI.so (el audio AC3/DD+/DTS dejaria de descodificarse en el movil)' }
     Ok "$($badge -replace '^package: ','' -replace ' platform.*','') con FFmpeg ($ffm ABI)"
+    if (-not (Test-Path -LiteralPath $Perfil) -or (Get-Item -LiteralPath $Perfil).Length -lt 1000 -or (Get-Item -LiteralPath $Perfil).LastWriteTime -le $antes) { Falla 'no hay perfil de compilacion nuevo (.dm)' }
 
     Paso '7. APK en web/public y web/dist, e instalar.html'
     foreach ($d in 'web/public', 'web/dist') {
         $dir = Join-Path $Repo $d
         Copy-Item -LiteralPath $Apk -Destination (Join-Path $dir $NombreApk) -Force
         Copy-Item -LiteralPath $Apk -Destination (Join-Path $dir 'MediaWatch.apk') -Force
+        Copy-Item -LiteralPath $Perfil -Destination (Join-Path $dir "MediaWatch-$Android.dm") -Force
         $ih = Join-Path $dir 'instalar.html'
         $t = [IO.File]::ReadAllText($ih)
         $t2 = [regex]::Replace($t, 'MediaWatch-\d+\.\d+\.apk', $NombreApk)

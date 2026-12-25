@@ -1,11 +1,10 @@
 package casa.tvwatch.tele
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -49,11 +50,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -89,33 +88,51 @@ import kotlinx.coroutines.withContext
 private fun FondoDelEnfocado(leer: () -> Titulo?) {
   // Se lee aquí dentro, y no fuera: si no, cada flecha rehacía la pantalla entera.
   val t = leer()
-  // En un aparato modesto el fondo no se mueve: el zoom de 6 s repintaba la pantalla entera todo el rato.
-  val modesto = casa.tvwatch.ui.formato().modesto
   var mostrado by remember { mutableStateOf(t) }
   LaunchedEffect(t?.id) {
-    delay(if (modesto) 400 else 250)
+    delay(400)
     mostrado = t
   }
-  Crossfade(mostrado, label = "fondo", animationSpec = Movimiento.aparecer(if (modesto) 220 else 350)) { m ->
-    var activo by remember(m?.id) { mutableStateOf(false) }
-    LaunchedEffect(m?.id) { activo = !modesto }
-    val escala by animateFloatAsState(
-      targetValue = if (activo) 1.04f else 1.0f,
-      animationSpec = tween(6000, easing = LinearEasing),
-      label = "kenburns",
-    )
-    // clipToBounds: el zoom lento de la imagen (1,04×) se salía de la caja por la izquierda, bajo el menú cerrado, y allí no
-    // llegan las capas oscuras de abajo: se veía un trozo brillante del cartel con un corte seco.
-    Box(Modifier.fillMaxSize().clipToBounds()) {
-      if (m != null && m.tieneFondo == 1) {
-        Imagen(
-          recordarUrl(m.id, "fanart", if (modesto) 960 else 1280),
-          null,
-          Modifier.fillMaxSize().graphicsLayer { scaleX = escala; scaleY = escala },
-        )
+  FondoDePortada(mostrado)
+}
+
+/**
+ * Una sola imagen ya oscurecida y quieta, en todas las teles: el zoom lento de antes repintaba la pantalla entera todo el rato. La anterior se queda hasta que la nueva ha
+ * llegado y se ha fundido encima; `Crossfade` fundía las dos por separado, con una capa a pantalla completa para cada una.
+ */
+@Composable
+private fun FondoDePortada(m: Titulo?) {
+  var puesto by remember { mutableStateOf<Titulo?>(null) }
+  var cargado by remember { mutableStateOf<Int?>(null) }
+  val alfa = remember { Animatable(0f) }
+  val anchoImagen = if (casa.tvwatch.ui.formato().modesto) 960 else 1280
+  val entra = m?.takeIf { it.id != puesto?.id }
+  LaunchedEffect(entra?.id, cargado) {
+    alfa.snapTo(0f)
+    if (entra == null || cargado != entra.id) return@LaunchedEffect
+    alfa.animateTo(1f, Movimiento.aparecer(220))
+    puesto = entra
+  }
+  Box(Modifier.fillMaxSize()) {
+    listOfNotNull(puesto, entra).forEach { t ->
+      // Con clave: al acabar el fundido la imagen nueva pasa a ser la puesta sin volver a cargarse.
+      key(t.id) {
+        if (t.tieneFondo == 1) {
+          Imagen(
+            recordarUrl(t.id, "fanart", anchoImagen),
+            null,
+            Modifier.fillMaxWidth().fillMaxHeight(FondoFundido.Portada.alto).graphicsLayer {
+              alpha = if (t.id == puesto?.id) 1f else if (cargado == t.id) alfa.value else 0f
+              compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+            escala = ContentScale.FillBounds,
+            retoque = FondoFundido.Portada,
+            alCargar = { cargado = t.id },
+          )
+        } else {
+          LaunchedEffect(Unit) { cargado = t.id }
+        }
       }
-      Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Fondo, 0.45f to Color(0xCC09090C), 1f to Color(0x3309090C))))
-      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color(0x8809090C), 0.62f to Fondo)))
     }
   }
 }
@@ -209,13 +226,15 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
   val vuelta = remember { Vuelta(Snapshot.withoutReadObservation { ultimo }) }
   val filaActual = remember { intArrayOf(-1) }
   val volviendo = remember { Snapshot.withoutReadObservation { ultimo != null } }
+  /** Ya se ha ido a otra tarjeta que no es la primera: a partir de ahí nadie le mueve el foco ni le cambia los destacados. */
+  val movido = remember { booleanArrayOf(volviendo) }
 
   LaunchedEffect(intento) {
     fallo = ""
     try {
       // Los destacados se sortean en cada petición: al volver de una ficha se dejan los que había, o la tarjeta de la que se
       // venía desaparece y el foco se va a la barra lateral.
-      val p = withContext(Dispatchers.IO) { Api.portada() }.let { if (volviendo && heroes.isNotEmpty()) it.copy(hero = heroes) else it }
+      val p = withContext(Dispatchers.IO) { Api.portada() }.let { if (movido[0] && heroes.isNotEmpty()) it.copy(hero = heroes) else it }
       val b = withContext(Dispatchers.IO) { Api.bibliotecas() }
       Cache.guardarPortada(p, b)
       filas = p.rows
@@ -259,7 +278,10 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
           FilaTele(
             fila = fila,
             vuelta = vuelta,
+            // Al abrir la app no había foco en ningún sitio y la primera flecha abría el menú: empieza en el primer cartel.
+            esInicio = { t -> i == 0 && !movido[0] && t.id == fila.items.first().id },
             alEnfocar = { t ->
+              if (i != 0 || t.id != fila.items.first().id) movido[0] = true
               enfocado = t
               ultimo = fila.key + ":" + t.id
               if (filaActual[0] != i) { filaActual[0] = i; ambito.launch { lista.animateScrollToItem(i) } }
@@ -273,7 +295,7 @@ fun PortadaTele(alAbrirFicha: (Int) -> Unit, alPerderSesion: () -> Unit) {
 }
 
 @Composable
-private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit) {
+private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, esInicio: (Titulo) -> Boolean = { false }, alEnfocar: (Titulo) -> Unit, alPulsar: (Int) -> Unit) {
   if (fila.items.isEmpty()) return
   Column(Modifier.padding(bottom = 18.dp)) {
     Text(fila.title, color = Texto, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = AireTele.lado, bottom = 10.dp))
@@ -285,7 +307,7 @@ private fun FilaTele(fila: FilaPortada, vuelta: Vuelta, alEnfocar: (Titulo) -> U
         val clave = fila.key + ":" + t.id
         val pedir = remember { FocusRequester() }
         val m = Modifier.focusRequester(pedir)
-        LaunchedEffect(Unit) { if (vuelta.toca(clave)) runCatching { pedir.requestFocus() } }
+        LaunchedEffect(Unit) { if (vuelta.toca(clave) || esInicio(t)) runCatching { pedir.requestFocus() } }
         if (fila.kind == "progress") {
           TarjetaApaisada(t, m, alFoco = { alEnfocar(t) }, alPulsar = alPulsar)
         } else {

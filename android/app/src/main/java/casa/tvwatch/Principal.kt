@@ -188,6 +188,7 @@ class Principal : AppCompatActivity() {
     try { com.google.android.gms.cast.framework.CastContext.getSharedInstance(this) } catch (e: Exception) { /* sin Cast */ }
 
     val esTele = Tele.es(this)
+    if (esTele) casa.tvwatch.tele.Fluidez.vigilar(window, applicationContext)
     if (!esTele) {
       Tareas.programar(this)
       if (Ajustes.token != null && Ajustes.vistosSinConexion.isNotEmpty()) Tareas.sinConexion(this)
@@ -680,6 +681,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.Pantalla(
   val f = formato()
   val lienzo = LocalLienzo.current
   val compartido = remember(lienzo) { lienzo?.let { Compartido(it, this) } }
+  val sinBarra = remember { mutableStateOf(false) }
   val izquierda = if (f.menuFijo || conBarra) f.margenIzquierdo else 0.dp
   val abajo = if (conBarra) f.margenInferior else 0.dp
   Scaffold(
@@ -691,7 +693,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.Pantalla(
       .windowInsetsPadding(WindowInsets.safeDrawing.only(if (izquierda > 0.dp && !f.bajo) WindowInsetsSides.End else WindowInsetsSides.Horizontal)),
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
-      TopAppBar(
+      if (!sinBarra.value) TopAppBar(
         modifier = if (sobreImagen == null) Modifier else Modifier.drawBehind {
           val tapado = if (sobreImagen.firstVisibleItemIndex > 0) 1f
           else (sobreImagen.firstVisibleItemScrollOffset / 150.dp.toPx()).coerceIn(0f, 1f)
@@ -732,7 +734,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.Pantalla(
       bottom = if (abajo > 0.dp) abajo + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
     )
     Box(Modifier.fillMaxSize().padding(margenes).consumeWindowInsets(margenes)) {
-      CompositionLocalProvider(LocalCompartido provides compartido) { contenido() }
+      CompositionLocalProvider(LocalCompartido provides compartido, casa.tvwatch.ui.LocalSinBarra provides sinBarra) { contenido() }
     }
   }
 }

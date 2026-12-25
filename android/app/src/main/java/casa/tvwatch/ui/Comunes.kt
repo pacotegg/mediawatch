@@ -215,13 +215,17 @@ fun Imagen(
   alineacion: Alignment = Alignment.Center,
   /** Para poner otra cosa en su sitio si no llega: sin red, un logotipo que falta dejaba la película sin nombre. */
   alFallar: (() -> Unit)? = null,
+  /** Un retoque que se hace una vez, al cargarla. Va en la clave de memoria: la misma imagen se usa también sin él. */
+  retoque: coil.transform.Transformation? = null,
+  alCargar: (() -> Unit)? = null,
 ) {
   val ctx = LocalContext.current
   val modesto = formato().modesto
   val peticion = remember(url) {
     ImageRequest.Builder(ctx)
       .data(url)
-      .memoryCacheKey(claveDeImagen(url))
+      .memoryCacheKey(claveDeImagen(url) + (retoque?.cacheKey ?: ""))
+      .apply { retoque?.let { transformations(it) } }
       .diskCacheKey(claveDeImagen(url))
       .apply { Ajustes.token?.let { addHeader("Authorization", "Bearer $it") } }
       // Aparecer en 180 ms en vez de dar un salto: es lo que quita la sensación
@@ -244,6 +248,7 @@ fun Imagen(
     contentScale = escala,
     alignment = alineacion,
     modifier = modifier,
+    onSuccess = alCargar?.let { f -> { _ -> f() } },
     onError = alFallar?.let { f -> { _ -> f() } },
   )
 }

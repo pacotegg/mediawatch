@@ -1074,6 +1074,9 @@ fun PantallaFicha(
   if (mostrarColeccionista && ficha != null) {
     val f = ficha!!
     val es4k = remember(f) { etiquetasTecnicas(f).any { it.contains("4K", ignoreCase = true) || it.contains("UHD", ignoreCase = true) } }
+    // La barra de arriba (volver y Cast) se pinta encima de la ficha y tapaba el aspa de cerrar: se quita mientras está abierto.
+    val sinBarra = LocalSinBarra.current
+    DisposableEffect(Unit) { sinBarra?.value = true; onDispose { sinBarra?.value = false } }
     ModalColeccionistaAndroid(
       ficha = f,
       es4k = es4k,

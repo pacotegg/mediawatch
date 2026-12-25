@@ -12,6 +12,17 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.2 — 25/12/2026
+
+- Google TV: mucho más fluida al recorrer la portada y las fichas, pensada para un Chromecast.
+- Google TV: al abrirla, el mando empieza en el primer cartel en vez de abrir el menú.
+- Google TV: en la ficha, los botones van pegados a la sinopsis, sin el hueco de antes. La sinopsis sale en tres o cuatro líneas; subiendo a ella, OK la abre entera.
+- Google TV: la carátula en 3D de la ficha ya no sale metida en un recuadro.
+- Google TV: «Instalar» funciona desde la propia app. La primera vez pide permiso y sigue sola al volver; al acabar, la app se cierra y hay que abrirla de nuevo.
+- Google TV: «Optimizar la app» en Ajustes, si se instaló a mano y Android no la ha preparado para el aparato.
+- Google TV: avisa de una versión nueva también al volver a la app, no solo al abrirla.
+- Móvil: en la carátula en 3D, el icono de enviar a la tele ya no tapa el aspa de cerrar.
+
 ## 5.1 — 24/12/2026
 
 - Google TV: ir adelante y atrás ya no se atasca. Las pulsaciones seguidas se juntan en un solo salto, con la miniatura de adónde vas; OK salta sin esperar.

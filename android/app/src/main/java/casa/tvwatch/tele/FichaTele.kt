@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.border
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -46,16 +45,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import android.view.KeyEvent
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -84,8 +79,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
-import casa.tvwatch.ui.LogosDeEstudios
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,33 +189,33 @@ fun FichaTele(
 
   val focoPlay = remember { FocusRequester() }
   val lista = androidx.compose.foundation.lazy.rememberLazyListState()
+  val enCabecera = remember { booleanArrayOf(false) }
   LaunchedEffect(f.id) {
     if (ultimoEpisodio == null) {
       runCatching { focoPlay.requestFocus() }
-      // Al enfocar «Ver/Reproducir», la lista se desplazaba sola hasta enseñar los episodios y la cabecera (logo, notas,
-      // sinopsis) quedaba fuera por arriba. Se vuelve al principio una vez colocado el foco.
-      kotlinx.coroutines.delay(120)
-      lista.scrollToItem(0)
     }
   }
 
   Box(Modifier.fillMaxSize().background(Fondo)) {
-    if (f.tieneFondo == 1) Imagen(recordarUrl(f.id, "fanart", 1280), null, Modifier.fillMaxSize())
-    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Fondo, 0.5f to Color(0xCC09090C), 1f to Color(0x2209090C))))
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Fondo)))
+    // Una sola imagen, con lo oscuro ya mezclado: las teles con Google TV van justas de gráfica aunque tengan memoria.
+    if (f.tieneFondo == 1) {
+      Imagen(recordarUrl(f.id, "fanart", if (casa.tvwatch.ui.formato().modesto) 960 else 1280), null, Modifier.fillMaxSize(), retoque = FondoFundido.Ficha)
+    }
 
     var mostrarColeccionista by remember { mutableStateOf(false) }
+    var leyendoSinopsis by remember { mutableStateOf(false) }
+    val focoSinopsis = remember { FocusRequester() }
     val es4k = remember(f) { f.files.any { (it.width ?: 0) >= 3800 || (it.height ?: 0) >= 2000 } }
 
     // El estuche y las productoras van DENTRO de la cabecera (a la derecha) y se desplazan con ella: antes el estuche
     // flotaba fijo encima y, al bajar a los episodios, los tapaba.
+    CabeceraALaVista(lista, { enCabecera[0] }) {
     LazyColumn(Modifier.fillMaxSize(), state = lista, contentPadding = PaddingValues(top = 32.dp, bottom = 60.dp)) {
       item {
-        Row(
-          Modifier.padding(horizontal = AireTele.lado).fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-        Column(Modifier.weight(1f)) {
+        CabeceraFicha(
+          Modifier.padding(horizontal = AireTele.lado).fillMaxWidth().onFocusChanged { enCabecera[0] = it.hasFocus },
+          izquierda = {
+        Column {
           if (f.tieneLogo == 1) {
             Imagen(recordarUrl(f.id, "logo", 560), f.title, Modifier.heightIn(max = 72.dp).width(360.dp), escala = ContentScale.Fit, alineacion = Alignment.CenterStart)
             Spacer(Modifier.height(8.dp))
@@ -254,25 +249,25 @@ fun FichaTele(
           }
           f.plot?.takeIf { it.isNotBlank() }?.let {
             Spacer(Modifier.height(12.dp))
-            Text(it, color = TextoSuave, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 7, overflow = TextOverflow.Ellipsis)
+            SinopsisTele(it, lineas = if (f.tieneLogo == 1) 3 else 4, foco = focoSinopsis, debajo = focoPlay) { leyendoSinopsis = true }
           }
-          Spacer(Modifier.height(14.dp))
+          Spacer(Modifier.height(12.dp))
         }
-        Column(Modifier.width(236.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          },
+          derecha = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
           if (Ajustes.estuche3D && f.tienePoster == 1) {
-            Box(Modifier.escaladoFijo(0.6f)) {
+            Box(Modifier.escaladoFijo(0.54f)) {
               Estuche3DTele(f.id, f.tieneDisco == 1, es4k = es4k, alAbrir = { mostrarColeccionista = true })
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
           }
-          LogosDeEstudios(f.id, Modifier.fillMaxWidth())
+          ProductorasTele(f.id, Modifier.fillMaxWidth())
         }
-        }
-      }
-
-      item {
+          },
+          botones = {
         Row(
-          Modifier.padding(horizontal = AireTele.lado, vertical = 6.dp),
+          Modifier.padding(vertical = 6.dp),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -354,6 +349,8 @@ fun FichaTele(
             }
           }
         }
+          },
+        )
       }
 
       if (esSerie && temporadas.isNotEmpty()) {
@@ -464,6 +461,7 @@ fun FichaTele(
         }
       }
     }
+    }
 
     if (viendoResenas) PanelResenas(resenas) { viendoResenas = false }
 
@@ -515,6 +513,24 @@ fun FichaTele(
             Text("Cancelar", color = TextoSuave, fontSize = 15.sp)
           }
         }
+      )
+    }
+
+    if (leyendoSinopsis) {
+      SinopsisEntera(
+        itemId = f.id,
+        conCartel = f.tienePoster == 1,
+        titulo = f.title,
+        datos = listOfNotNull(
+          f.year?.toString(),
+          if (esSerie) null else duracionLegible(f.runtime).ifEmpty { null },
+          casa.tvwatch.ui.calificacion(f.mpaa),
+          f.genres.take(3).joinToString(", ").ifEmpty { null },
+        ).joinToString("  ·  "),
+        texto = f.plot.orEmpty(),
+        pie = f.cast.filter { it.role.equals("director", ignoreCase = true) }.joinToString(", ") { it.name }
+          .let { if (it.isEmpty()) "" else "Dirección: $it" },
+        alCerrar = { leyendoSinopsis = false; runCatching { focoSinopsis.requestFocus() } },
       )
     }
 
@@ -657,6 +673,19 @@ private fun Modifier.escaladoFijo(factor: Float): Modifier = this.layout { medid
   }
 }
 
+/**
+ * Guarda la pieza ya dibujada, con su sombra y su giro, y luego solo la mueve: el estuche se volvía a componer entero (sombras,
+ * recortes y perspectiva) en cada fotograma, aunque lo que se moviera fuese un botón. El margen es para que la sombra y la
+ * esquina girada, que se salen de la pieza, no queden cortadas.
+ */
+private fun Modifier.yaDibujado(margen: Dp = 44.dp): Modifier = this
+  .layout { medida, limites ->
+    val m = margen.roundToPx()
+    val p = medida.measure(Constraints.fixed(limites.maxWidth + m * 2, limites.maxHeight + m * 2))
+    layout(limites.maxWidth, limites.maxHeight) { p.place(-m, -m) }
+  }
+  .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+
 @Composable
 private fun Estuche3DTele(
   itemId: Int,
@@ -666,25 +695,13 @@ private fun Estuche3DTele(
 ) {
   var enfocado by remember { mutableStateOf(false) }
 
-  // El brillo que cruza el estuche repinta la ficha sin parar: en un aparato modesto se queda quieto, fuera de la caja.
-  val modesto = casa.tvwatch.ui.formato().modesto
-  val desplazamientoBrillo by if (modesto) remember { androidx.compose.runtime.mutableFloatStateOf(-1.5f) } else rememberInfiniteTransition(label = "brillo").animateFloat(
-    initialValue = -1.5f,
-    targetValue = 2.5f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(6500, easing = LinearEasing),
-      repeatMode = RepeatMode.Restart,
-    ),
-    label = "desplazamientoBrillo",
-  )
-
   val escalaAnimada by animateFloatAsState(
     targetValue = if (enfocado) 1.07f else 1f,
     animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
     label = "escala",
   )
 
-  val separacionDisco by animateDpAsState(
+  val separacionDisco = animateDpAsState(
     targetValue = if (enfocado) 115.dp else 42.dp,
     animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
     label = "separacionDisco",
@@ -705,7 +722,8 @@ private fun Estuche3DTele(
         .enfocable(
           RoundedCornerShape(12.dp),
           escala = 1.0f,
-          aro = if (es4k) Color(0xFFE2B755) else Color(0xFF38BDF8),
+          // Sin aro: rodeaba el hueco entero, disco incluido, y parecía metido en un recuadro. El foco lo enseña la carátula.
+          aro = Color.Transparent,
           alFoco = { enfocado = it },
         ) { alAbrir() },
       contentAlignment = Alignment.CenterStart,
@@ -715,13 +733,18 @@ private fun Estuche3DTele(
           Modifier
             .size(280.dp)
             .align(Alignment.CenterStart)
-            .offset(x = separacionDisco)
-            .shadow(20.dp, CircleShape)
+            // Se lee al colocar, no al componer: así no se rehace el estuche en cada fotograma.
+            .offset { androidx.compose.ui.unit.IntOffset(separacionDisco.value.roundToPx(), 0) }
+            .yaDibujado(),
+          contentAlignment = Alignment.Center,
         ) {
+          Box(Modifier.size(280.dp).shadow(14.dp, CircleShape)) {
           Imagen(Api.imagen(itemId, "discart", 600), "Disco", Modifier.fillMaxSize().clip(CircleShape), escala = ContentScale.Fit)
+          }
         }
       }
 
+      Box(Modifier.width(245.dp).height(360.dp).yaDibujado(), contentAlignment = Alignment.Center) {
       Box(
         Modifier
           .width(245.dp)
@@ -730,12 +753,12 @@ private fun Estuche3DTele(
             rotationY = -14f
             rotationX = 2f
           }
-          .shadow(24.dp, RoundedCornerShape(8.dp))
+          .shadow(14.dp, RoundedCornerShape(8.dp))
           .clip(RoundedCornerShape(8.dp))
           .background(Color(0xFF09090C))
           .border(
             if (enfocado) 2.dp else 1.dp,
-            if (enfocado) (if (es4k) Color(0xFFE2B755) else Color(0xFF38BDF8)) else Color(0x38FFFFFF),
+            if (enfocado) Color(0xE6FFFFFF) else Color(0x38FFFFFF),
             RoundedCornerShape(8.dp),
           ),
       ) {
@@ -759,34 +782,17 @@ private fun Estuche3DTele(
             letterSpacing = 1.sp,
           )
         }
-
-        // Reflejo holográfico dinámico (haz de luz que recorre suavemente la carátula). Se lee `desplazamientoBrillo` dentro
-        // de `drawBehind`: así solo se vuelve a DIBUJAR en cada fotograma; leído al componer, recomponía todo el estuche.
-        Box(
-          Modifier
-            .fillMaxSize()
-            .drawBehind {
-              val d = desplazamientoBrillo
-              drawRect(
-                Brush.linearGradient(
-                  (d - 0.4f) to Color.Transparent,
-                  d to Color(0x35FFFFFF),
-                  (d + 0.4f) to Color.Transparent,
-                ),
-              )
-            },
-        )
       }
-    }
+      }
 
-    if (enfocado) {
-      Spacer(Modifier.height(8.dp))
-      Text(
-        "Edición física · Enter",
+      // Dentro del estuche: debajo, al aparecer empujaba todo lo que venía después.
+      if (enfocado) Text(
+        "Edición física · OK",
         color = Color(0xDDFFFFFF),
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
+          .align(Alignment.BottomCenter)
           .clip(RoundedCornerShape(99.dp))
           .background(Color(0xCC181A20))
           .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(99.dp))

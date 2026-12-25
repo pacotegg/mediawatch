@@ -25,6 +25,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
+/** Ancho y alto en dp: la misma área para todos, con topes. */
+internal fun medidaDeLogo(aspecto: Double, solo: Boolean): Pair<Double, Double> {
+  val r = if (aspecto > 0) aspecto else 1.0
+  val (areaDp, tope, alto) = if (solo) Triple(7000.0, 150.0, 56.0) else Triple(3000.0, 130.0, 40.0)
+  var w = sqrt(areaDp * r)
+  var h = w / r
+  if (w > tope) { w = tope; h = w / r }
+  if (h > alto) { h = alto; w = h * r }
+  return w to h
+}
+
 /**
  * Los logos de TODOS los estudios del título, con «Producida por», como en la tele y la web (19/10/2026). Antes, un solo
  * logo (el primero). Uno solo, más grande; varios, uno al lado de otro con la misma área, centrados y a todo el ancho
@@ -52,12 +63,7 @@ internal fun LogosDeEstudios(itemId: Int, modifier: Modifier = Modifier) {
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       for (l in logos) {
-        val r = if (l.aspecto > 0) l.aspecto else 1.0
-        val (areaDp, tope, alto) = if (solo) Triple(7000.0, 150.0, 56.0) else Triple(3000.0, 130.0, 40.0)
-        var w = sqrt(areaDp * r)
-        var h = w / r
-        if (w > tope) { w = tope; h = w / r }
-        if (h > alto) { h = alto; w = h * r }
+        val (w, h) = medidaDeLogo(l.aspecto, solo)
         Imagen(
           url = Api.logoDeEstudio(l.nombre),
           descripcion = l.nombre,

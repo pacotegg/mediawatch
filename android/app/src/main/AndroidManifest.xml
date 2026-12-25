@@ -17,6 +17,8 @@
     permitir instalar aplicaciones desde Media Watch.
   -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Desde Android 12, que al actualizarse a sí misma no vuelva a preguntar (ui/Instalador.kt). -->
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
   <!--
     Que la aplicación valga también en una tele o en un aparato sin pantalla
@@ -112,6 +114,9 @@
         <action android:name="androidx.media3.session.MediaSessionService" />
       </intent-filter>
     </service>
+
+    <!-- Lo que contesta el sistema al instalar una versión nueva. -->
+    <receiver android:name=".ui.ResultadoDeInstalar" android:exported="false" />
 
     <!-- Lo que se hace sin la app abierta: avisos, descargas del siguiente episodio y widget. -->
     <service

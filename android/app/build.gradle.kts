@@ -24,8 +24,8 @@ android {
      * `versionCode` sube siempre en uno: es lo que Android mira para instalar
      * encima. El nombre se ve al pie del menú lateral.
      */
-    versionCode = 113
-    versionName = "5.1"
+    versionCode = 114
+    versionName = "5.2"
     // Las bibliotecas traen sus textos en 90 idiomas: 1 MB de los 7,6 del APK. La app solo se usa en español.
     resourceConfigurations += listOf("es", "en")
   }
@@ -125,6 +125,8 @@ dependencies {
    */
   implementation(files("libs/lib-decoder-ffmpeg-release.aar"))
 
+  // Ya venía con Compose; aquí para poder preguntar si la app está compilada con su perfil.
+  implementation("androidx.profileinstaller:profileinstaller:1.3.1")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   testImplementation("junit:junit:4.13.2")
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

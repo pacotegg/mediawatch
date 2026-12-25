@@ -1,0 +1,28 @@
+# Lo que Android compila al instalar en vez de interpretarlo las primeras veces: la app y con lo que se pinta.
+# Solo actua si el instalador recibe tambien el .dm (ver ui/Instalador.kt) o cuando Android optimiza de noche.
+HSPLcasa/tvwatch/**->**(**)**
+Lcasa/tvwatch/**;
+HSPLandroidx/compose/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/activity/**->**(**)**
+Landroidx/activity/**;
+HSPLandroidx/lifecycle/**->**(**)**
+Landroidx/lifecycle/**;
+HSPLandroidx/navigation/**->**(**)**
+Landroidx/navigation/**;
+HSPLandroidx/collection/**->**(**)**
+Landroidx/collection/**;
+HSPLandroidx/savedstate/**->**(**)**
+Landroidx/savedstate/**;
+HSPLcoil/**->**(**)**
+Lcoil/**;
+HSPLkotlin/**->**(**)**
+Lkotlin/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/serialization/**->**(**)**
+Lkotlinx/serialization/**;
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;
+HSPLokio/**->**(**)**
+Lokio/**;

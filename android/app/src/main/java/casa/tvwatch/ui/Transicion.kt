@@ -37,6 +37,9 @@ class Compartido(val transicion: SharedTransitionScope, val pantalla: AnimatedVi
 @OptIn(ExperimentalSharedTransitionApi::class)
 val LocalLienzo = compositionLocalOf<SharedTransitionScope?> { null }
 
+/** Para que un visor a pantalla completa quite la barra de arriba (volver y Cast), que se pinta encima de la pantalla. */
+val LocalSinBarra = compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+
 val LocalCompartido = compositionLocalOf<Compartido?> { null }
 
 /** De qué cartel salió cada ficha. Por cartel y no por título: el mismo puede estar en dos filas a la vez. */

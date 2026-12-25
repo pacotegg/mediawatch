@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -241,6 +242,11 @@ fun NovedadesDialogo() {
  */
 private const val CLAVE_AVISO_DESCARTADO = "avisoVersionDescartada"
 private const val CLAVE_AVISO_CUANDO = "avisoVersionDescartadaCuando"
+/** Se fue a Ajustes a dar el permiso de instalar: Android puede cerrar la app al darlo, y al volver hay que seguir solo. */
+private const val CLAVE_INSTALAR_AL_VOLVER = "instalarAlVolver"
+
+private fun quedoAMedias(prefs: android.content.SharedPreferences) =
+  System.currentTimeMillis() - prefs.getLong(CLAVE_INSTALAR_AL_VOLVER, 0L) in 0 until 10 * 60_000L
 
 /** «3.30» es más nueva que «3.29» comparando números, no texto («3.100» > «3.99»). */
 internal fun esMasNueva(remota: String, local: String): Boolean {
@@ -317,28 +323,44 @@ private suspend fun bajarApk(contexto: Context, version: String, alAvanzar: (Int
     destino
   }
 
-/**
- * Le pasa el APK al instalador del sistema. Si Android aún no deja instalar
- * desde Media Watch, abre esa pantalla de ajustes y devuelve false: al volver
- * se pulsa otra vez «Instalar» y el APK ya está bajado.
- */
-private fun lanzarInstalador(contexto: Context, apk: java.io.File): Boolean {
-  if (!contexto.packageManager.canRequestPackageInstalls()) {
+/** El perfil de compilación de esa versión (Android 12 o más). Si no está o no llega, se instala igual sin él. */
+private suspend fun bajarPerfil(contexto: Context, version: String): java.io.File? =
+  kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    if (android.os.Build.VERSION.SDK_INT < 31) return@withContext null
+    val url = casa.tvwatch.datos.Servidor.base().trimEnd('/') + "/MediaWatch-$version.dm"
+    try {
+      clienteApk.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+        val datos = if (r.isSuccessful) r.body?.bytes() else null
+        // Es un zip: así no se cuela una página de error que venga con un 200.
+        if (datos == null || datos.size < 4 || datos[0] != 'P'.code.toByte() || datos[1] != 'K'.code.toByte()) return@use null
+        java.io.File(contexto.cacheDir, "apk/perfil.dm").apply { writeBytes(datos) }
+      }
+    } catch (e: java.io.IOException) { null }
+  }
+
+/** Abre la pantalla donde se permite instalar desde Media Watch. */
+private fun pedirPermisoDeInstalar(contexto: Context) {
+  val nueva = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+  try {
     contexto.startActivity(
       android.content.Intent(
         android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
         android.net.Uri.parse("package:" + contexto.packageName),
-      ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+      ).addFlags(nueva),
     )
-    return false
+  } catch (_: Exception) {
+    contexto.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(nueva))
   }
+}
+
+/** La vía de antes, abrir el APK como fichero: solo si la sesión de Instalador.kt no ha podido. */
+private fun abrirApk(contexto: Context, apk: java.io.File) {
   val uri = androidx.core.content.FileProvider.getUriForFile(contexto, contexto.packageName + ".archivos", apk)
   contexto.startActivity(
     android.content.Intent(android.content.Intent.ACTION_VIEW)
       .setDataAndType(uri, "application/vnd.android.package-archive")
       .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
   )
-  return true
 }
 
 /** Lo de antes, como último recurso: instalar.html en el navegador, o la dirección a la vista. */
@@ -365,50 +387,77 @@ fun DialogoActualizacion(
   versionLocal: String,
   alCerrar: () -> Unit,
   alDescartar: (() -> Unit)? = null,
+  /** Seguir sola con una instalación que se quedó esperando el permiso. */
+  seguir: Boolean = false,
+  /** La misma versión otra vez, para que Android la compile: quien la instaló por otra vía no le dio el perfil. */
+  optimizar: Boolean = false,
 ) {
   val contexto = LocalContext.current
+  val prefs = remember { contexto.getSharedPreferences("tvwatch", Context.MODE_PRIVATE) }
+  val enTele = remember { casa.tvwatch.tele.Tele.es(contexto) }
   val remota = versionNueva.version ?: return
   val ambito = androidx.compose.runtime.rememberCoroutineScope()
   var bajada by remember { mutableStateOf<Bajada?>(null) }
   var tarea by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
   /** Se ha mandado a dar el permiso: el texto lo recuerda al volver. */
   var faltabaPermiso by remember { mutableStateOf(false) }
+  /** Entregada al sistema: o la instala y cierra la app, o contesta en `Instalador`. */
+  var instalando by remember { mutableStateOf(false) }
 
   fun cancelar() { tarea?.cancel(); tarea = null; bajada = null }
 
   fun instalar() {
-    val b = bajada
-    if (b is Bajada.EnCurso) return
-    if (b is Bajada.Lista) {
-      try {
-        if (lanzarInstalador(contexto, b.fichero)) alCerrar() else faltabaPermiso = true
-      } catch (e: Exception) {
-        bajada = Bajada.Fallo(e.message ?: "No se pudo abrir el instalador")
-      }
-      return
-    }
+    if (bajada is Bajada.EnCurso || instalando) return
     bajada = Bajada.EnCurso(null)
     tarea = ambito.launch {
       try {
         val apk = bajarApk(contexto, remota) { pct -> bajada = Bajada.EnCurso(pct) }
+        val perfil = bajarPerfil(contexto, remota)
         bajada = Bajada.Lista(apk)
-        if (lanzarInstalador(contexto, apk)) alCerrar() else faltabaPermiso = true
+        if (!contexto.packageManager.canRequestPackageInstalls()) {
+          faltabaPermiso = true
+          prefs.edit().putLong(CLAVE_INSTALAR_AL_VOLVER, System.currentTimeMillis()).commit()
+          pedirPermisoDeInstalar(contexto)
+          return@launch
+        }
+        faltabaPermiso = false
+        prefs.edit().remove(CLAVE_INSTALAR_AL_VOLVER).commit()
+        instalando = true
+        Instalador.entregar(contexto, apk, perfil)
       } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
       } catch (e: Exception) {
-        android.util.Log.w("MediaWatch", "Descarga del APK $remota", e)
+        instalando = false
+        casa.tvwatch.datos.Registro.e("instalar", "no se pudo con la $remota", e)
         bajada = Bajada.Fallo(e.message ?: "No se pudo descargar")
       }
     }
   }
 
+  androidx.compose.runtime.LaunchedEffect(Unit) { if (seguir) instalar() }
+  // Al volver de dar el permiso, sigue sin tener que pulsar otra vez.
+  androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+    if (faltabaPermiso && contexto.packageManager.canRequestPackageInstalls()) instalar()
+    onPauseOrDispose { }
+  }
+  androidx.compose.runtime.LaunchedEffect(Instalador.cancelada) { if (Instalador.cancelada) instalando = false }
+  androidx.compose.runtime.LaunchedEffect(Instalador.fallo) {
+    val motivo = Instalador.fallo ?: return@LaunchedEffect
+    if (!instalando) return@LaunchedEffect
+    instalando = false
+    val b = bajada
+    try {
+      if (b is Bajada.Lista) abrirApk(contexto, b.fichero) else bajada = Bajada.Fallo(motivo)
+    } catch (_: Exception) { bajada = Bajada.Fallo(motivo) }
+  }
+
   AlertDialog(
     // Atrás o tocar fuera durante la descarga la corta, como «Cancelar».
     onDismissRequest = { cancelar(); alCerrar() },
-    title = { Text("Hay una versión nueva: $remota") },
+    title = { Text(if (optimizar) "Optimizar la app" else "Hay una versión nueva: $remota") },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("Tienes la $versionLocal.", Modifier.padding(bottom = 8.dp))
+        if (!optimizar) Text("Tienes la $versionLocal.", Modifier.padding(bottom = 8.dp))
         when (val b = bajada) {
           is Bajada.EnCurso -> {
             Text(if (b.porcentaje != null) "Descargando… ${b.porcentaje} %" else "Descargando…", Modifier.padding(bottom = 6.dp))
@@ -419,24 +468,31 @@ fun DialogoActualizacion(
               androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
           }
-          is Bajada.Lista -> if (faltabaPermiso) {
-            Text("Activa «Permitir de esta fuente» para Media Watch, vuelve y pulsa Instalar otra vez.")
+          is Bajada.Lista -> when {
+            instalando -> Text("Instalando… La app se cerrará al terminar. Vuelve a abrirla.")
+            faltabaPermiso -> Text("Falta tu permiso: activa Media Watch en «Instalar aplicaciones desconocidas» y vuelve. Seguirá sola.")
           }
           is Bajada.Fallo -> Text("No se pudo: ${b.motivo}", color = MaterialTheme.colorScheme.error)
-          null -> versionNueva.novedades.forEach { Text("• $it", Modifier.padding(vertical = 4.dp)) }
+          null -> if (optimizar) {
+            Text("Se vuelve a instalar la $remota preparada para este aparato, y así va más fluida. No se pierde nada: la app se cierra y la abres de nuevo.")
+          } else versionNueva.novedades.forEach { Text("• $it", Modifier.padding(vertical = 4.dp)) }
         }
       }
     },
     confirmButton = {
       val b = bajada
-      TextButton(onClick = {
-        if (b is Bajada.Fallo) { alCerrar(); abrirPaginaDeInstalar(contexto) } else instalar()
+      // En la tele el foco caía en «Más tarde»: un OK sin mirar aplazaba la versión tres días.
+      val foco = remember { androidx.compose.ui.focus.FocusRequester() }
+      androidx.compose.runtime.LaunchedEffect(Unit) { if (enTele) runCatching { foco.requestFocus() } }
+      TextButton(modifier = Modifier.focusRequester(foco), onClick = {
+        if (b is Bajada.Fallo && !enTele) { alCerrar(); abrirPaginaDeInstalar(contexto) } else instalar()
       }) {
         Text(
           when (b) {
             is Bajada.EnCurso -> if (b.porcentaje != null) "Descargando ${b.porcentaje} %" else "Descargando…"
-            is Bajada.Fallo -> "Abrir la página"
-            else -> "Instalar"
+            // En una tele no hay navegador que abrir.
+            is Bajada.Fallo -> if (enTele) "Reintentar" else "Abrir la página"
+            else -> if (instalando) "Instalando…" else if (optimizar) "Optimizar" else "Instalar"
           },
         )
       }
@@ -466,19 +522,29 @@ fun AvisoDeVersionNueva() {
   val local = remember { contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName ?: "" }
   var nueva by remember { mutableStateOf<casa.tvwatch.datos.VersionApp?>(null) }
 
-  androidx.compose.runtime.LaunchedEffect(Unit) {
+  // También al volver a la app, no solo al abrirla: en una tele se queda días abierta en segundo plano y no se enteraba.
+  var vuelta by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+  val ultima = remember { longArrayOf(0L) }
+  androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+    if (System.currentTimeMillis() - ultima[0] > 3 * 3_600_000L) vuelta++
+    onPauseOrDispose { }
+  }
+  androidx.compose.runtime.LaunchedEffect(vuelta) {
+    if (vuelta == 0) return@LaunchedEffect
     val v = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { casa.tvwatch.datos.Api.versionApp() }
     val remota = v?.version ?: return@LaunchedEffect
+    ultima[0] = System.currentTimeMillis()
     // «Más tarde» es tres días, no nunca: el 22/12/2026 una tablet seguía en la 3.79 con la 4.6 publicada.
     val aplazada = prefs.getString(CLAVE_AVISO_DESCARTADO, "") == remota &&
       System.currentTimeMillis() - prefs.getLong(CLAVE_AVISO_CUANDO, 0L) in 0 until 3 * 86_400_000L
-    if (esMasNueva(remota, local) && !aplazada) nueva = v
+    if (esMasNueva(remota, local) && (!aplazada || quedoAMedias(prefs))) nueva = v
   }
 
   val v = nueva ?: return
   DialogoActualizacion(
     versionNueva = v,
     versionLocal = local,
+    seguir = remember { quedoAMedias(prefs) && contexto.packageManager.canRequestPackageInstalls() },
     alCerrar = { nueva = null },
     alDescartar = {
       val remota = v.version ?: return@DialogoActualizacion

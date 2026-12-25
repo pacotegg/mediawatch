@@ -241,25 +241,31 @@ private fun FilaActualizacion(version: String, modifier: Modifier) {
   var buscando by remember { mutableStateOf(true) }
   var remota by remember { mutableStateOf<VersionApp?>(null) }
   var dialogo by remember { mutableStateOf(false) }
+  /** Android la está interpretando porque se instaló sin su perfil (por adb o desde una versión vieja). */
+  var sinCompilar by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) { sinCompilar = withContext(Dispatchers.IO) { Fluidez.sinCompilar() } }
   LaunchedEffect(intento) {
     buscando = true
     remota = withContext(Dispatchers.IO) { Api.versionApp() }
     buscando = false
   }
   val nueva = remota?.version?.takeIf { esMasNueva(it, version) }
+  val optimizar = nueva == null && sinCompilar && remota?.version == version
   FilaAjuste(
-    "Actualizar la app", "Tienes la $version",
+    if (optimizar) "Optimizar la app" else "Actualizar la app",
+    if (optimizar) "Tienes la $version, sin preparar para este aparato: así va más lenta" else "Tienes la $version",
     when {
       buscando -> "Comprobando…"
       nueva != null -> "Instalar la $nueva"
+      optimizar -> "Optimizar"
       remota?.version.isNullOrEmpty() -> "No se pudo comprobar"
       else -> "Al día"
     },
     modifier,
   ) {
-    if (nueva != null) dialogo = true else if (!buscando) intento++
+    if (nueva != null || optimizar) dialogo = true else if (!buscando) intento++
   }
-  remota?.let { v -> if (dialogo) DialogoActualizacion(v, version, alCerrar = { dialogo = false }) }
+  remota?.let { v -> if (dialogo) DialogoActualizacion(v, version, alCerrar = { dialogo = false }, optimizar = optimizar) }
 }
 
 @Composable
