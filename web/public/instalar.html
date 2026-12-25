@@ -127,7 +127,7 @@
        todas las versiones, el móvil o el camino devolvían una copia vieja en
        caché (la 3.28 cuando ya estaba la 3.29). Al publicar un APK: subir las dos. -->
   <div class="plataforma">
-    <div class="cabecera"><span class="icono">📱</span><span class="nombre">Android / Google TV</span></div>
+    <div class="cabecera"><span class="icono">📱</span><span class="nombre">Android / Google TV / Fire TV</span></div>
     <a href="/MediaWatch-5.3.apk" class="btn" download>Descargar Media Watch (v5.3)</a>
     <p class="nota">Si Android avisa de que la app es de una fuente desconocida, permite la instalación desde tu navegador.</p>
     <details>
@@ -140,6 +140,11 @@
         <ol>
           <li>Descarga el .apk en el móvil con el botón de arriba y pásalo a la tele con una app como <strong>«Send Files to TV»</strong> (gratis, en Google Play de la tele y del móvil).</li>
           <li>O, si la tele tiene depuración ADB activada (Ajustes → Sobre → pulsar 7 veces en «compilación», luego Ajustes → Preferencias de desarrollador → Depuración de red): <code>adb connect &lt;IP de la tele&gt;</code> y <code>adb install MediaWatch-5.3.apk</code> desde un ordenador.</li>
+        </ol>
+        <div style="margin-top:12px;"><strong>Amazon Fire TV</strong></div>
+        <ol>
+          <li>En Ajustes → Mi Fire TV → Opciones para desarrolladores → <strong>Instalar aplicaciones desconocidas</strong>, activa <strong>Downloader</strong>. Si no salen esas opciones: Mi Fire TV → Acerca de, y pulsa 7 veces sobre el nombre del aparato.</li>
+          <li>En Downloader, en <strong>Home</strong> (no en Browser: ahí la descarga se corta), escribe la dirección de esta página cambiando <code>/instalar.html</code> por <code>/MediaWatch.apk</code>, y pulsa Go.</li>
         </ol>
       </div>
     </details>

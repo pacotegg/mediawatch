@@ -470,7 +470,12 @@ fun DialogoActualizacion(
           }
           is Bajada.Lista -> when {
             instalando -> Text("Instalando… La app se cerrará al terminar. Vuelve a abrirla.")
-            faltabaPermiso -> Text("Falta tu permiso: activa Media Watch en «Instalar aplicaciones desconocidas» y vuelve. Seguirá sola.")
+            faltabaPermiso -> Text(
+              // En un Fire TV el permiso está dentro de las opciones para desarrolladores.
+              if (android.os.Build.MANUFACTURER.equals("Amazon", ignoreCase = true)) {
+                "Falta tu permiso: en Ajustes → Mi Fire TV → Opciones para desarrolladores → «Instalar aplicaciones desconocidas», activa Media Watch y vuelve. Seguirá sola."
+              } else "Falta tu permiso: activa Media Watch en «Instalar aplicaciones desconocidas» y vuelve. Seguirá sola.",
+            )
           }
           is Bajada.Fallo -> Text("No se pudo: ${b.motivo}", color = MaterialTheme.colorScheme.error)
           null -> if (optimizar) {

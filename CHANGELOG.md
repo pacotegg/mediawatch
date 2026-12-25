@@ -12,6 +12,12 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.4 — 25/12/2026
+
+- Tele: en «¿Quién está viendo?» caben todos los perfiles. Son más pequeños, van en filas de seis y, si hay muchos, la pantalla baja con el mando. Antes, a partir del séptimo no se veían.
+- Tele: un candado señala los perfiles que piden PIN, y el del administrador lleva su marca.
+- Fire TV: al actualizar, la app dice dónde se da el permiso para instalar en los aparatos de Amazon.
+
 ## 5.3 — 25/12/2026
 
 - Google TV: el libreto de la carátula en 3D empieza por el título y el año, sin el nombre antiguo.

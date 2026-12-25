@@ -7,14 +7,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import casa.tvwatch.datos.Ajustes
@@ -52,6 +59,9 @@ import casa.tvwatch.ui.TextoTenue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Seis de 120 dp caben en los 864 dp útiles de una tele. */
+private const val PERFILES_POR_FILA = 6
 
 /**
  * Conectar, elegir perfil y teclear el PIN, con el mando.
@@ -135,40 +145,53 @@ fun ConexionTele(alEntrar: () -> Unit) {
         alEntrar = { entrar(p) },
         alVolver = { elegido = null; pin = ""; estado = "" },
       )
-      perfiles.isNotEmpty() -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text("¿Quién está viendo?", color = Texto, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(36.dp))
-        val primero = remember { FocusRequester() }
-        Row(horizontalArrangement = Arrangement.spacedBy(36.dp)) {
-          perfiles.forEachIndexed { i, perfil ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Box(
-                Modifier
-                  .size(110.dp)
-                  .then(if (i == 0) Modifier.focusRequester(primero) else Modifier)
-                  .enfocable(CircleShape, aro = Color.White) {
-                    pin = ""
-                    estado = ""
-                    if (perfil.tienePin == 0) entrar(perfil) else elegido = perfil
+      // Centrado si cabe y desplazable con el mando si no. Con una sola fila, el séptimo perfil se quedaba sin ancho.
+      perfiles.isNotEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+          Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Text("¿Quién está viendo?", color = Texto, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+          Spacer(Modifier.height(26.dp))
+          val primero = remember { FocusRequester() }
+          Column(verticalArrangement = Arrangement.spacedBy(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            perfiles.chunked(PERFILES_POR_FILA).forEachIndexed { f, fila ->
+              Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                fila.forEachIndexed { c, perfil ->
+                  Column(Modifier.width(120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                      Modifier
+                        .size(84.dp)
+                        .then(if (f == 0 && c == 0) Modifier.focusRequester(primero) else Modifier)
+                        .enfocable(CircleShape, aro = Color.White) {
+                          pin = ""
+                          estado = ""
+                          if (perfil.tienePin == 0) entrar(perfil) else elegido = perfil
+                        }
+                        .clip(CircleShape)
+                        .background(colorDePerfil(perfil.color)),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Text(perfil.name.take(1).uppercase(), color = Color(0xFF15100A), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(perfil.name, color = Texto, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                      if (perfil.tienePin == 1) Icon(Icons.Filled.Lock, "Pide PIN", tint = TextoSuave, modifier = Modifier.size(14.dp))
+                      if (perfil.esAdmin == 1) Text("Admin", color = Realce, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                   }
-                  .clip(CircleShape)
-                  .background(colorDePerfil(perfil.color)),
-                contentAlignment = Alignment.Center,
-              ) {
-                Text(perfil.name.take(1).uppercase(), color = Color(0xFF15100A), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                }
               }
-              Spacer(Modifier.height(12.dp))
-              Text(perfil.name, color = Texto, fontSize = 17.sp)
-              if (perfil.tienePin == 1) Text("PIN", color = TextoTenue, fontSize = 12.sp)
             }
           }
-        }
-        LaunchedEffect(perfiles) { runCatching { primero.requestFocus() } }
-        Spacer(Modifier.height(40.dp))
-        BotonTele("Cambiar de servidor", alPulsar = { perfiles = emptyList() })
-        if (estado.isNotEmpty()) {
-          Spacer(Modifier.height(16.dp))
-          Text(estado, color = Realce, fontSize = 15.sp)
+          LaunchedEffect(perfiles) { runCatching { primero.requestFocus() } }
+          Spacer(Modifier.height(28.dp))
+          BotonTele("Cambiar de servidor", alPulsar = { perfiles = emptyList() })
+          if (estado.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text(estado, color = Realce, fontSize = 15.sp)
+          }
         }
       }
       else -> Column(Modifier.fillMaxSize().padding(horizontal = 120.dp), verticalArrangement = Arrangement.Center) {
