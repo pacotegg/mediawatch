@@ -12,6 +12,13 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.5 — 25/12/2026
+
+- Tele sin HDR: las películas en HDR llegan ya pasadas a color normal, a la resolución de tu pantalla y con más calidad, con menos bandas en las escenas oscuras. Lo que no es HDR va original, también en 4K y AV1.
+- Google TV y Fire TV: mantén pulsado OK en un capítulo para marcarlo como visto o no visto.
+- Al quitar «vista» de una película, empieza de cero: antes seguía ofreciendo «Reanudar» donde se quedó.
+- Google TV y Fire TV: los controles del vídeo se repintan menos, y el informe técnico dice cuánto tarda en salir la imagen y si hay parones.
+
 ## 5.4 — 25/12/2026
 
 - Tele: en «¿Quién está viendo?» caben todos los perfiles. Son más pequeños, van en filas de seis y, si hay muchos, la pantalla baja con el mando. Antes, a partir del séptimo no se veían.
