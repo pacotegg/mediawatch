@@ -1024,13 +1024,10 @@ private fun ModalColeccionistaTele(
                   .border(1.dp, Color(0x44FFFFFF), formaIzq)
                   .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
               ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text("TVWATCH ARCHIVE", color = Color(0xFFE2B755), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                  ficha.year?.let { Text("$it", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
-                }
-                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                   ficha.title,
+                  modifier = Modifier.weight(1f).alignByBaseline(),
                   color = Color.White,
                   fontSize = 19.sp,
                   fontWeight = FontWeight.Bold,
@@ -1038,6 +1035,8 @@ private fun ModalColeccionistaTele(
                   overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                   lineHeight = 22.sp,
                 )
+                ficha.year?.let { Text("$it", Modifier.alignByBaseline(), color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
                 Spacer(Modifier.height(6.dp))
                 @Composable
                 fun fila(clave: String, valor: String, anchoClave: androidx.compose.ui.unit.Dp = 58.dp) {

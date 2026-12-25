@@ -146,6 +146,11 @@ class Principal : AppCompatActivity() {
   }
 
   // Antes de Android 12 no hay entrada automática: salir con el vídeo en marcha la pide a mano.
+  override fun onStop() {
+    super.onStop()
+    if (Tele.es(this)) casa.tvwatch.tele.Fluidez.alSalir()
+  }
+
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && EstadoPip.listo && !Tele.es(this) && !isInPictureInPictureMode) {

@@ -103,6 +103,7 @@ fun NavegacionTele() {
   val nav = rememberNavController()
   val entrada by nav.currentBackStackEntryAsState()
   val ruta = entrada?.destination?.route
+  LaunchedEffect(ruta) { Fluidez.pantalla = ruta?.substringBefore('/')?.substringBefore('?') ?: "" }
   val bibliotecaActual = if (ruta == RutasTele.BIBLIOTECA) entrada?.arguments?.getInt("id") else null
   val conBarra = ruta == RutasTele.PORTADA || ruta == RutasTele.BUSCAR || ruta == RutasTele.FAVORITAS || ruta == RutasTele.WATCHLIST || ruta == RutasTele.AJUSTES || ruta == RutasTele.HISTORIAL || ruta == RutasTele.BIBLIOTECA
 

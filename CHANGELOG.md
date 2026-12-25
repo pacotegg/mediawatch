@@ -12,6 +12,11 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.3 — 25/12/2026
+
+- Google TV: el libreto de la carátula en 3D empieza por el título y el año, sin el nombre antiguo.
+- Google TV: el informe técnico dice cómo de fluida va cada pantalla y se envía al salir de la app, aunque la visita sea corta.
+
 ## 5.2 — 25/12/2026
 
 - Google TV: mucho más fluida al recorrer la portada y las fichas, pensada para un Chromecast.
