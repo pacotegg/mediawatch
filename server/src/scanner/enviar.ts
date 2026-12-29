@@ -21,6 +21,7 @@ import { basename, dirname, join, parse, relative, resolve, sep } from 'node:pat
 import { config } from '../config.ts';
 import { db } from '../db.ts';
 import { hayAlguienViendo } from '../media/ocupado.ts';
+import { marcarCambioBiblioteca } from '../media/version-biblioteca.ts';
 import { escaneoEnCurso } from './scan.ts';
 import { actualizarBase } from './organizar.ts';
 
@@ -186,6 +187,7 @@ export async function enviarTitulo(
     await renombrarConReintentos(it.folder, plan.destino);
     try { actualizarBase({ id: it.id, kind: it.kind, title: '', year: null, folder: it.folder }, remap, plan.destino, origenes, libId); }
     catch (e) { renameSync(plan.destino, it.folder); throw e; }
+    marcarCambioBiblioteca();
     return { copiado: false, destino: plan.destino };
   }
 
@@ -223,6 +225,7 @@ export async function enviarTitulo(
     renameSync(plan.destino, temporal);
     throw limpiar(temporal, e);
   }
+  marcarCambioBiblioteca(); // los clientes tiran la portada guardada y lo recien llegado sale sin esperar
 
   avisar('terminando');
   if (opciones.quitarOriginal) {

@@ -67,7 +67,7 @@ export function tareasBiblioteca(abrirEscaneo: () => void): Tarea[] {
     {
       id: 'escaneo',
       nombre: tr('Actualizar la biblioteca', 'Scan library'),
-      ayuda: tr('Busca títulos nuevos y retira los que ya no están. Tarda medio minuto.', 'Finds new titles and drops the ones that are gone. Takes half a minute.'),
+      ayuda: tr('Busca títulos nuevos y retira los que ya no están. Puedes elegir una sola carpeta.', 'Finds new titles and drops the ones that are gone. You can pick a single folder.'),
       botones: [{ texto: iniciar, lanzar: () => { abrirEscaneo(); return Promise.resolve(''); } }],
     },
     {

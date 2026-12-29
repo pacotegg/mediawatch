@@ -193,3 +193,13 @@ test('mientras se copia no se ve nada en la biblioteca (Plex la vigila)', async 
   assert.ok(existsSync(join(destino, 'Pelicula Once (2020)', 'Pelicula Once (2020) 1080p AC3.mkv')));
   assert.deepEqual(readdirSync(base).filter((n) => n.startsWith('_enviando')), []);
 });
+
+test('al llegar un titulo a la biblioteca, los clientes se enteran (cambia la version de la biblioteca)', async () => {
+  const { versionBiblioteca } = await import('../src/media/version-biblioteca.ts');
+  crear('Pelicula Doce (2020)', 'Pelicula Doce (2020) 1080p AC3', 12);
+  await scanLibrary(libE);
+  const antes = versionBiblioteca();
+  await new Promise((r) => setTimeout(r, 5));
+  await enviarTitulo(id('Pelicula Doce (2020)'), destino, { quitarOriginal: true, forzarCopia: true });
+  assert.notEqual(versionBiblioteca(), antes);
+});

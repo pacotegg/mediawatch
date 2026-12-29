@@ -1,8 +1,8 @@
 /** La pantalla de Ajustes. */
-import { servidor, api, olvidarToken, token, imagen } from './api.ts';
+import { servidor, api, olvidarToken, token, imagen, type EstadoEscaneo } from './api.ts';
 import { ajustes, guardarAjustes, restablecerAjustes, type Ajustes } from './ajustes.ts';
 import { conectarTareas, filasTareas, tareasBiblioteca, tareasServidor } from './ajustes-tareas.ts';
-import { confirmar } from './dialogos.ts';
+import { confirmar, menuLista } from './dialogos.ts';
 import { tr, t } from './i18n.ts';
 import { indexar, enfocar, alEnfocar, alPulsar, TECLA, actual, manejadorActual } from './nav.ts';
 import { aviso, avisoRapido, esc, icono, infoPlataforma, marco } from './comun.ts';
@@ -51,7 +51,7 @@ export function pantallaAjustes(pestanaInicial?: string) {
       '<button class="eleccion interruptor' + (a[campo] ? ' activa' : '') + '" data-nav data-interruptor="' + campo + '" role="switch" aria-checked="' + a[campo] + '">' +
       '<i></i><span>' + textoSiNo(a[campo]) + '</span></button>');
 
-  const biblioteca = soyAdmin ? tareasBiblioteca(panelEscaneo) : [];
+  const biblioteca = soyAdmin ? tareasBiblioteca(elegirEscaneo) : [];
   const delServidor = soyAdmin ? tareasServidor() : [];
 
   const paneles: { id: string; titulo: string; cuerpo: string }[] = [
@@ -262,26 +262,28 @@ function ponerAvisos() {
     .catch(() => { caja.innerHTML = '<p class="dato">' + tr('No se pudo consultar', 'Could not check') + '</p>'; });
 }
 
+/** Qué carpeta actualizar: todas o una sola, como en la app de Android. */
+function elegirEscaneo() {
+  api.carpetasBiblioteca()
+    .then((carpetas) => {
+      const opciones = [{ valor: 0, texto: tr('Toda la biblioteca', 'Whole library') }].concat(carpetas.map((c, i) => ({ valor: i + 1, texto: c.name })));
+      menuLista(tr('¿Qué quieres actualizar?', 'What do you want to scan?'), opciones, 0, (v) => panelEscaneo(v ? carpetas[v - 1] : undefined));
+    })
+    .catch(() => aviso(tr('No se pudo leer la lista de carpetas', 'Could not read the folder list')));
+}
+
 /**
- * Actualizar la biblioteca, enseñando por dónde va.
- *
- * El servidor ya publicaba el progreso en `/api/scan/stream` (un SSE con
- * biblioteca, hechos, total y la carpeta que está leyendo) y la tele no lo
- * usaba: llamaba a `POST /api/scan`, que contesta al instante, y lo único que
- * se veía era un «tarda medio minuto». Ojo: el stream ARRANCA el escaneo, no
- * se limita a mirarlo, así que aquí no se llama a las dos cosas.
- *
- * `EventSource` no puede mandar cabeceras, así que el token va en la URL, igual
- * que en las carátulas y el vídeo.
+ * Actualizar la biblioteca (entera o una carpeta), enseñando por dónde va: se pide y se pregunta cada segundo cómo va,
+ * igual que Android. Si ya había un escaneo en marcha, enseña ese.
  */
-function panelEscaneo() {
+function panelEscaneo(carpeta?: { name: string; path: string }) {
   const teclasAntes = manejadorActual();
   const focoAntes = actual();
 
   const capa = document.createElement('div');
   capa.className = 'capa';
   capa.innerHTML =
-    '<div class="panel"><h3>' + tr('Actualizando la biblioteca', 'Scanning the library') + '</h3>' +
+    '<div class="panel"><h3>' + (carpeta ? tr('Actualizando ', 'Scanning ') + esc(carpeta.name) : tr('Actualizando la biblioteca', 'Scanning the library')) + '</h3>' +
     '<p class="dato" data-donde>' + tr('Empezando…', 'Starting…') + '</p>' +
     '<div class="barra-escaneo"><i data-avance></i></div>' +
     '<p class="dato" data-cuenta></p>' +
@@ -291,55 +293,29 @@ function panelEscaneo() {
   const avance = capa.querySelector<HTMLElement>('[data-avance]')!;
   const cuenta = capa.querySelector<HTMLElement>('[data-cuenta]')!;
 
-  let fuente: EventSource | null = null;
-  const cerrar = () => {
-    if (fuente) fuente.close();
-    if (capa.parentElement) capa.parentElement.removeChild(capa);
-    alPulsar(teclasAntes);
-    enfocar(focoAntes);
-  };
+  let abierto = true;
   alPulsar((tecla) => {
-    if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.ENTRAR) { cerrar(); return true; }
+    if (tecla === TECLA.ATRAS || tecla === TECLA.ESCAPE || tecla === TECLA.ENTRAR) {
+      abierto = false;
+      if (capa.parentElement) capa.parentElement.removeChild(capa);
+      alPulsar(teclasAntes);
+      enfocar(focoAntes);
+    }
     return true;
   });
 
-  // Una tele sin EventSource se queda como estaba: pide el escaneo y avisa.
-  if (typeof EventSource === 'undefined') {
-    cerrar();
-    api.escanear()
-      .then((r) => aviso(r.started ? tr('Actualizando la biblioteca… tarda medio minuto', 'Scanning the library… it takes half a minute') : r.reason || tr('Ya está en marcha', 'Already running')))
-      .catch(() => aviso(tr('No se pudo pedir la actualización', 'Could not start the scan')));
-    return;
-  }
-
-  const t = token();
-  fuente = new EventSource(servidor() + '/api/scan/stream' + (t ? '?token=' + encodeURIComponent(t) : ''));
-  fuente.addEventListener('progress', (e) => {
-    const p = JSON.parse((e as MessageEvent).data) as { library: string; done: number; total: number; current: string };
-    donde.textContent = p.library + (p.current ? ' · ' + p.current : '');
-    avance.style.width = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) + '%' : '0%';
-    cuenta.textContent = p.done + tr(' de ', ' of ') + p.total;
-  });
-  fuente.addEventListener('done', (e) => {
-    const d = JSON.parse((e as MessageEvent).data) as {
-      results: { name: string; count: number }[];
-      // Desde el 29/10/2026: lo que entró y salió. Un servidor anterior no lo manda.
-      cambios?: { titulosAnadidos: number; titulosRetirados: number; ficherosAnadidos: number; ficherosRetirados: number; nuevos: string[]; retirados: string[] };
-    };
-    if (fuente) fuente.close();
-    fuente = null;
-    /*
-     * La portada guardada es de antes del escaneo. Sin esto, el panel decía «Nuevos: Tal» y al volver salía la misma
-     * lista de antes hasta que caducaba la caché (5 min) o se cerraba la aplicación: `pantallaPortada(true)` la
-     * reutiliza mientras esté vigente. Tirarla aquí no cuesta nada —al volver se pide una vez— y es justo cuando se
-     * sabe que ya no vale.
-     */
+  const terminado = (u: EstadoEscaneo['ultimo']) => {
+    // La portada guardada es de antes del escaneo: sin tirarla, al volver saldría la misma lista hasta 5 minutos.
     ponerPortadaGuardada(null);
+    if (!u || !u.ok) {
+      donde.textContent = tr('La actualización ha fallado', 'The scan failed') + (u && u.error ? ': ' + u.error : '');
+      return;
+    }
     donde.textContent = tr('Listo', 'Done');
     avance.style.width = '100%';
-    const c = d.cambios;
+    const c = u.cambios;
     if (!c) {
-      cuenta.textContent = (d.results || []).map((r) => r.name + ': ' + r.count).join(' · ');
+      cuenta.textContent = u.resultados.map((r) => r.name + ': ' + r.count).join(' · ');
       return;
     }
     const lineas = [
@@ -350,23 +326,29 @@ function panelEscaneo() {
     if (c.retirados.length) lineas.push(tr('Retirados: ', 'Removed: ') + mas(c.retirados, c.titulosRetirados));
     if (!c.titulosAnadidos && !c.titulosRetirados && !c.ficherosAnadidos && !c.ficherosRetirados) lineas[0] = tr('Sin cambios', 'No changes');
     cuenta.innerHTML = lineas.map((l) => esc(l)).join('<br>');
-  });
-  fuente.addEventListener('error', (e) => {
-    // Dos cosas llegan por aquí: el aviso del servidor («ya hay un escaneo en
-    // curso»), que trae datos, y un corte de conexión, que no.
-    let mensaje = tr('Se ha cortado la conexión con el servidor', 'The connection to the server was lost');
-    const datos = (e as MessageEvent).data;
-    if (datos) {
-      try {
-        mensaje = (JSON.parse(datos) as { message?: string }).message || mensaje;
-      } catch (err) {
-        /* el corte no trae cuerpo */
-      }
-    }
-    if (fuente) fuente.close();
-    fuente = null;
-    donde.textContent = mensaje;
-  });
+  };
+
+  const mirar = () => {
+    api.estadoEscaneo()
+      .then((e) => {
+        if (!e.scanning) { terminado(e.ultimo); return; }
+        const p = e.progreso;
+        if (p) {
+          donde.textContent = p.library + (p.current ? ' · ' + p.current : '');
+          avance.style.width = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) + '%' : '0%';
+          cuenta.textContent = p.done + tr(' de ', ' of ') + p.total;
+        }
+        // Con el panel cerrado se sigue mirando, más despacio, para tirar la portada guardada al acabar.
+        window.setTimeout(mirar, abierto ? 1000 : 5000);
+      })
+      .catch(() => { donde.textContent = tr('Se ha cortado la conexión con el servidor', 'The connection to the server was lost'); });
+  };
+  api.escanear(carpeta && carpeta.path)
+    .then((r) => {
+      if (!r.started) capa.querySelector('h3')!.textContent = r.reason || tr('Ya hay una actualización en marcha', 'A scan is already running');
+      mirar();
+    })
+    .catch(() => { donde.textContent = tr('No se pudo pedir la actualización', 'Could not start the scan'); });
 }
 
 /**

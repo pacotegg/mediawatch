@@ -77,6 +77,17 @@ let cambioEn = 0;
 /** Cuándo se mandó el último cambio al servidor. */
 export const ultimoCambio = () => cambioEn;
 
+export type EstadoEscaneo = {
+  scanning: boolean;
+  progreso: { library: string; done: number; total: number; current: string } | null;
+  ultimo: {
+    ok: boolean;
+    error: string | null;
+    resultados: { name: string; count: number }[];
+    cambios: { titulosAnadidos: number; titulosRetirados: number; ficherosAnadidos: number; ficherosRetirados: number; nuevos: string[]; retirados: string[] } | null;
+  } | null;
+};
+
 async function pedir<T>(ruta: string, opciones?: RequestInit, tope = 12000, avisarLenta = true): Promise<T> {
   const cabeceras: Record<string, string> = {};
   if (opciones && opciones.body) cabeceras['Content-Type'] = 'application/json';
@@ -415,7 +426,12 @@ export const api = {
   watchlist: () => pedir<Titulo[]>('/api/watchlist'),
   borrar: (itemId: number, confirmar: string) =>
     pedir<{ borrado: true; titulo: string; ficheros: number }>('/api/items/' + itemId, { method: 'DELETE', body: JSON.stringify({ confirmar }) }),
-  escanear: () => pedir<{ started: boolean; reason?: string }>('/api/scan', { method: 'POST' }),
+  /** `ruta`: una sola carpeta de la biblioteca; sin ella, todas. */
+  escanear: (ruta?: string) =>
+    pedir<{ started: boolean; reason?: string }>('/api/scan', ruta ? { method: 'POST', body: JSON.stringify({ ruta }) } : { method: 'POST' }),
+  estadoEscaneo: () => pedir<EstadoEscaneo>('/api/scan/estado', undefined, 12000, false),
+  /** Las carpetas con su ruta: el servidor solo las da a un administrador. */
+  carpetasBiblioteca: () => pedir<{ libraries?: { name: string; path: string }[] }>('/api/server-settings').then((r) => r.libraries || []),
   identificarExtras: () =>
     pedir<{ totalGenericos: number; identificados: number; itemsProcesados: number }>('/api/mantenimiento/extras/identificar', {
       method: 'POST',
