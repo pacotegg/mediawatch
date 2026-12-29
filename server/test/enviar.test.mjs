@@ -143,3 +143,35 @@ test('con comprobacion COMPLETA se relee el destino y una copia distinta se dete
   }), /no coincide/);
   assert.ok(existsSync(join(entrada, 'Pelicula Seis (2020)', 'Pelicula Seis (2020) 1080p AC3.mkv')), 'el original sigue');
 });
+
+test('con alguien viendo algo se envia igual, pero mas despacio; y los demas del lote tambien', async () => {
+  const { enviarLote, envio } = await import('../src/scanner/enviar.ts');
+  const { marcarActividad } = await import('../src/media/ocupado.ts');
+  for (const n of ['Ocho', 'Nueve']) crear(`Pelicula ${n} (2020)`, `Pelicula ${n} (2020) 1080p AC3`, n.length);
+  await scanLibrary(libE);
+  const ocho = id('Pelicula Ocho (2020)'), nueve = id('Pelicula Nueve (2020)');
+  marcarActividad();
+
+  const vistos = [];
+  const t0 = Date.now();
+  await enviarTitulo(ocho, destino, { quitarOriginal: true, forzarCopia: true, ritmo: 6 * 1024 * 1024 }, (p) => vistos.push(p));
+  assert.ok(Date.now() - t0 >= 900, `6 MB a 6 MB/s tardan alrededor de 1 s (${Date.now() - t0} ms)`);
+  assert.ok(vistos.some((p) => p.despacio), 'avisa de que va a ritmo reducido');
+  assert.ok(vistos.some((p) => p.fase === 'copiando' && p.bytesHechos > 0 && p.bytesHechos < 6 * 1024 * 1024), 'la barra avanza dentro de un fichero');
+  assert.ok(existsSync(join(destino, 'Pelicula Ocho (2020)', 'Pelicula Ocho (2020) 1080p AC3.mkv')));
+
+  await enviarLote([99999999, nueve], destino);
+  assert.deepEqual(envio.resultados.map((r) => r.ok), [false, true], 'uno que no existe no corta el lote');
+});
+
+test('no se mueve el titulo que se esta viendo en ese momento', async () => {
+  crear('Pelicula Diez (2020)', 'Pelicula Diez (2020) 1080p AC3', 10);
+  await scanLibrary(libE);
+  const i = id('Pelicula Diez (2020)');
+  const f = db.prepare('SELECT id FROM media_files WHERE item_id = ?').get(i).id;
+  db.prepare("INSERT INTO users (id, name, created_at) VALUES (77, 'prueba', 'x')").run();
+  const ahora = new Date().toISOString();
+  db.prepare('INSERT INTO playbacks (user_id, item_id, file_id, started_at, updated_at) VALUES (77,?,?,?,?)').run(i, f, ahora, ahora);
+  await assert.rejects(() => enviarTitulo(i, destino, { quitarOriginal: true, forzarCopia: true }), /viendo este título/i);
+  assert.ok(existsSync(join(entrada, 'Pelicula Diez (2020)')), 'sigue en la entrada');
+});

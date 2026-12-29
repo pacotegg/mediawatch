@@ -1057,7 +1057,7 @@ export type FilaNueva = {
 export type ResultadoNuevo = { itemId: number; titulo: string; ok: boolean; error?: string; movidos?: number; detalle?: string };
 export type ScraperNuevos = { pendientes: number; busqueda: EstadoTrabajo<FilaNueva>; aplicacion: EstadoTrabajo<ResultadoNuevo>; renombrado: EstadoTrabajo<ResultadoNuevo> };
 export type EstadoEnvio = {
-  corriendo: boolean; hechos: number; total: number; actual: string; fase: string; bytesHechos: number; bytesTotal: number; archivo: string;
+  corriendo: boolean; hechos: number; total: number; actual: string; fase: string; bytesHechos: number; bytesTotal: number; archivo: string; despacio?: boolean;
   resultados: { itemId: number; titulo: string; ok: boolean; error?: string; destino?: string; copiado?: boolean }[]; terminado: string | null;
 };
 export type ScraperFila = { id: number; title: string; year: number | null; kind: 'movie' | 'show'; biblioteca: string; tmdb_id: string | null; imdb_id: string | null; origen: string | null; arte_actualizado: string | null; poster: number; fanart: number; logo: number; sinopsis: number; edad: number };

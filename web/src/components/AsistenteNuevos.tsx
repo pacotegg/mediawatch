@@ -970,7 +970,7 @@ export default function AsistenteNuevos() {
                   {fasePipeline === 'aplicando' && `Guardando metadatos y arte en el servidor… ${cuenta(estadoNuevos?.aplicacion)}`}
                   {fasePipeline === 'renombrando' && `Escribiendo NFO y organizando carpetas… ${cuenta(estadoNuevos?.renombrado)}`}
                   {fasePipeline === 'enviando' &&
-                    `Transfiriendo a la biblioteca: ${estadoEnvio?.actual ?? ''} (${estadoEnvio?.hechos ?? 0}/${estadoEnvio?.total ?? elegidosParaProcesar.length})`}
+                    `Transfiriendo a la biblioteca: ${estadoEnvio?.actual ?? ''} (${estadoEnvio?.hechos ?? 0}/${estadoEnvio?.total ?? elegidosParaProcesar.length})${estadoEnvio?.despacio ? " · más despacio: alguien está viendo algo" : ""}`}
                 </span>
                 {estadoEnvio && estadoEnvio.bytesTotal > 0 && (
                   <span className="font-mono text-mist-400 text-[12px]">

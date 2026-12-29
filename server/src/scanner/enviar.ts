@@ -13,7 +13,7 @@
  * Si algo falla antes del paso 3 se limpia la copia parcial (es nuestra) y el original queda donde estaba. En el mismo disco basta con renombrar.
  * Solo se envia a una de las bibliotecas configuradas y del mismo tipo; nunca pisa una carpeta que ya exista.
  */
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, statfsSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
@@ -24,12 +24,14 @@ import { escaneoEnCurso } from './scan.ts';
 import { actualizarBase } from './organizar.ts';
 
 export type FaseEnvio = 'preparando' | 'copiando' | 'verificando' | 'actualizando' | 'terminando';
-export type ProgresoEnvio = { fase: FaseEnvio; bytesHechos: number; bytesTotal: number; archivo: string };
+export type ProgresoEnvio = { fase: FaseEnvio; bytesHechos: number; bytesTotal: number; archivo: string; despacio?: boolean };
 export type PlanEnvio = { itemId: number; origen: string; destino: string; bytes: number; libre: number | null; mismoDisco: boolean };
 export class EnvioError extends Error {}
 
 const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|mpg|mpeg|ts|webm)$/i;
 const MARGEN_LIBRE = 1024 ** 3; // se deja 1 GB libre en el destino
+/** Bytes por segundo mientras alguien ve algo: el disco de la biblioteca es mecánico y una película 4K necesita como mucho unos 15 MB/s. */
+const RITMO_VIENDO = 60 * 1024 * 1024;
 const mismoSitio = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 type ItemEnvio = { id: number; kind: 'movie' | 'show'; folder: string; library_id: number; raiz: string };
@@ -102,18 +104,39 @@ export async function renombrarConReintentos(
   }
 }
 
-async function copiarConHash(origen: string, destino: string, alBytes: (n: number) => void): Promise<string> {
+type AlBytes = (n: number, despacio: boolean) => void;
+
+/** Lee un fichero a trozos: a toda velocidad, o frenando a `ritmo` bytes/s mientras alguien está viendo algo (se mira cada segundo). */
+async function* leer(ruta: string, ritmo: number, alBytes: AlBytes): AsyncGenerator<Buffer> {
+  let despacio = hayAlguienViendo();
+  let mirado = Date.now();
+  let antes = Date.now();
+  for await (const c of createReadStream(ruta, { highWaterMark: 1024 * 1024 }) as AsyncIterable<Buffer>) {
+    yield c;
+    if (Date.now() - mirado > 1000) { despacio = hayAlguienViendo(); mirado = Date.now(); }
+    alBytes(c.length, despacio);
+    const sobra = despacio ? (c.length / ritmo) * 1000 - (Date.now() - antes) : 0;
+    if (sobra > 0) await new Promise((r) => setTimeout(r, sobra));
+    antes = Date.now();
+  }
+}
+
+async function copiar(origen: string, destino: string, ritmo: number, alBytes: AlBytes, h?: Hash): Promise<void> {
+  await pipeline(async function* () {
+    for await (const c of leer(origen, ritmo, alBytes)) { h?.update(c); yield c; }
+  }, createWriteStream(destino));
+}
+
+async function hashDe(ruta: string, ritmo: number, alBytes: AlBytes): Promise<string> {
   const h = createHash('sha256');
-  const rs = createReadStream(origen, { highWaterMark: 4 * 1024 * 1024 });
-  rs.on('data', (c) => { h.update(c); alBytes(c.length); });
-  await pipeline(rs, createWriteStream(destino));
+  for await (const c of leer(ruta, ritmo, alBytes)) h.update(c);
   return h.digest('hex');
 }
 
-async function hashDe(ruta: string, alBytes: (n: number) => void): Promise<string> {
-  const h = createHash('sha256');
-  for await (const c of createReadStream(ruta, { highWaterMark: 4 * 1024 * 1024 })) { h.update(c as Buffer); alBytes((c as Buffer).length); }
-  return h.digest('hex');
+/** Moverlo dejaría a quien lo está viendo sin el fichero. */
+function seEstaViendo(itemId: number): boolean {
+  const hace5 = new Date(Date.now() - 5 * 60_000).toISOString();
+  return db.prepare('SELECT 1 FROM playbacks WHERE item_id = ? AND updated_at > ? LIMIT 1').get(itemId, hace5) !== undefined;
 }
 
 function idBiblioteca(destinoRaiz: string): number {
@@ -122,17 +145,18 @@ function idBiblioteca(destinoRaiz: string): number {
 }
 
 export async function enviarTitulo(
-  itemId: number, destinoRaiz: string, opciones: { quitarOriginal: boolean; forzarCopia?: boolean; verificacion?: 'rapida' | 'completa' },
+  itemId: number, destinoRaiz: string, opciones: { quitarOriginal: boolean; forzarCopia?: boolean; verificacion?: 'rapida' | 'completa'; ritmo?: number },
   alProgresar: (p: ProgresoEnvio) => void = () => {},
 ): Promise<{ copiado: boolean; destino: string }> {
-  if (hayAlguienViendo()) throw new EnvioError('Alguien está viendo algo: espera a que termine para mover ficheros de la biblioteca');
+  if (seEstaViendo(itemId)) throw new EnvioError('Alguien está viendo este título: espera a que termine para moverlo');
   if (escaneoEnCurso()) throw new EnvioError('Hay un escaneo de la biblioteca en curso: espera a que termine');
   const it = itemDe(itemId);
   const plan = planEnvio(itemId, destinoRaiz);
   const libId = idBiblioteca(destinoRaiz);
   const remap = (r: string | null) => (r != null && (r === it.folder || r.startsWith(it.folder + sep)) ? plan.destino + r.slice(it.folder.length) : r);
   const origenes = ficheros(it.folder).map((f) => join(it.folder, f.rel));
-  const progreso = { fase: 'preparando' as FaseEnvio, bytesHechos: 0, bytesTotal: plan.bytes, archivo: '' };
+  const progreso = { fase: 'preparando' as FaseEnvio, bytesHechos: 0, bytesTotal: plan.bytes, archivo: '', despacio: false };
+  const ritmo = opciones.ritmo ?? RITMO_VIENDO;
   const avisar = (fase: FaseEnvio, archivo = '') => { progreso.fase = fase; progreso.archivo = archivo; alProgresar({ ...progreso }); };
 
   if (plan.mismoDisco && !opciones.forzarCopia) {
@@ -148,17 +172,15 @@ export async function enviarTitulo(
   const lista = ficheros(it.folder);
   const completa = opciones.verificacion === 'completa';
   const hashes = new Map<string, string>();
+  const contar = (fase: FaseEnvio, archivo: string): AlBytes => (n, despacio) => { progreso.bytesHechos += n; progreso.despacio = despacio; avisar(fase, archivo); };
   try {
     avisar('copiando');
     mkdirSync(temporal);
     for (const f of lista) {
       mkdirSync(dirname(join(temporal, f.rel)), { recursive: true });
-      if (completa) hashes.set(f.rel, await copiarConHash(join(it.folder, f.rel), join(temporal, f.rel), (n) => { progreso.bytesHechos += n; }));
-      else {
-        const rs = createReadStream(join(it.folder, f.rel), { highWaterMark: 4 * 1024 * 1024 });
-        rs.on('data', (c) => { progreso.bytesHechos += c.length; });
-        await pipeline(rs, createWriteStream(join(temporal, f.rel)));
-      }
+      const h = completa ? createHash('sha256') : undefined;
+      await copiar(join(it.folder, f.rel), join(temporal, f.rel), ritmo, contar('copiando', f.rel), h);
+      if (h) hashes.set(f.rel, h.digest('hex'));
       avisar('copiando', f.rel);
     }
     progreso.bytesHechos = 0;
@@ -166,7 +188,7 @@ export async function enviarTitulo(
     for (const f of lista) {
       const copia = join(temporal, f.rel);
       if (statSync(copia).size !== f.size) throw new EnvioError(`La copia de ${f.rel} no tiene el mismo tamaño que el original`);
-      if (completa && (await hashDe(copia, (n) => { progreso.bytesHechos += n; })) !== hashes.get(f.rel)) throw new EnvioError(`La copia de ${f.rel} no coincide con el original (SHA-256)`);
+      if (completa && (await hashDe(copia, ritmo, contar('verificando', f.rel))) !== hashes.get(f.rel)) throw new EnvioError(`La copia de ${f.rel} no coincide con el original (SHA-256)`);
       avisar('verificando', f.rel);
     }
     avisar('actualizando');
@@ -199,7 +221,7 @@ export async function enviarTitulo(
 
 export type ResultadoEnvio = { itemId: number; titulo: string; ok: boolean; error?: string; destino?: string; copiado?: boolean };
 export const envio = {
-  corriendo: false, hechos: 0, total: 0, actual: '', fase: 'preparando' as FaseEnvio, bytesHechos: 0, bytesTotal: 0, archivo: '',
+  corriendo: false, hechos: 0, total: 0, actual: '', fase: 'preparando' as FaseEnvio, bytesHechos: 0, bytesTotal: 0, archivo: '', despacio: false,
   resultados: [] as ResultadoEnvio[], terminado: null as string | null,
 };
 
@@ -208,14 +230,17 @@ export async function enviarLote(ids: number[], destinoRaiz?: string, opciones: 
   Object.assign(envio, { corriendo: true, hechos: 0, total: ids.length, actual: '', resultados: [] as ResultadoEnvio[], terminado: null });
   try {
     for (const id of ids) {
-      const it = itemDe(id);
       const titulo = (db.prepare('SELECT title FROM items WHERE id = ?').get(id) as { title: string } | undefined)?.title ?? String(id);
       envio.actual = titulo;
       try {
-        const destinoItem = resolverDestino(it, destinoRaiz);
-        const r = await enviarTitulo(id, destinoItem, opciones, (p) => Object.assign(envio, { fase: p.fase, bytesHechos: p.bytesHechos, bytesTotal: p.bytesTotal, archivo: p.archivo }));
+        // Al llegar cada título a la biblioteca, el vigilante la escanea: el siguiente espera a que acabe en vez de fallar.
+        for (let i = 0; i < 180 && escaneoEnCurso(); i++) await new Promise((r) => setTimeout(r, 1000));
+        const destinoItem = resolverDestino(itemDe(id), destinoRaiz);
+        const r = await enviarTitulo(id, destinoItem, opciones, (p) => Object.assign(envio, { fase: p.fase, bytesHechos: p.bytesHechos, bytesTotal: p.bytesTotal, archivo: p.archivo, despacio: p.despacio === true }));
+        console.log(`${new Date().toISOString()} [enviar] «${titulo}» → ${r.destino}`);
         envio.resultados.push({ itemId: id, titulo, ok: true, destino: r.destino, copiado: r.copiado });
       } catch (e) {
+        console.log(`${new Date().toISOString()} [enviar] «${titulo}» NO se ha enviado: ${(e as Error).message}`);
         envio.resultados.push({ itemId: id, titulo, ok: false, error: (e as Error).message });
       }
       envio.hechos++;
