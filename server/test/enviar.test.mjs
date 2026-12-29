@@ -93,7 +93,7 @@ test('enviar copia con comprobacion, el titulo conserva su id y pasa a la otra b
   const dia = readdirSync(join(entrada, '_enviados'))[0];
   assert.ok(existsSync(join(entrada, '_enviados', dia, 'Pelicula Uno (2020)', 'Pelicula Uno (2020) 1080p AC3.mkv')), 'el original esta apartado, no borrado');
   assert.ok(fases.includes('copiando') && fases.includes('verificando'));
-  assert.deepEqual(readdirSync(destino).filter((n) => n.startsWith('_enviando')), [], 'sin carpetas temporales');
+  assert.deepEqual([...readdirSync(destino), ...readdirSync(base)].filter((n) => n.startsWith('_enviando')), [], 'sin carpetas temporales');
   await scanLibrary(libD);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM items WHERE title LIKE 'Pelicula Uno%'").get().n, 1, 'el escaneo no lo duplica');
 });
@@ -112,7 +112,7 @@ test('si algo falla a medias, el destino parcial se limpia y el original queda c
   await assert.rejects(() => enviarTitulo(i, destino, { quitarOriginal: true, forzarCopia: true }, (p) => { if (p.fase === 'verificando') throw new Error('fallo simulado'); }), /fallo simulado/);
   assert.ok(existsSync(join(entrada, 'Pelicula Tres (2020)', 'Pelicula Tres (2020) 1080p AC3.mkv')), 'el original sigue');
   assert.ok(!existsSync(join(destino, 'Pelicula Tres (2020)')));
-  assert.deepEqual(readdirSync(destino).filter((n) => n.startsWith('_enviando')), []);
+  assert.deepEqual([...readdirSync(destino), ...readdirSync(base)].filter((n) => n.startsWith('_enviando')), []);
   assert.deepEqual({ ...db.prepare('SELECT folder, library_id FROM items WHERE id = ?').get(i) }, { ...antes });
 });
 
@@ -139,7 +139,7 @@ test('con comprobacion COMPLETA se relee el destino y una copia distinta se dete
   await scanLibrary(libE);
   const j = id('Pelicula Seis (2020)');
   await assert.rejects(() => enviarTitulo(j, destino, { quitarOriginal: true, forzarCopia: true, verificacion: 'completa' }, (p) => {
-    if (p.fase === 'verificando' && p.bytesHechos === 0) { const f = join(destino, '_enviando-Pelicula Seis (2020)', 'Pelicula Seis (2020) 1080p AC3.mkv'); const b = readFileSync(f); b[1000] ^= 0xff; writeFileSync(f, b); }
+    if (p.fase === 'verificando' && p.bytesHechos === 0) { const f = join(base, '_enviando-Pelicula Seis (2020)', 'Pelicula Seis (2020) 1080p AC3.mkv'); const b = readFileSync(f); b[1000] ^= 0xff; writeFileSync(f, b); }
   }), /no coincide/);
   assert.ok(existsSync(join(entrada, 'Pelicula Seis (2020)', 'Pelicula Seis (2020) 1080p AC3.mkv')), 'el original sigue');
 });
@@ -174,4 +174,22 @@ test('no se mueve el titulo que se esta viendo en ese momento', async () => {
   db.prepare('INSERT INTO playbacks (user_id, item_id, file_id, started_at, updated_at) VALUES (77,?,?,?,?)').run(i, f, ahora, ahora);
   await assert.rejects(() => enviarTitulo(i, destino, { quitarOriginal: true, forzarCopia: true }), /viendo este título/i);
   assert.ok(existsSync(join(entrada, 'Pelicula Diez (2020)')), 'sigue en la entrada');
+});
+
+test('mientras se copia no se ve nada en la biblioteca (Plex la vigila)', async () => {
+  crear('Pelicula Once (2020)', 'Pelicula Once (2020) 1080p AC3', 11);
+  await scanLibrary(libE);
+  const i = id('Pelicula Once (2020)');
+  const vistos = new Set();
+  let fuera = false;
+  const mirar = (p) => {
+    if (p.fase !== 'copiando') return;
+    for (const n of readdirSync(destino)) if (/Once/.test(n)) vistos.add(n);
+    if (existsSync(join(base, '_enviando-Pelicula Once (2020)'))) fuera = true;
+  };
+  await enviarTitulo(i, destino, { quitarOriginal: true, forzarCopia: true }, mirar);
+  assert.deepEqual([...vistos], [], 'nada a medias dentro de la biblioteca');
+  assert.ok(fuera, 'la copia temporal va al lado de la biblioteca');
+  assert.ok(existsSync(join(destino, 'Pelicula Once (2020)', 'Pelicula Once (2020) 1080p AC3.mkv')));
+  assert.deepEqual(readdirSync(base).filter((n) => n.startsWith('_enviando')), []);
 });

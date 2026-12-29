@@ -2,7 +2,8 @@
  * «Enviar a la biblioteca»: llevar un titulo preparado en una carpeta de entrada (C:\Videos) a la biblioteca que se elija (E:\Peliculas).
  *
  * Entre discos no hay `rename`: es COPIA, y se comprueba antes de dar nada por hecho:
- *   1. se copia a `<biblioteca>/_enviando-<carpeta>` (el escaner no entra en carpetas que empiezan por `_`);
+ *   1. se copia a `_enviando-<carpeta>` al lado de la biblioteca (E:\), no dentro: Plex vigila E:\Peliculas, abria el video a medias para analizarlo
+ *      y Windows no dejaba darle su nombre (30/12/2026: Fatherland). Si al lado no se puede (otro disco, sin permiso), dentro;
  *   2. comprobacion. Por defecto RAPIDA: cada fichero copiado pesa exactamente lo mismo que el original (lo que hace Windows al mover; un error de
  *      escritura lo da el propio sistema). Con `verificacion: 'completa'` ademas se calcula el SHA-256 del origen mientras se lee y se vuelve a leer
  *      TODA la copia para compararlo (lenta: un video grande tarda minutos);
@@ -133,6 +134,27 @@ async function hashDe(ruta: string, ritmo: number, alBytes: AlBytes): Promise<st
   return h.digest('hex');
 }
 
+/** Carpeta de la copia temporal: al lado de la biblioteca si es el mismo disco y se puede escribir; si no, dentro. */
+function crearTemporal(destino: string): string {
+  const biblioteca = dirname(destino);
+  const nombre = `_enviando-${basename(destino)}`;
+  const candidatas = [biblioteca];
+  try { if (statSync(dirname(biblioteca)).dev === statSync(biblioteca).dev) candidatas.unshift(dirname(biblioteca)); } catch { /* sin acceso: dentro */ }
+  for (const c of candidatas) if (existsSync(join(c, nombre))) throw new EnvioError(`Quedó una copia a medias en ${join(c, nombre)}: revísala antes de reintentar`);
+  for (const c of candidatas) {
+    try { mkdirSync(join(c, nombre)); return join(c, nombre); } catch (e) { if (c === biblioteca) throw e; }
+  }
+  throw new EnvioError('No se puede escribir en la biblioteca');
+}
+
+/** Quita la copia parcial (es nuestra). Si algo la tiene abierta no tapa el error de verdad: añade dónde se ha quedado. */
+function limpiar(temporal: string, e: unknown): Error {
+  const err = e as NodeJS.ErrnoException;
+  let texto = ['EPERM', 'EBUSY', 'EACCES'].includes(err.code ?? '') ? 'Otro programa (Plex, el antivirus…) tiene abierto el vídeo y no deja colocarlo' : err.message;
+  try { rmSync(temporal, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { texto += `. Ha quedado una copia a medias en ${temporal}`; }
+  return new EnvioError(texto);
+}
+
 /** Moverlo dejaría a quien lo está viendo sin el fichero. */
 function seEstaViendo(itemId: number): boolean {
   const hace5 = new Date(Date.now() - 5 * 60_000).toISOString();
@@ -167,15 +189,13 @@ export async function enviarTitulo(
     return { copiado: false, destino: plan.destino };
   }
 
-  const temporal = join(dirname(plan.destino), `_enviando-${basename(plan.destino)}`);
-  if (existsSync(temporal)) throw new EnvioError(`Quedó una copia a medias en ${temporal}: revísala antes de reintentar`);
+  const temporal = crearTemporal(plan.destino);
   const lista = ficheros(it.folder);
   const completa = opciones.verificacion === 'completa';
   const hashes = new Map<string, string>();
   const contar = (fase: FaseEnvio, archivo: string): AlBytes => (n, despacio) => { progreso.bytesHechos += n; progreso.despacio = despacio; avisar(fase, archivo); };
   try {
     avisar('copiando');
-    mkdirSync(temporal);
     for (const f of lista) {
       mkdirSync(dirname(join(temporal, f.rel)), { recursive: true });
       const h = completa ? createHash('sha256') : undefined;
@@ -194,16 +214,14 @@ export async function enviarTitulo(
     avisar('actualizando');
     await renombrarConReintentos(temporal, plan.destino);
   } catch (e) {
-    rmSync(temporal, { recursive: true, force: true }); // es la copia parcial que acabamos de crear nosotros
-    throw e;
+    throw limpiar(temporal, e);
   }
 
   try {
     actualizarBase({ id: it.id, kind: it.kind, title: '', year: null, folder: it.folder }, remap, plan.destino, origenes, libId);
   } catch (e) {
     renameSync(plan.destino, temporal);
-    rmSync(temporal, { recursive: true, force: true });
-    throw e;
+    throw limpiar(temporal, e);
   }
 
   avisar('terminando');
