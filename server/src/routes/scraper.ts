@@ -331,7 +331,7 @@ export default async function scraperRoutes(app: FastifyInstance) {
     const ids = (cuerpo.ids ?? []).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
     const rutas = (cuerpo.rutas ?? []).filter((r) => typeof r === 'string' && r.length > 0).slice(0, 200);
     if (ids.length + rutas.length === 0) return reply.code(400).send({ error: 'Marca primero los ficheros que quieres escrapear' });
-    void buscarNuevos(ids, rutas);
+    void buscarNuevos(ids, rutas, undefined, true);
     return { started: true, total: ids.length + rutas.length };
   });
 

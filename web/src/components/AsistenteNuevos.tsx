@@ -31,6 +31,8 @@ const CONFIANZA = {
   ninguna: ['Sin propuesta', 'bg-white/8 text-mist-400 ring-white/10'],
 } as const;
 
+const BOTON_LOTE = 'rounded-full bg-white/8 px-3.5 py-1.5 font-medium text-mist-200 ring-1 ring-white/10 transition-colors hover:bg-white/14 disabled:pointer-events-none disabled:opacity-40';
+
 const pequena = (url: string | null) => (url ? url.replace('/original/', '/w342/') : null);
 
 /**
@@ -55,6 +57,8 @@ async function esperarFase(fase: 'aplicacion' | 'renombrado', ids: number[]): Pr
     return fallos;
   }
 }
+
+const cuenta = (e?: { corriendo: boolean; hechos: number; total: number }) => (e?.corriendo && e.total > 1 ? `(${e.hechos}/${e.total})` : '');
 
 type Eleccion = { tmdbId: number | null; incluir: boolean };
 
@@ -163,10 +167,10 @@ export default function AsistenteNuevos() {
   const [organizarNombres, setOrganizarNombres] = useState(true);
   const [copiarArte, setCopiarArte] = useState(true);
   const [escribirNfo, setEscribirNfo] = useState(true);
-  const [enviarDestino, setEnviarDestino] = useState(true);
-  // En el móvil no caben junto al botón: se abren al pedirlos.
+  // No caben junto a los botones: se abren al pedirlos.
   const [verOpciones, setVerOpciones] = useState(false);
   const [verFiltros, setVerFiltros] = useState(false);
+  const [seguroQuitar, setSeguroQuitar] = useState(false);
 
   // Selección de ítems y propuestas
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
@@ -196,10 +200,10 @@ export default function AsistenteNuevos() {
     queryKey: ['scraper-nuevos'],
     queryFn: api.scraperNuevos,
     refetchInterval: (q) =>
-      q.state.data &&
+      fasePipeline === 'aplicando' || fasePipeline === 'renombrando' || (q.state.data &&
       (q.state.data.busqueda.corriendo ||
         q.state.data.aplicacion.corriendo ||
-        q.state.data.renombrado.corriendo)
+        q.state.data.renombrado.corriendo))
         ? 1200
         : false,
     refetchIntervalInBackground: true,
@@ -243,7 +247,7 @@ export default function AsistenteNuevos() {
       }
       return sig;
     });
-  }, [filasBusqueda.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [estadoNuevos?.busqueda.resultados]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Inicializar marcados con todos los ítems visibles si está vacío
   useEffect(() => {
@@ -259,11 +263,18 @@ export default function AsistenteNuevos() {
 
   // Mutación para cambiar entre Película y Serie con re-búsqueda automática
   const cambiarTipoMutation = useMutation({
-    mutationFn: async ({ itemId, kind }: { itemId: number; kind: 'movie' | 'show' }) => {
-      await api.scraperCambiarTipo(itemId, kind);
-      await api.scraperNuevosBuscar([itemId], []);
+    mutationFn: async ({ ids, kind }: { ids: number[]; kind: 'movie' | 'show' }) => {
+      for (const id of ids) await api.scraperCambiarTipo(id, kind);
+      await api.scraperNuevosBuscar(ids, []);
     },
     onMutate: () => setErrorVisto(''),
+    // El id de TMDb elegido era de una película y ya no vale para la serie (ni al revés): se olvida y manda la propuesta nueva.
+    onSuccess: (_r, { ids }) => {
+      const sin = <T,>(o: Record<number, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => !ids.includes(Number(k)))) as Record<number, T>;
+      setEleccion(sin);
+      setExtras(sin);
+      setMarcados((m) => new Set([...m, ...ids.map((i) => `i:${i}`)]));
+    },
     onSettled: () => refrescarTodo(),
   });
 
@@ -288,11 +299,11 @@ export default function AsistenteNuevos() {
 
   // Analizar lo que acaba de llegar al disco: se escanea solo eso y se busca en TMDb.
   const analizarMutation = useMutation({
-    mutationFn: (ruta: string) => api.scraperNuevosBuscar([], [ruta]),
+    mutationFn: (rutas: string[]) => api.scraperNuevosBuscar([], rutas),
     onMutate: () => setErrorVisto(''),
     onSettled: () => refrescarTodo(),
   });
-  const ignorarMutation = useMutation({ mutationFn: (id: number) => api.scraperIgnorar(id), onSettled: () => refrescarTodo() });
+  const ignorarMutation = useMutation({ mutationFn: (ids: number[]) => api.scraperIgnorar(ids), onSettled: () => refrescarTodo() });
   const buscando = estadoNuevos?.busqueda.corriendo === true;
 
   // Al acabar una búsqueda, la lista ha cambiado: lo que era «nuevo en disco» ya es un título con su propuesta.
@@ -339,7 +350,7 @@ export default function AsistenteNuevos() {
     const nuevo = sinRegistrar.find((s) => s.carpeta === pedido);
     if (nuevo && !buscando && analizado.current !== pedido) {
       analizado.current = pedido;
-      analizarMutation.mutate(nuevo.ruta);
+      analizarMutation.mutate([nuevo.ruta]);
     }
     // Una vez al llegar y otra cuando ya es una ficha, no en cada refresco. Si ha fallado, lo que hay que ver es el motivo.
     const paso = `${pedido}|${nuevo ? 'disco' : 'ficha'}`;
@@ -382,8 +393,8 @@ export default function AsistenteNuevos() {
     });
   }, [items, eleccion, marcados]);
 
-  // Iniciar procesamiento completo y envío
-  const ejecutarPipeline = async () => {
+  // Todo lo marcado: guardar datos, poner nombres, .nfo y arte, y (con `enviar`) llevarlo a la biblioteca. Sin enviar se queda en su carpeta.
+  const ejecutarPipeline = async (enviar: boolean) => {
     if (elegidosParaProcesar.length === 0) return;
     setMensajeError(null);
     // Un título que falla en una fase no pasa a la siguiente (no se envía a medias), pero no frena a los demás.
@@ -404,10 +415,10 @@ export default function AsistenteNuevos() {
         })
         .filter((x): x is { itemId: number; tmdbId: number } => Boolean(x));
 
-      // Sin id de TMDb y sin estar ya escrapeado no hay con qué nombrarlo: se para antes de tocar nada.
+      // Sin id de TMDb y sin estar ya escrapeado no hay con qué nombrarlo: se deja como está y se sigue con los demás.
       const sinId = elegidosParaProcesar.filter((it) => !it.escrapeado && !paraAplicar.some((p) => p.itemId === it.id));
       if (sinId.length > 0) {
-        throw new Error(`Sin coincidencia de TMDb para: ${sinId.map((it) => it.titulo).join(', ')}. Elige una o desmárcalos.`);
+        apartar(new Map(sinId.map((it) => [it.id, 'sin coincidencia de TMDb, elige una'])));
       }
 
       if (paraAplicar.length > 0) {
@@ -422,24 +433,27 @@ export default function AsistenteNuevos() {
         apartar(await esperarFase('renombrado', ids));
       }
 
-      // 3. Enviar a biblioteca correspondiente solo si enviarDestino está activo
-      if (enviarDestino) {
+      // 3. Llevar cada uno a su biblioteca
+      if (enviar) {
         setFasePipeline('enviando');
         await api.scraperEnviar(ids, '', true, 'rapida');
-      } else if (problemas.length > 0) {
-        throw new Error(problemas.join('; '));
       } else {
         setEnviado(false); setFasePipeline('exito');
         refrescarTodo();
       }
       // El envío sigue solo (tiene su barra); lo que se quedó por el camino se dice ya.
-      if (problemas.length > 0) setMensajeError(`No se han enviado: ${problemas.join('; ')}`);
+      if (problemas.length > 0) setMensajeError(`${enviar ? 'No se han enviado' : 'Se han quedado sin hacer'}: ${problemas.join('; ')}`);
     } catch (err) {
       setFasePipeline('error');
       setMensajeError((err as Error).message);
       refrescarTodo();
     }
   };
+
+  const idsMarcados = elegidosParaProcesar.map((i) => i.id);
+  // Solo los que no tienen coincidencia: volver a buscar los demás pisaría lo elegido a mano.
+  const sinPropuesta = idsMarcados.filter((id) => !eleccion[id]?.tmdbId && !filasBusqueda.find((f) => f.itemId === id)?.propuesta);
+  const ocupadoLote = buscando || buscarTMDbMutation.isPending || cambiarTipoMutation.isPending || ignorarMutation.isPending;
 
   // Procesar un solo ítem dejándolo en su carpeta actual
   const procesarIndividualAqui = async (it: Candidato, tmdbId: number) => {
@@ -658,6 +672,14 @@ export default function AsistenteNuevos() {
       {/* 3. Cola de títulos */}
       <div className={EN_MWSCRAPER ? 'space-y-3' : 'space-y-2'}>
         {/* Títulos sin registrar en el disco (aún no analizados) */}
+        {sinRegistrarFiltrados.length > 1 && (
+          <div className="flex items-center justify-between gap-3 px-1 text-[13px] text-mist-400">
+            <span>{sinRegistrarFiltrados.length} nuevos en disco, sin analizar</span>
+            <Button onClick={() => analizarMutation.mutate(sinRegistrarFiltrados.map((s) => s.ruta))} disabled={buscando || analizarMutation.isPending}>
+              {buscando || analizarMutation.isPending ? 'Analizando…' : `Analizar los ${sinRegistrarFiltrados.length}`}
+            </Button>
+          </div>
+        )}
         {sinRegistrarFiltrados.map((s) => (
           <div
             key={s.ruta}
@@ -679,10 +701,10 @@ export default function AsistenteNuevos() {
             </div>
             <Button
               variant="primary"
-              onClick={() => analizarMutation.mutate(s.ruta)}
+              onClick={() => analizarMutation.mutate([s.ruta])}
               disabled={buscando || analizarMutation.isPending}
             >
-              {(buscando || analizarMutation.isPending) && analizarMutation.variables === s.ruta ? 'Analizando…' : EN_MWSCRAPER ? 'Analizar' : 'Analizar e identificar'}
+              {(buscando || analizarMutation.isPending) && analizarMutation.variables?.includes(s.ruta) ? 'Analizando…' : EN_MWSCRAPER ? 'Analizar' : 'Analizar e identificar'}
             </Button>
           </div>
         ))}
@@ -743,7 +765,7 @@ export default function AsistenteNuevos() {
                       title="Haz clic para cambiar entre Película y Serie"
                       onClick={() =>
                         cambiarTipoMutation.mutate({
-                          itemId: it.id,
+                          ids: [it.id],
                           kind: it.kind === 'movie' ? 'show' : 'movie',
                         })
                       }
@@ -883,7 +905,7 @@ export default function AsistenteNuevos() {
                   <button
                     type="button"
                     title="Marca este título como catalogado para sacarlo de la lista de pendientes"
-                    onClick={() => ignorarMutation.mutate(it.id)}
+                    onClick={() => ignorarMutation.mutate([it.id])}
                     className="rounded-full bg-white/6 px-3 py-1 text-[11.5px] font-medium text-mist-400 hover:text-white hover:bg-white/12 transition flex items-center gap-1"
                   >
                     <span>✓ Ya catalogado</span>
@@ -945,8 +967,8 @@ export default function AsistenteNuevos() {
               <div className="flex items-center justify-between text-[13px] font-medium">
                 <span className="flex items-center gap-2 text-accent">
                   <span className="inline-block animate-spin">⚡</span>
-                  {fasePipeline === 'aplicando' && 'Guardando metadatos y arte en el servidor…'}
-                  {fasePipeline === 'renombrando' && 'Escribiendo NFO y organizando carpetas…'}
+                  {fasePipeline === 'aplicando' && `Guardando metadatos y arte en el servidor… ${cuenta(estadoNuevos?.aplicacion)}`}
+                  {fasePipeline === 'renombrando' && `Escribiendo NFO y organizando carpetas… ${cuenta(estadoNuevos?.renombrado)}`}
                   {fasePipeline === 'enviando' &&
                     `Transfiriendo a la biblioteca: ${estadoEnvio?.actual ?? ''} (${estadoEnvio?.hechos ?? 0}/${estadoEnvio?.total ?? elegidosParaProcesar.length})`}
                 </span>
@@ -985,57 +1007,54 @@ export default function AsistenteNuevos() {
                   </span>
                 </div>
                 <div className="text-[11.5px] text-mist-400 flex flex-wrap items-center gap-x-3 mt-0.5">
-                  {enviarDestino ? (
-                    <>
                       {(['movie', 'show'] as const).filter((k) => elegidosParaProcesar.some((i) => i.kind === k)).map((k) => (
                         <span key={k} className={EN_MWSCRAPER ? 'max-w-full truncate' : 'break-all'}>→ <b>{destinosData?.find((d) => d.kind === k)?.path ?? 'sin biblioteca de destino'}</b></span>
                       ))}
-                    </>
-                  ) : (
-                    <span className="text-amber-300/90 font-medium">
-                      {EN_MWSCRAPER ? 'Sin mover de carpeta' : 'Sin mover a otro disco'}
-                    </span>
-                  )}
                 </div>
               </div>
 
-              {/* Toggles de opciones rápidas */}
-              <button onClick={() => setVerOpciones((v) => !v)} aria-expanded={verOpciones} className="min-[1400px]:hidden h-10 text-[12.5px] text-accent">
-                Opciones {verOpciones ? '▾' : '▴'}
-              </button>
-              <div className={`${verOpciones ? `grid grid-cols-2 w-full ${EN_MWSCRAPER ? 'order-last py-2' : ''}` : 'hidden'} min-[1400px]:flex min-[1400px]:w-auto items-center gap-4 text-[12px] text-mist-300`}>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-                  <Casilla marcada={organizarNombres} onChange={setOrganizarNombres} />
-                  <span>Renombrar tMM</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-                  <Casilla marcada={escribirNfo} onChange={setEscribirNfo} />
-                  <span>Generar .NFO</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-                  <Casilla marcada={copiarArte} onChange={setCopiarArte} />
-                  <span>Arte en carpeta</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white min-[1400px]:border-l border-white/10 min-[1400px]:pl-3">
-                  <Casilla marcada={enviarDestino} onChange={setEnviarDestino} />
-                  <span className={enviarDestino ? 'text-accent font-medium' : 'text-mist-400'}>Mover a destino</span>
-                </label>
-              </div>
-
-              {/* Botón Principal CTA */}
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="primary"
-                  onClick={ejecutarPipeline}
-                  disabled={elegidosParaProcesar.length === 0}
-                >
-                  {EN_MWSCRAPER
-                    ? enviarDestino ? 'Procesar y enviar' : 'Guardar aquí'
-                    : enviarDestino
-                    ? `Procesar y enviar (${elegidosParaProcesar.length})`
-                    : `Guardar aquí (${elegidosParaProcesar.length})`}
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => { setVerOpciones((v) => !v); setSeguroQuitar(false); }} aria-expanded={verOpciones} className="h-10 px-2 text-[12.5px] font-medium text-accent">
+                  {EN_MWSCRAPER ? 'Más' : 'Más acciones'} {verOpciones ? '▾' : '▴'}
+                </button>
+                {!EN_MWSCRAPER && (
+                  <Button variant="ghost" onClick={() => void ejecutarPipeline(false)} disabled={elegidosParaProcesar.length === 0}>
+                    Escrapear aquí ({elegidosParaProcesar.length})
+                  </Button>
+                )}
+                <Button onClick={() => void ejecutarPipeline(true)} disabled={elegidosParaProcesar.length === 0}>
+                  {EN_MWSCRAPER ? 'Procesar y enviar' : `Procesar y enviar (${elegidosParaProcesar.length})`}
                 </Button>
               </div>
+
+              {verOpciones && (
+                <div className="w-full space-y-2.5 border-t border-white/8 py-2.5 text-[12.5px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="w-full text-mist-500 sm:w-28">Con los marcados</span>
+                    {EN_MWSCRAPER && <button type="button" className={BOTON_LOTE} disabled={!idsMarcados.length} onClick={() => void ejecutarPipeline(false)}>Escrapear aquí</button>}
+                    <button type="button" className={BOTON_LOTE} disabled={!sinPropuesta.length || ocupadoLote} title="Busca los marcados que aún no tienen coincidencia" onClick={() => buscarTMDbMutation.mutate(sinPropuesta)}>{buscando ? 'Buscando…' : `Buscar en TMDb (${sinPropuesta.length})`}</button>
+                    <button type="button" className={BOTON_LOTE} disabled={!elegidosParaProcesar.some((i) => i.kind === 'show') || ocupadoLote} onClick={() => cambiarTipoMutation.mutate({ ids: elegidosParaProcesar.filter((i) => i.kind === 'show').map((i) => i.id), kind: 'movie' })}>Son películas</button>
+                    <button type="button" className={BOTON_LOTE} disabled={!elegidosParaProcesar.some((i) => i.kind === 'movie') || ocupadoLote} onClick={() => cambiarTipoMutation.mutate({ ids: elegidosParaProcesar.filter((i) => i.kind === 'movie').map((i) => i.id), kind: 'show' })}>Son series</button>
+                    <button
+                      type="button"
+                      className={`${BOTON_LOTE} ${seguroQuitar ? 'text-red-300 ring-red-400/40' : ''}`}
+                      disabled={!idsMarcados.length || ocupadoLote}
+                      onClick={() => { if (seguroQuitar) ignorarMutation.mutate(idsMarcados); setSeguroQuitar(!seguroQuitar); }}
+                    >
+                      {seguroQuitar ? `Sí, sacar ${idsMarcados.length} de la lista` : 'Ya catalogados'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-mist-300">
+                    <span className="w-full text-mist-500 sm:w-28">Al escrapear</span>
+                    {([['Renombrar', organizarNombres, setOrganizarNombres], ['Generar .nfo', escribirNfo, setEscribirNfo], ['Arte en carpeta', copiarArte, setCopiarArte]] as const).map(([texto, valor, poner]) => (
+                      <label key={texto} className="flex cursor-pointer items-center gap-2 hover:text-white">
+                        <Casilla marcada={valor} onChange={poner} />
+                        <span>{texto}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </aside>

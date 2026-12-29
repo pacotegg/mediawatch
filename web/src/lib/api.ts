@@ -506,7 +506,7 @@ export const api = {
   scraperOrganizarAplicar: (id: number, edicion: string) => post<{ movidos: number }>('/api/scraper/organizar/' + id, { confirmar: true, edicion }),
   scraperNuevos: () => request<ScraperNuevos>('/api/scraper/nuevos'),
   scraperNuevosLimpiar: () => post<{ ok: boolean }>('/api/scraper/nuevos/limpiar', {}),
-  scraperIgnorar: (itemId: number) => post<{ ok: boolean }>('/api/scraper/ignorar', { itemId }),
+  scraperIgnorar: (ids: number[]) => post<{ ok: boolean }>('/api/scraper/ignorar', { ids }),
   scraperCambiarTipo: (itemId: number, kind: 'movie' | 'show') =>
     post<{ ok: boolean; itemId: number; kind: 'movie' | 'show' }>('/api/scraper/cambiar-tipo', { itemId, kind }),
   scraperNuevosLista: (p: { biblioteca: string; q: string; todos: boolean }) =>

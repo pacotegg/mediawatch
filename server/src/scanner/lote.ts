@@ -252,15 +252,18 @@ export function depurarBusqueda(): void {
 
 export const busqueda: EstadoLote<FilaNueva> & { fase?: string } = vacio();
 
-export async function buscarNuevos(ids: number[], rutas: string[] = [], escanear?: Parameters<typeof registrarRutas>[1]): Promise<void> {
+/** `conservar`: dejar las propuestas de los demás títulos (la bandeja del Scraper). Sin él se empieza vacío, que es lo que espera TorrentDWN. */
+export async function buscarNuevos(ids: number[], rutas: string[] = [], escanear?: Parameters<typeof registrarRutas>[1], conservar = false): Promise<void> {
   if (busqueda.corriendo) return;
   if (!config.tmdbApiKey) { Object.assign(busqueda, vacio(), { error: 'Falta la clave de API de TMDb' }); return; }
-  Object.assign(busqueda, vacio(), { corriendo: true, total: ids.length + rutas.length, fase: rutas.length ? 'analizando' : 'buscando' });
+  const previos = conservar ? busqueda.resultados : [];
+  Object.assign(busqueda, vacio(), { resultados: previos.filter((r) => !ids.includes(r.itemId)), corriendo: true, total: ids.length + rutas.length, fase: rutas.length ? 'analizando' : 'buscando' });
   let filas: { id: number; title: string; year: number | null; kind: 'movie' | 'show'; biblioteca: string }[] = [];
   try {
     // Lo marcado que el servidor aun no habia analizado: se escanea SOLO su fuente y se recogen sus ids.
     const todos = [...ids, ...(rutas.length ? await registrarRutas(rutas, escanear) : [])];
     filas = todos.map((id) => db.prepare('SELECT i.id, i.title, i.year, i.kind, l.name AS biblioteca FROM items i JOIN libraries l ON l.id = i.library_id WHERE i.id = ?').get(id) as (typeof filas)[number] | undefined).filter((f): f is NonNullable<typeof f> => Boolean(f));
+    busqueda.resultados = busqueda.resultados.filter((r) => !todos.includes(r.itemId));
     busqueda.total = filas.length;
     busqueda.fase = 'buscando';
   } catch (err) {

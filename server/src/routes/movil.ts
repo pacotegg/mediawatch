@@ -46,7 +46,7 @@ export default async function movilRoutes(app: FastifyInstance) {
     const s = sustitucion;
     return {
       trabajos: [
-        trabajo('busqueda', 'Buscar coincidencias', { ...busqueda, resultados: busqueda.resultados.map((r) => ({ titulo: r.titulo, ok: true })) }),
+        trabajo('busqueda', 'Buscar coincidencias', { ...busqueda, resultados: busqueda.resultados.slice(busqueda.resultados.length - busqueda.hechos).map((r) => ({ titulo: r.titulo, ok: true })) }),
         trabajo('aplicacion', 'Guardar datos y arte', aplicacion),
         trabajo('renombrado', 'Renombrar y escribir .nfo', renombrado),
         trabajo('envio', 'Enviar a la biblioteca', envio),
