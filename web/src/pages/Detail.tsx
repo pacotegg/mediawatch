@@ -116,6 +116,7 @@ function MetadataFixer({
 
         {pestana === 'arte' && (
           <SelectorDeArte
+            arriba="top-0"
             itemId={itemId}
             kind={item.kind === 'show' ? 'show' : 'movie'}
             titulo={item.title}

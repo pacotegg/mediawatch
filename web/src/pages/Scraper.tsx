@@ -1137,7 +1137,7 @@ function Ficha({ id }: { id: number }) {
   return (
     <div>
       {/* Hero cinemático con backdrop y degradado suave */}
-      <div className="relative isolate overflow-hidden">
+      <div className={`relative isolate overflow-hidden ${pestana === 'imagenes' ? 'hidden' : ''}`}>
         {t.fanart ? (
           <img src={img.fanart(t.id, 1280, t.arte_actualizado)} alt="" className="absolute inset-0 -z-20 h-full w-full scale-105 object-cover opacity-45" />
         ) : t.poster ? (
@@ -1405,7 +1405,7 @@ export default function Scraper() {
           />
         </div>
 
-        <div ref={detalle} className={`glass min-h-64 overflow-hidden rounded-[var(--radius-panel)] shadow-[var(--shadow-3)] ${EN_MWSCRAPER && id === null ? 'hidden lg:block' : ''}`}>
+        <div ref={detalle} className={`glass min-h-64 overflow-clip rounded-[var(--radius-panel)] shadow-[var(--shadow-3)] ${EN_MWSCRAPER && id === null ? 'hidden lg:block' : ''}`}>
           {id ? (
             <Ficha id={id} />
           ) : (

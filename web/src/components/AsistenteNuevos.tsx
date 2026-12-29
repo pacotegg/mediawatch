@@ -173,6 +173,11 @@ export default function AsistenteNuevos() {
   const [eleccion, setEleccion] = useState<Record<number, Eleccion>>({});
   const [extras, setExtras] = useState<Record<number, Proposal[]>>({});
   const [arteAbierto, setArteAbierto] = useState<number | null>(null);
+  // Al abrir o cerrar las imágenes de un título, su fila queda arriba: la galería mide varias pantallas y sin esto se perdía el sitio.
+  const abrirArte = (abierto: number | null, id: number) => {
+    setArteAbierto(abierto);
+    requestAnimationFrame(() => document.getElementById(`ficha-${id}`)?.scrollIntoView({ block: 'start' }));
+  };
 
   // Estado del pipeline de ejecución
   const [fasePipeline, setFasePipeline] = useState<
@@ -702,8 +707,8 @@ export default function AsistenteNuevos() {
           const carpetaPrevista = actual ? conAnio(actual.title, actual.year) : it.escrapeado ? conAnio(it.titulo, it.anio) : it.carpeta;
 
           return (
+            <div key={it.id} id={`ficha-${it.id}`} className="scroll-mt-20">
             <div
-              key={it.id}
               id={`entrada-${it.carpeta}`}
               className={`rounded-2xl ${EN_MWSCRAPER ? 'p-3' : 'p-2.5'} transition-all duration-200 border ${
                 estaMarcado
@@ -711,7 +716,8 @@ export default function AsistenteNuevos() {
                   : 'bg-white/[0.02] border-white/6 opacity-75 hover:opacity-100'
               }`}
             >
-              <div className={`flex items-start ${EN_MWSCRAPER ? 'flex-wrap gap-3' : 'flex-wrap gap-x-4 gap-y-2 xl:flex-nowrap'}`}>
+              {/* Eligiendo arte, la ficha se queda en la franja fina del selector. */}
+              <div className={`${arteAbierto === it.id ? 'hidden' : 'flex'} items-start ${EN_MWSCRAPER ? 'flex-wrap gap-3' : 'flex-wrap gap-x-4 gap-y-2 xl:flex-nowrap'}`}>
                 {/* Póster / Thumbnail */}
                 <div className={`${EN_MWSCRAPER ? 'h-[7.5rem] w-20' : 'h-[84px] w-14'} shrink-0 overflow-hidden rounded-lg bg-ink-900 ring-1 ring-white/12 shadow-md relative group`}>
                   {actual?.posterUrl ? (
@@ -885,22 +891,19 @@ export default function AsistenteNuevos() {
 
                   <button
                     type="button"
-                    onClick={() => setArteAbierto(arteAbierto === it.id ? null : it.id)}
-                    className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition ${
-                      arteAbierto === it.id
-                        ? 'bg-accent text-ink-950 font-bold'
-                        : 'bg-white/6 text-mist-300 hover:bg-white/12'
-                    }`}
+                    onClick={() => abrirArte(it.id, it.id)}
+                    className="rounded-full bg-white/6 px-3 py-1 text-[11.5px] font-medium text-mist-300 transition hover:bg-white/12"
                   >
-                    🖼️ Arte {arteAbierto === it.id ? '▲' : '▼'}
+                    🖼️ Imágenes
                   </button>
                 </div>
               </div>
 
               {/* Panel expandible de Arte */}
               {arteAbierto === it.id && (
-                <div className={`${EN_MWSCRAPER ? 'mt-4 pt-4' : 'mt-2.5 pt-3'} border-t border-white/8`}>
+                <div>
                   <SelectorDeArte
+                    alCerrar={() => abrirArte(null, it.id)}
                     itemId={it.id}
                     kind={it.kind}
                     titulo={actual?.title ?? it.titulo}
@@ -909,6 +912,7 @@ export default function AsistenteNuevos() {
                   />
                 </div>
               )}
+            </div>
             </div>
           );
         })}

@@ -1,13 +1,12 @@
 import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, img as imgs, type ImagenDisponible, type PapelArte } from '../lib/api.ts';
 
 /*
  * SelectorDeArte: selector y visor de imágenes de alta fidelidad (TMDb / fanart.tv / subidas propias).
- * Diseño de flujo natural sin elementos sticky intrusivos: el dock de confirmación flota en la base
- * únicamente cuando se selecciona una imagen candidata, permitiendo scroll fluido y vista completa de la galería.
+ * La franja de arriba (título y tipos de imagen) se queda fija y solo se desplaza la galería; la barra de confirmar sale abajo al elegir una.
  */
 
 const PAPELES: { clave: PapelArte; etiqueta: string; proporcion: string }[] = [
@@ -18,7 +17,7 @@ const PAPELES: { clave: PapelArte; etiqueta: string; proporcion: string }[] = [
   { clave: 'discart', etiqueta: 'Disco', proporcion: 'aspect-square' },
 ];
 
-const DE_GOLPE = 12;
+const DE_GOLPE = 30;
 
 /** TMDb ofrece w1280 para alta resolución; fanart.tv entrega la imagen grande directamente. */
 function grande(i: ImagenDisponible): string {
@@ -31,12 +30,17 @@ export default function SelectorDeArte({
   titulo,
   anio,
   tmdbId,
+  arriba = EN_MWSCRAPER ? 'top-14' : 'top-16',
+  alCerrar,
 }: {
   itemId: number;
   kind: 'movie' | 'show';
   titulo: string;
   anio: number | null;
   tmdbId: number | null;
+  /** Dónde se queda pegada la franja: bajo la barra de la página, o en `top-0` dentro de una ventana con su propio desplazamiento. */
+  arriba?: string;
+  alCerrar?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [elegido, setElegido] = useState<number | null>(tmdbId);
@@ -46,6 +50,12 @@ export default function SelectorDeArte({
   const [previa, setPrevia] = useState<ImagenDisponible | null>(null);
   const [visibles, setVisibles] = useState(DE_GOLPE);
   const [version, setVersion] = useState(() => String(Date.now()));
+  const inicio = useRef<HTMLDivElement>(null);
+  const elegirPapel = (p: PapelArte) => {
+    setPapel(p);
+    // Con la galería ya bajada, otro tipo de imagen se empieza a ver desde el principio.
+    if (inicio.current && inicio.current.getBoundingClientRect().top < 0) inicio.current.scrollIntoView({ block: 'start' });
+  };
 
   useEffect(() => {
     if (tmdbId != null) setElegido(tmdbId);
@@ -118,10 +128,13 @@ export default function SelectorDeArte({
     : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
 
   return (
-    <div className="space-y-5">
-      {/* Selector de Papel de Arte (Carátula, Fondo, Logotipo, Apaisada, Disco) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/6 pb-4">
-        <div className="flex flex-wrap gap-1.5 rounded-full bg-black/25 p-1 ring-1 ring-white/8">
+    <div ref={inicio} className="@container scroll-mt-16 space-y-3">
+      <div className={`sticky ${arriba} z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-ink-900/95 px-3 py-2 ring-1 ring-white/10 shadow-[var(--shadow-2)] backdrop-blur-xl`}>
+        <div className="flex min-w-0 flex-1 basis-24 items-center gap-2.5">
+          <img key={version} src={imgs.poster(itemId, 120, version)} alt="" className="h-9 w-6 shrink-0 rounded object-cover" onError={(e) => (e.currentTarget.style.display = 'none')} />
+          <div className="truncate text-[14px] font-bold text-white">{titulo}{anio ? <span className="ml-1.5 font-normal text-mist-400">({anio})</span> : null}</div>
+        </div>
+        <div className="no-scrollbar order-last flex w-full gap-1 overflow-x-auto rounded-full bg-black/25 p-1 ring-1 ring-white/8 @2xl:order-none @2xl:w-auto">
           {PAPELES.map((p) => {
             const activo = papel === p.clave;
             const cuenta = imagenes?.[p.clave]?.length ?? 0;
@@ -129,8 +142,9 @@ export default function SelectorDeArte({
               <button
                 key={p.clave}
                 type="button"
-                onClick={() => setPapel(p.clave)}
-                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-all duration-200 ${
+                aria-pressed={activo}
+                onClick={() => elegirPapel(p.clave)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-all duration-200 ${
                   activo
                     ? 'bg-accent/20 text-accent-soft shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ring-1 ring-accent/40'
                     : 'text-mist-400 hover:bg-white/6 hover:text-mist-100'
@@ -138,7 +152,7 @@ export default function SelectorDeArte({
               >
                 <span>{p.etiqueta}</span>
                 {cuenta > 0 && (
-                  <span className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${activo ? 'bg-accent/25 text-accent-soft' : 'bg-white/8 text-mist-500'}`}>
+                  <span className={`hidden rounded-full px-1.5 text-[10.5px] @4xl:inline tabular-nums ${activo ? 'bg-accent/25 text-accent-soft' : 'bg-white/8 text-mist-500'}`}>
                     {cuenta}
                   </span>
                 )}
@@ -148,7 +162,7 @@ export default function SelectorDeArte({
         </div>
 
         {/* Acciones auxiliares compactas */}
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        <div className="flex shrink-0 items-center gap-1.5 text-[12px]">
           <label
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white/6 px-3.5 py-1.5 font-medium text-mist-200 ring-1 ring-white/10 transition-colors hover:bg-white/12 ${
               ocupado ? 'pointer-events-none opacity-40' : ''
@@ -158,9 +172,10 @@ export default function SelectorDeArte({
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-accent" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M8 11V3m0 0L4.5 6.5M8 3l3.5 3.5M2 13h12" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>{subir.isPending ? 'Subiendo…' : 'Subir imagen'}</span>
+            <span className={subir.isPending ? '' : 'hidden @4xl:inline'}>{subir.isPending ? 'Subiendo…' : 'Subir'}</span>
             <input
               type="file"
+              aria-label="Subir imagen"
               accept="image/jpeg,image/png,image/webp"
               className="hidden"
               disabled={ocupado}
@@ -177,75 +192,21 @@ export default function SelectorDeArte({
             onClick={() => poner.mutate(null)}
             disabled={ocupado}
             className="inline-flex items-center gap-1.5 rounded-full bg-white/4 px-3 py-1.5 text-mist-400 ring-1 ring-white/6 transition-colors hover:bg-white/10 hover:text-mist-200 disabled:opacity-40"
+            aria-label="Restaurar la imagen del disco"
             title="Restaura la imagen original que tinymediamanager o el disco guardó"
           >
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-mist-500" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2 6.5M2 2.5v4h4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>Restaurar disco</span>
+            <span className="hidden @4xl:inline">Restaurar</span>
           </button>
-        </div>
-      </div>
-
-      {aviso && (
-        <div className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-[12.5px] ring-1 ${aviso.startsWith('No se pudo') ? 'bg-red-500/10 text-red-300 ring-red-500/20' : 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/20'}`}>
-          <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d={aviso.startsWith('No se pudo') ? 'M4 4l8 8M12 4l-8 8' : 'M3.5 8.5l3 3 6-6'} strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>{aviso}</span>
-        </div>
-      )}
-
-      {/* Mini-tarjeta: Imagen actualmente activa en la biblioteca */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-ink-900/60 p-3.5 ring-1 ring-white/8">
-        <div className="flex items-center gap-3.5">
-          <div className={`h-20 shrink-0 overflow-hidden rounded-xl bg-ink-800 shadow-[0_8px_20px_-4px_rgba(0,0,0,0.8)] ring-1 ring-white/12 ${forma}`}>
-            <img
-              src={imgs[papel === 'clearlogo' ? 'logo' : papel](itemId, 700, version)}
-              alt=""
-              className={`h-full w-full ${contiene ? 'object-contain p-1.5' : 'object-cover'}`}
-              onLoad={(e) => (e.currentTarget.style.opacity = '1')}
-              onError={(e) => (e.currentTarget.style.opacity = '0')}
-            />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold text-mist-100">{etiquetaPapel} en uso</span>
-              <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/25">
-                Activa en biblioteca
-              </span>
-            </div>
-            <p className="mt-0.5 text-[12px] text-mist-500">
-              {previa
-                ? 'Has seleccionado una imagen candidata abajo. Pulsa «Usar esta imagen» para reemplazarla.'
-                : 'Pulsa cualquiera de las imágenes del catálogo para previsualizarla y aplicarla.'}
-            </p>
-          </div>
+          {alCerrar && (
+            <button type="button" onClick={alCerrar} className="rounded-full bg-white/10 px-3.5 py-1.5 font-semibold text-mist-100 hover:bg-white/16">Cerrar</button>
+          )}
         </div>
 
-        {previa && (
-          <div className="flex items-center gap-2.5">
-            <span className="text-[12px] text-mist-400">
-              Candidata: <strong className="font-medium text-accent-soft">{previa.ancho ? `${previa.ancho}×${previa.alto}` : 'WebP'}</strong>
-              {previa.idioma ? ` (${previa.idioma.toUpperCase()})` : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => poner.mutate(previa.url)}
-              disabled={ocupado}
-              className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-[12.5px] font-semibold text-ink-950 shadow-[0_4px_14px_rgba(240,165,74,0.4)] transition hover:brightness-110 disabled:opacity-40"
-            >
-              <span>{poner.isPending ? 'Guardando…' : 'Usar esta imagen'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrevia(null)}
-              className="rounded-full px-3 py-1.5 text-[12px] text-mist-400 hover:text-mist-200"
-            >
-              Cancelar
-            </button>
-          </div>
-        )}
+        {/* Dentro de la franja: con la galería bajada, arriba del todo no se veía si se había cambiado. */}
+        {aviso && <p role="status" className={`order-last w-full px-1 text-[12.5px] ${aviso.startsWith('No se pudo') ? 'text-red-300' : 'text-emerald-300'}`}>{aviso}</p>}
       </div>
 
       {/* Galería de imágenes disponibles */}
@@ -262,16 +223,27 @@ export default function SelectorDeArte({
           </div>
         )}
 
-        {lista.length > 0 && (
+        {!isLoading && (
           <div className="space-y-5">
             <div className={`grid gap-3 ${rejilla}`}>
+              <div className={`relative overflow-hidden rounded-xl bg-ink-800 ring-2 ring-emerald-400/60 ${forma}`}>
+                <span className="absolute inset-0 grid place-items-center text-[12px] text-mist-500">Sin imagen</span>
+                <img
+                  key={`${papel}-${version}`}
+                  src={imgs[papel === 'clearlogo' ? 'logo' : papel](itemId, 700, version)}
+                  alt={`${etiquetaPapel} en uso`}
+                  className={`relative h-full w-full bg-ink-800 ${contiene ? 'object-contain p-2' : 'object-cover'}`}
+                  onError={(e) => (e.currentTarget.style.display = 'none')}
+                />
+                <span className="absolute top-2 left-2 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-bold text-ink-950 uppercase shadow-md">En uso</span>
+              </div>
               {lista.slice(0, visibles).map((i) => {
                 const esCandidata = previa?.url === i.url;
                 return (
                   <button
                     key={i.url}
                     type="button"
-                    onClick={() => setPrevia(i)}
+                    onClick={() => { setAviso(''); setPrevia(i); }}
                     disabled={ocupado}
                     className={`group relative overflow-hidden rounded-xl bg-ink-800 text-left ring-1 transition-all duration-200 hover:scale-[1.02] disabled:opacity-50 ${forma} ${
                       esCandidata
@@ -334,7 +306,7 @@ export default function SelectorDeArte({
         {elegido != null && !isLoading && lista.length === 0 && (
           <div className="rounded-2xl bg-white/3 p-8 text-center text-mist-500 ring-1 ring-white/6">
             <p className="text-[13.5px]">No hay {etiquetaPapel.toLowerCase()}s disponibles en TMDb para este título.</p>
-            <p className="mt-1 text-[12px] text-mist-600">Puedes subir tu propio archivo con el botón «Subir imagen» superior.</p>
+            <p className="mt-1 text-[12px] text-mist-600">Puedes subir tu propio archivo con el botón «Subir» de arriba.</p>
           </div>
         )}
       </div>
