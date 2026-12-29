@@ -475,22 +475,12 @@ export default function AsistenteNuevos() {
   }, [fasePipeline, estadoEnvio]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="space-y-6 pb-32">
+    <div className={EN_MWSCRAPER ? 'space-y-6 pb-32' : 'space-y-4'}>
       {/* 1. Header moderno & Filtros de control */}
-      <section className={EN_MWSCRAPER ? '' : 'glass rounded-[var(--radius-panel)] p-5 sm:p-6 shadow-xl border border-white/8'}>
-        <div className={EN_MWSCRAPER ? 'hidden' : 'flex flex-wrap items-center justify-between gap-4 mb-4'}>
+      <section className={EN_MWSCRAPER ? '' : 'glass rounded-2xl px-4 py-3 border border-white/8'}>
+        <div className={EN_MWSCRAPER ? 'hidden' : 'mb-3 flex flex-wrap items-center justify-between gap-3'}>
           <div>
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-accent text-ink-950 font-bold shadow-lg shadow-amber-500/20">
-                ⚡
-              </span>
-              <h2 className="text-[18px] font-bold tracking-tight text-white">
-                Bandeja de Entrada & Scraper
-              </h2>
-            </div>
-            <p className="mt-1 text-[12.5px] text-mist-400">
-              Detecta automáticamente películas y series en tus carpetas de entrada, empareja con TMDb y envíalas con su estructura limpia a la biblioteca.
-            </p>
+            <h2 className="text-[15px] font-bold tracking-tight text-white">Bandeja de entrada</h2>
           </div>
 
           <div className="flex items-center gap-2">
@@ -514,7 +504,7 @@ export default function AsistenteNuevos() {
         </div>
 
         {/* Barra de herramientas y filtros */}
-        <div className={`flex flex-wrap items-center justify-between gap-3 ${EN_MWSCRAPER ? '' : 'pt-3 border-t border-white/6'}`}>
+        <div className={`flex flex-wrap items-center justify-between gap-3 ${EN_MWSCRAPER ? '' : 'pt-2.5 border-t border-white/6'}`}>
           <div className={`flex flex-wrap items-center gap-2 ${EN_MWSCRAPER ? 'w-full' : ''}`}>
             {/* Selector de fuente */}
             {(!EN_MWSCRAPER || verFiltros) && <select
@@ -660,14 +650,14 @@ export default function AsistenteNuevos() {
         </div>
       )}
 
-      {/* 3. Cola de títulos (Cards de nueva generación) */}
-      <div className="space-y-3">
+      {/* 3. Cola de títulos */}
+      <div className={EN_MWSCRAPER ? 'space-y-3' : 'space-y-2'}>
         {/* Títulos sin registrar en el disco (aún no analizados) */}
         {sinRegistrarFiltrados.map((s) => (
           <div
             key={s.ruta}
             id={`entrada-${s.carpeta}`}
-            className={`rounded-2xl bg-white/4 ring-1 flex items-center justify-between ${EN_MWSCRAPER ? 'p-3 gap-3' : 'p-4 gap-4'} ${pedido === s.carpeta ? 'ring-accent/60' : 'ring-white/8'}`}
+            className={`rounded-2xl bg-white/4 ring-1 flex items-center justify-between ${EN_MWSCRAPER ? 'p-3 gap-3' : 'px-3 py-2 gap-4'} ${pedido === s.carpeta ? 'ring-accent/60' : 'ring-white/8'}`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className={`${EN_MWSCRAPER ? 'hidden' : 'grid'} h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/15 text-sky-300 font-bold`}>
@@ -715,15 +705,15 @@ export default function AsistenteNuevos() {
             <div
               key={it.id}
               id={`entrada-${it.carpeta}`}
-              className={`rounded-2xl ${EN_MWSCRAPER ? 'p-3' : 'p-4'} transition-all duration-200 border ${
+              className={`rounded-2xl ${EN_MWSCRAPER ? 'p-3' : 'p-2.5'} transition-all duration-200 border ${
                 estaMarcado
                   ? 'bg-gradient-to-r from-white/[0.08] via-white/[0.04] to-transparent border-accent/40 shadow-lg'
                   : 'bg-white/[0.02] border-white/6 opacity-75 hover:opacity-100'
               }`}
             >
-              <div className={`flex items-start ${EN_MWSCRAPER ? 'flex-wrap gap-3' : 'flex-col sm:flex-row gap-4'}`}>
+              <div className={`flex items-start ${EN_MWSCRAPER ? 'flex-wrap gap-3' : 'flex-wrap gap-x-4 gap-y-2 xl:flex-nowrap'}`}>
                 {/* Póster / Thumbnail */}
-                <div className={`${EN_MWSCRAPER ? 'h-[7.5rem] w-20' : 'h-40 w-28'} shrink-0 overflow-hidden rounded-xl bg-ink-900 ring-1 ring-white/12 shadow-md relative group`}>
+                <div className={`${EN_MWSCRAPER ? 'h-[7.5rem] w-20' : 'h-[84px] w-14'} shrink-0 overflow-hidden rounded-lg bg-ink-900 ring-1 ring-white/12 shadow-md relative group`}>
                   {actual?.posterUrl ? (
                     <img
                       src={pequena(actual.posterUrl)!}
@@ -731,16 +721,16 @@ export default function AsistenteNuevos() {
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    <div className="grid h-full place-items-center text-center p-2 text-mist-600 text-[11px]">
-                      {it.kind === 'movie' ? '🎬 Sin póster' : '📺 Sin póster'}
+                    <div className="grid h-full place-items-center text-center p-1 text-mist-600 text-[11px]">
+                      Sin póster
                     </div>
                   )}
                 </div>
 
                 {/* Contenido Central */}
-                <div className="min-w-0 flex-1 space-y-2">
+                <div className={EN_MWSCRAPER ? 'min-w-0 flex-1 space-y-2' : 'flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-3 gap-y-1'}>
                   {/* Fila de insignias e interruptor de tipo */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className={`flex flex-wrap items-center gap-2 ${EN_MWSCRAPER ? '' : 'order-2'}`}>
                     {/* Botón conmutador Película vs Serie */}
                     <button
                       type="button"
@@ -773,37 +763,36 @@ export default function AsistenteNuevos() {
                         ✓ Ya escrapeado en carpeta
                       </span>
                     )}
-
-                    {/* Destino biblioteca */}
-                    <span className={`${EN_MWSCRAPER ? 'hidden' : ''} rounded-full bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/20 px-2 py-0.5 text-[10.5px] font-medium`}>
-                      → {destino}
-                    </span>
                   </div>
 
                   {/* Título identificado y nombre en disco */}
-                  <div className="space-y-0.5">
-                    <div className="text-[16px] font-bold text-white tracking-tight flex items-center gap-2">
+                  <div className={EN_MWSCRAPER ? 'space-y-0.5' : 'contents'}>
+                    <div className="order-1 text-[16px] font-bold text-white tracking-tight flex items-center gap-2">
                       <span>{actual ? `${actual.title}` : it.titulo}</span>
                       {actual?.year && (
                         <span className="font-normal text-mist-400">({actual.year})</span>
                       )}
                     </div>
+                    <div className={EN_MWSCRAPER ? 'contents' : 'order-3 w-full min-w-0 lg:grid lg:grid-cols-2 lg:gap-4'}>
                     <div className="text-[11.5px] font-mono text-mist-500 truncate" title={it.carpeta}>
                       Origen: {it.carpeta}
                     </div>
                     <div className="text-[11.5px] font-mono text-emerald-400/90 truncate flex items-center gap-1.5" title={`Carpeta destino prevista: ${destino}\\${carpetaPrevista}`}>
-                      <span className="text-mist-400">{EN_MWSCRAPER ? '→' : '📁 Carpeta destino:'}</span>
+                      <span className="text-mist-400">→</span>
                       <span className="min-w-0 truncate font-semibold text-emerald-300">
                         {destino}\{carpetaPrevista}
                       </span>
                     </div>
+                    </div>
                   </div>
 
-                  {it.kind === 'movie' && <SustituirVersion id={it.id} tmdb={actual?.tmdbId ?? null} alTerminar={(t) => { setSustituida(t); refrescarTodo(); }} />}
+                  <div className="order-4 max-w-full empty:hidden">
+                    {it.kind === 'movie' && <SustituirVersion id={it.id} tmdb={actual?.tmdbId ?? null} alTerminar={(t) => { setSustituida(t); refrescarTodo(); }} />}
+                  </div>
 
                   {/* Desplegable de alternativas si existen */}
                   {opciones.length > 1 && (
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className={`flex min-w-0 items-center gap-2 ${EN_MWSCRAPER ? 'pt-1' : 'order-5'}`}>
                       <span className="text-[11.5px] text-mist-500">Coincidencia:</span>
                       <select
                         value={actual?.tmdbId ?? ''}
@@ -813,7 +802,7 @@ export default function AsistenteNuevos() {
                             [it.id]: { tmdbId: Number(ev.target.value), incluir: true },
                           }))
                         }
-                        className="rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11.5px] text-mist-200 outline-none focus:border-accent"
+                        className="min-w-0 rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11.5px] text-mist-200 outline-none focus:border-accent"
                       >
                         {opciones.map((o) => (
                           <option key={o.tmdbId} value={o.tmdbId} className="bg-ink-900">
@@ -826,7 +815,7 @@ export default function AsistenteNuevos() {
 
                   {/* Búsqueda manual de TMDb si la fila existe */}
                   {fila && (
-                    <BuscarManual
+                    <div className="order-6"><BuscarManual
                       fila={fila}
                       alEncontrar={(ps) => {
                         if (ps.length) {
@@ -834,7 +823,7 @@ export default function AsistenteNuevos() {
                           setEleccion((p) => ({ ...p, [it.id]: { tmdbId: ps[0].tmdbId, incluir: true } }));
                         }
                       }}
-                    />
+                    /></div>
                   )}
 
                   {/* Botón para buscar en TMDb si aún no se ha buscado */}
@@ -843,7 +832,7 @@ export default function AsistenteNuevos() {
                       type="button"
                       onClick={() => buscarTMDbMutation.mutate([it.id])}
                       disabled={buscarTMDbMutation.isPending}
-                      className="text-[12px] text-accent hover:underline flex items-center gap-1 font-medium"
+                      className="order-6 text-[12px] text-accent hover:underline flex items-center gap-1 font-medium"
                     >
                       ⚡ Buscar coincidencia en TMDb
                     </button>
@@ -851,7 +840,7 @@ export default function AsistenteNuevos() {
                 </div>
 
                 {/* Columna Derecha: Casilla de selección y Acciones */}
-                <div className={EN_MWSCRAPER ? 'flex w-full flex-wrap items-center gap-2 border-t border-white/6 pt-2' : 'flex flex-col items-end gap-3 shrink-0 self-start'}>
+                <div className={EN_MWSCRAPER ? 'flex w-full flex-wrap items-center gap-2 border-t border-white/6 pt-2' : 'flex w-full flex-wrap items-center gap-2 xl:w-auto xl:shrink-0 xl:self-center'}>
                   <label className="flex items-center gap-2 cursor-pointer p-1">
                     <span className="text-[12px] text-mist-400 font-medium">Incluir</span>
                     <Casilla
@@ -910,7 +899,7 @@ export default function AsistenteNuevos() {
 
               {/* Panel expandible de Arte */}
               {arteAbierto === it.id && (
-                <div className="mt-4 pt-4 border-t border-white/8">
+                <div className={`${EN_MWSCRAPER ? 'mt-4 pt-4' : 'mt-2.5 pt-3'} border-t border-white/8`}>
                   <SelectorDeArte
                     itemId={it.id}
                     kind={it.kind}
@@ -938,11 +927,14 @@ export default function AsistenteNuevos() {
         )}
       </div>
 
-      {/* 4. Barra de Acciones Flotante Inferior (Dock AAA) */}
-      {items.length > 0 && (
+      {/*
+       * 4. Barra de acciones. En la web va pegada abajo pero dentro de la columna (sticky): fija a la ventana se metía bajo el menú lateral y tapaba
+       * el final de la lista. Mientras se elige arte se quita: ahí la barra que cuenta es la de confirmar la imagen.
+       */}
+      {items.length > 0 && (arteAbierto === null || !['inactivo', 'exito', 'error'].includes(fasePipeline)) && (
         <aside
           aria-label="Panel de acciones del scraper"
-          className={`fixed ${EN_MWSCRAPER ? 'bottom-[4.5rem]' : 'bottom-6'} left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl ${EN_MWSCRAPER ? 'px-3 py-2' : 'p-4'} transition-all`}
+          className={`${EN_MWSCRAPER ? 'fixed bottom-[4.5rem] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl' : 'sticky bottom-3'} z-40 backdrop-blur-2xl bg-ink-950/85 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.85)] rounded-2xl px-3 py-2 transition-all`}
         >
           {fasePipeline !== 'inactivo' && fasePipeline !== 'exito' && fasePipeline !== 'error' ? (
             <div className="space-y-2">
@@ -978,7 +970,7 @@ export default function AsistenteNuevos() {
               </div>
             </div>
           ) : (
-            <div className={`flex flex-wrap items-center justify-between ${EN_MWSCRAPER ? 'gap-x-2' : 'gap-4'}`}>
+            <div className={`flex flex-wrap items-center justify-between ${EN_MWSCRAPER ? 'gap-x-2' : 'gap-x-4 gap-y-1'}`}>
               {/* Resumen de selección */}
               <div className={`min-w-0 ${EN_MWSCRAPER ? 'flex-1' : ''}`}>
                 <div className="text-[14px] font-bold text-white flex items-center gap-2">
@@ -997,17 +989,17 @@ export default function AsistenteNuevos() {
                     </>
                   ) : (
                     <span className="text-amber-300/90 font-medium">
-                      {EN_MWSCRAPER ? 'Sin mover de carpeta' : '📍 Mantener en ubicación actual (sin mover a otro disco)'}
+                      {EN_MWSCRAPER ? 'Sin mover de carpeta' : 'Sin mover a otro disco'}
                     </span>
                   )}
                 </div>
               </div>
 
               {/* Toggles de opciones rápidas */}
-              <button onClick={() => setVerOpciones((v) => !v)} aria-expanded={verOpciones} className="md:hidden h-10 text-[12.5px] text-accent">
+              <button onClick={() => setVerOpciones((v) => !v)} aria-expanded={verOpciones} className="min-[1400px]:hidden h-10 text-[12.5px] text-accent">
                 Opciones {verOpciones ? '▾' : '▴'}
               </button>
-              <div className={`${verOpciones ? `grid grid-cols-2 w-full ${EN_MWSCRAPER ? 'order-last py-2' : ''}` : 'hidden'} md:flex md:w-auto items-center gap-4 text-[12px] text-mist-300`}>
+              <div className={`${verOpciones ? `grid grid-cols-2 w-full ${EN_MWSCRAPER ? 'order-last py-2' : ''}` : 'hidden'} min-[1400px]:flex min-[1400px]:w-auto items-center gap-4 text-[12px] text-mist-300`}>
                 <label className="flex items-center gap-2 cursor-pointer hover:text-white">
                   <Casilla marcada={organizarNombres} onChange={setOrganizarNombres} />
                   <span>Renombrar tMM</span>
@@ -1020,7 +1012,7 @@ export default function AsistenteNuevos() {
                   <Casilla marcada={copiarArte} onChange={setCopiarArte} />
                   <span>Arte en carpeta</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer hover:text-white md:border-l border-white/10 md:pl-3">
+                <label className="flex items-center gap-2 cursor-pointer hover:text-white min-[1400px]:border-l border-white/10 min-[1400px]:pl-3">
                   <Casilla marcada={enviarDestino} onChange={setEnviarDestino} />
                   <span className={enviarDestino ? 'text-accent font-medium' : 'text-mist-400'}>Mover a destino</span>
                 </label>
@@ -1036,8 +1028,8 @@ export default function AsistenteNuevos() {
                   {EN_MWSCRAPER
                     ? enviarDestino ? 'Procesar y enviar' : 'Guardar aquí'
                     : enviarDestino
-                    ? `⚡ Procesar y Enviar a la biblioteca (${elegidosParaProcesar.length})`
-                    : `💾 Solo escrapear y guardar aquí (${elegidosParaProcesar.length})`}
+                    ? `Procesar y enviar (${elegidosParaProcesar.length})`
+                    : `Guardar aquí (${elegidosParaProcesar.length})`}
                 </Button>
               </div>
             </div>

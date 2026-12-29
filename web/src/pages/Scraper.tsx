@@ -81,7 +81,7 @@ function Fila({ f, activa, onClick, marcada }: { f: ScraperFila; activa: boolean
     <button
       type="button"
       onClick={onClick}
-      className={`group relative flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-all duration-200 ${
+      className={`group relative flex w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-left transition-all duration-200 ${
         resaltada
           ? 'bg-gradient-to-r from-accent/18 via-accent/6 to-transparent ring-1 ring-accent/35 shadow-[0_4px_16px_rgba(0,0,0,0.6)]'
           : 'hover:bg-white/6'
@@ -91,7 +91,7 @@ function Fila({ f, activa, onClick, marcada }: { f: ScraperFila; activa: boolean
       {!seleccionando && activa && (
         <span className="absolute top-2.5 bottom-2.5 left-0 w-1 rounded-r-full bg-accent shadow-[0_0_12px_rgba(240,165,74,0.8)]" />
       )}
-      <div className="h-[68px] w-12 shrink-0 overflow-hidden rounded-xl bg-ink-800 shadow-[0_8px_18px_-4px_rgba(0,0,0,0.8)] ring-1 ring-white/10 transition-transform duration-200 group-hover:scale-105">
+      <div className="h-[54px] w-9 shrink-0 overflow-hidden rounded-lg bg-ink-800 shadow-[0_8px_18px_-4px_rgba(0,0,0,0.8)] ring-1 ring-white/10 transition-transform duration-200 group-hover:scale-105">
         {f.poster ? (
           <img src={img.poster(f.id, 120, f.arte_actualizado)} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : (
@@ -102,12 +102,12 @@ function Fila({ f, activa, onClick, marcada }: { f: ScraperFila; activa: boolean
         <div className="truncate text-[13.5px] font-semibold leading-tight text-mist-100 group-hover:text-white">
           {f.title}
         </div>
-        <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-mist-500">
+        <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-mist-500">
           <span className="font-mono tabular-nums">{f.year ?? 's/f'}</span>
           <span className="text-mist-600">·</span>
           <span>{f.kind === 'show' ? 'Serie' : 'Película'}</span>
         </div>
-        <div className="mt-2 flex items-center gap-2">
+        <div className="mt-1 flex items-center gap-2">
           <Avance f={f} />
           {!f.tmdb_id && (
             <span className="flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[9.5px] font-bold tracking-wider text-amber-300 ring-1 ring-amber-400/30">
@@ -337,7 +337,7 @@ function Lista({ seleccion, onSelect }: { seleccion: number | null; onSelect: (f
       )}
 
       {/* Lista scrolleable estilizada */}
-      <div className="max-h-[calc(100vh-22rem)] min-h-64 space-y-1 overflow-y-auto pr-1">
+      <div className="max-h-[calc(100vh-20rem)] min-h-64 space-y-1 overflow-y-auto pr-1">
         {acumuladas.map((f) => (
           <Fila
             key={f.id}
@@ -1350,17 +1350,9 @@ export default function Scraper() {
         </>
       )}
       {/* Cabecera general de administración */}
-      <header className={EN_MWSCRAPER ? 'hidden' : 'mb-7 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-white/6 pb-6'}>
+      <header className={EN_MWSCRAPER ? 'hidden' : 'mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3'}>
         <div>
-          <div className="text-[11px] font-bold tracking-[0.2em] text-accent uppercase">
-            ADMINISTRACIÓN · CATÁLOGO & METADATOS
-          </div>
-          <h1 className="mt-1 text-[34px] sm:text-[38px] leading-none font-black tracking-tight text-white">
-            Scraper
-          </h1>
-          <p className="mt-2 hidden max-w-lg text-[13px] text-mist-400 sm:block">
-            Empareja con TMDb, completa información y arte en alta fidelidad, y organiza tu biblioteca.
-          </p>
+          <h1 className="text-[28px] leading-none font-black tracking-tight text-white">Scraper</h1>
         </div>
 
         {/* Navegación por modos */}

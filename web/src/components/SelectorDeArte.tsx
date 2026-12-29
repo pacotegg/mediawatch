@@ -1,5 +1,6 @@
 import { EN_MWSCRAPER } from '../lib/mwscraper.ts';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, img as imgs, type ImagenDisponible, type PapelArte } from '../lib/api.ts';
 
@@ -338,9 +339,12 @@ export default function SelectorDeArte({
         )}
       </div>
 
-      {/* Barra de acción flotante (dock inferior) cuando hay candidata elegida */}
-      {previa && (
-        <div className={`pointer-events-none fixed ${EN_MWSCRAPER ? 'bottom-20' : 'bottom-6'} left-1/2 z-50 w-full max-w-xl -translate-x-1/2 px-4`}>
+      {/*
+       * Barra de confirmar con una candidata elegida. Va colgada de la página y no de aquí: dentro de un panel con desenfoque, `fixed` se mide
+       * contra el panel y la barra quedaba al final de la galería, fuera de la pantalla.
+       */}
+      {previa && createPortal(
+        <div className={`pointer-events-none fixed ${EN_MWSCRAPER ? 'bottom-20' : 'bottom-6'} left-1/2 z-95 w-full max-w-xl -translate-x-1/2 px-4`}>
           <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-full bg-ink-900/95 p-2 pl-3 shadow-[0_20px_45px_-8px_rgba(0,0,0,0.9),0_0_24px_rgba(240,165,74,0.25)] ring-1 ring-white/15 backdrop-blur-2xl">
             <div className="flex min-w-0 items-center gap-3">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full ring-1 ring-accent">
@@ -375,7 +379,8 @@ export default function SelectorDeArte({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Secciones secundarias plegadas con estilo limpio */}
