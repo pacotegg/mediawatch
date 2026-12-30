@@ -17,7 +17,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, DATA_DIR } from '../config.ts';
 import { db } from '../db.ts';
-import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
+import { esperarSiHayAlguienViendo, hayAlguienViendoOPlex } from './ocupado.ts';
 import './creditos-detector.ts'; // crea la tabla pelicula_creditos
 import { adelantarPrimerRango, instantesDeSubtitulo, negroPlausible, primerNegro, ultimoDialogoAntes, type Tramo } from './creditos-afinado-puro.ts';
 
@@ -182,8 +182,8 @@ export function afinarPeliculas(): number {
     try {
       for (const c of lista) {
         if (jobAfinado.parando) break;
-        jobAfinado.esperando = hayAlguienViendo();
-        const sigue = await esperarSiHayAlguienViendo(() => !jobAfinado.parando);
+        jobAfinado.esperando = hayAlguienViendoOPlex();
+        const sigue = await esperarSiHayAlguienViendo(() => !jobAfinado.parando, hayAlguienViendoOPlex);
         jobAfinado.esperando = false;
         if (!sigue) break;
         jobAfinado.actual = c.title;

@@ -40,6 +40,12 @@ export function marcarActividad() {
   }
 }
 
+/** Si se está viendo algo en Plex, que lee el mismo disco. Solo frena los lotes largos, no lo que pide una persona. */
+let plexViendo = false;
+export function anotarViendoPlex(viendo: boolean) { plexViendo = viendo; }
+/** Lo mismo que `hayAlguienViendo`, contando también Plex: para las tandas largas (cabeceras, créditos y miniaturas). */
+export const hayAlguienViendoOPlex = () => plexViendo || hayAlguienViendo();
+
 export function hayAlguienViendo(): boolean {
   let senal = ultimaSenal;
   try {
@@ -69,8 +75,8 @@ export function hayAlguienViendoEn(ruta: string): boolean {
  * Espera a que la casa se quede tranquila. Devuelve false si le dicen que pare
  * mientras espera, para que el lote pueda cortar sin terminar la pieza.
  */
-export async function esperarSiHayAlguienViendo(sigueEnMarcha: () => boolean): Promise<boolean> {
-  while (hayAlguienViendo()) {
+export async function esperarSiHayAlguienViendo(sigueEnMarcha: () => boolean, hay = hayAlguienViendo): Promise<boolean> {
+  while (hay()) {
     if (!sigueEnMarcha()) return false;
     await new Promise((r) => setTimeout(r, 30_000));
   }

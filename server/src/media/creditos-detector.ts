@@ -7,7 +7,7 @@ import { ROOT, config } from '../config.ts';
 import { db } from '../db.ts';
 import { fusionarNombresConTiemposLocales, obtenerCapitulosBd, sonCapitulosGenericos } from './chapterdb.ts';
 import { creditosDePelicula, type RangoCreditos } from './creditos-pelicula.ts';
-import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
+import { esperarSiHayAlguienViendo, hayAlguienViendoOPlex } from './ocupado.ts';
 import { mediaInfo } from './probe.ts';
 
 /**
@@ -38,8 +38,8 @@ type Tramo = { start_s: number; end_s: number };
 function rangosDetectados(itemId: number): RangoCreditos[] | null {
   const fila = db.prepare('SELECT rangos, metodo FROM pelicula_creditos WHERE item_id = ?').get(itemId) as { rangos: string; metodo?: string } | undefined;
   if (!fila) return null;
-  const conf = fila.metodo === 'manual' ? 100 : fila.metodo === 'introdb' ? 85 : fila.metodo === 'capitulo' ? 95 : fila.metodo === 'ultimo-capitulo' ? 70 : 80;
-  const source = (fila.metodo === 'manual' ? 'manual' : fila.metodo === 'capitulo' ? 'capitulo' : fila.metodo === 'ultimo-capitulo' ? 'ultimo-capitulo' : 'texto-sube') as RangoCreditos['source'];
+  const conf = fila.metodo === 'manual' ? 100 : fila.metodo === 'introdb' ? 85 : fila.metodo === 'plex' ? 80 : fila.metodo === 'capitulo' ? 95 : fila.metodo === 'ultimo-capitulo' ? 70 : 80;
+  const source = (fila.metodo === 'manual' ? 'manual' : fila.metodo === 'capitulo' ? 'capitulo' : fila.metodo === 'ultimo-capitulo' ? 'ultimo-capitulo' : fila.metodo === 'plex' ? 'plex' : 'texto-sube') as RangoCreditos['source'];
   try {
     return (JSON.parse(fila.rangos) as Tramo[]).map((r) => ({
       kind: 'credits',
@@ -214,8 +214,8 @@ export function detectarPeliculas(ids?: number[]): number {
     try {
       for (const p of lista) {
         if (jobPeliculas.parando) break;
-        jobPeliculas.esperando = hayAlguienViendo();
-        const sigue = await esperarSiHayAlguienViendo(() => !jobPeliculas.parando);
+        jobPeliculas.esperando = hayAlguienViendoOPlex();
+        const sigue = await esperarSiHayAlguienViendo(() => !jobPeliculas.parando, hayAlguienViendoOPlex);
         jobPeliculas.esperando = false;
         if (!sigue) break;
         jobPeliculas.actual = p.title;

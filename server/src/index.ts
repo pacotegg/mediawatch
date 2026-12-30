@@ -1,5 +1,7 @@
 import { appendFile, appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -12,7 +14,7 @@ import { hayAlguienViendo } from './media/ocupado.ts';
 import { comprimirImagenesDeLaBiblioteca } from './media/imagenes-webp.ts';
 import { generarLote, limpiarHuerfanas as limpiarTrickplayHuerfano, lote as loteMiniaturas, reanudarLoteSiPendiente } from './media/trickplay.ts';
 import { detectarTodas, job as jobCabeceras, temporadasPendientes } from './media/intros.ts';
-import { reanudarAfinadoSiPendiente, revisarAfinadas } from './media/creditos-afinado.ts';
+import { jobAfinado, reanudarAfinadoSiPendiente, revisarAfinadas } from './media/creditos-afinado.ts';
 import animeRoutes from './routes/anime.ts';
 import actividadRoutes from './routes/actividad.ts';
 import historialRoutes from './routes/historial.ts';
@@ -43,7 +45,8 @@ import { compararFotos, escaneoAvanza, escaneoFallido, escaneoIniciado, escaneoT
 import { medirPendientes } from './media/medir-pendientes.ts';
 import { marcarCambioBiblioteca } from './media/version-biblioteca.ts';
 import { arrancarVigilante } from './scanner/vigilante.ts';
-import { procesarWebhookPlex } from './media/plex.ts';
+import { mirarSiVenPlex, procesarWebhookPlex } from './media/plex.ts';
+import { jobPeliculas } from './media/creditos-detector.ts';
 
 /*
  * `server.log` y `server.err` se abren en modo añadir y no llevaban hora: un
@@ -478,10 +481,20 @@ function medirTrasEscanear(carpetas?: string[]) {
  * se hacía a mano desde Ajustes. Primero lo corto y luego lo largo, de uno en uno; los dos esperan si alguien ve algo.
  */
 let preparando = false;
+// Los lotes largos también esperan si alguien ve algo en Plex, que lee el mismo disco. Cada 15 s y solo con uno en marcha.
+setInterval(() => {
+  if (jobCabeceras.running || loteMiniaturas.running || jobPeliculas.running || jobAfinado.running) void mirarSiVenPlex();
+}, 15_000).unref();
 async function prepararLoNuevo(): Promise<void> {
   if (preparando || jobCabeceras.running || loteMiniaturas.running) return;
   preparando = true;
   try {
+    await mirarSiVenPlex();
+    // Lo que Plex ya sabe, antes que nada: son segundos y ahorra analizar esos episodios. Si falla, se sigue sin ello.
+    if (config.plexDb) {
+      await promisify(execFile)(process.execPath, [join(ROOT, 'server', 'src', 'cli', 'marcas-plex.ts')], { windowsHide: true, timeout: 5 * 60_000 })
+        .then(({ stdout }) => console.log(`[marcas-plex] ${stdout.trim()}`), (e) => console.error('[marcas-plex]', (e as Error).message));
+    }
     if (temporadasPendientes().length) {
       detectarTodas();
       while (jobCabeceras.running) await new Promise((r) => setTimeout(r, 5000));

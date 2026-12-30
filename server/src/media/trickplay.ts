@@ -8,7 +8,7 @@ import { db } from '../db.ts';
 import { apuntarAnalisis, sinAnalizar } from './analisis.ts';
 import { existe } from './images.ts';
 import { clavesDeMkv } from './indice-mkv.ts';
-import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
+import { esperarSiHayAlguienViendo, hayAlguienViendoOPlex } from './ocupado.ts';
 
 const run = promisify(execFile);
 const ROOT = join(DATA_DIR, 'trickplay');
@@ -66,7 +66,7 @@ async function keyframeTimes(path: string): Promise<number[]> {
   // Listar los paquetes de vídeo lee casi la película entera del mismo disco que sirve el vídeo: igual que con ffmpeg,
   // si alguien se pone a ver algo se corta (la pieza se repite después, ver generarLote).
   const parar = new AbortController();
-  const vigilante = setInterval(() => { if (hayAlguienViendo()) parar.abort(); }, 4000);
+  const vigilante = setInterval(() => { if (hayAlguienViendoOPlex()) parar.abort(); }, 4000);
   let stdout: string;
   try {
     ({ stdout } = await run(
@@ -187,7 +187,7 @@ export function generate(fileId: number): Promise<TrickplayManifest | null> {
        * tanda. Quien esta viendo algo manda.
        */
       const vigilante = setInterval(() => {
-        if (hayAlguienViendo()) {
+        if (hayAlguienViendoOPlex()) {
           clearInterval(vigilante);
           proc.kill('SIGKILL');
         }
@@ -196,7 +196,7 @@ export function generate(fileId: number): Promise<TrickplayManifest | null> {
       proc.on('close', (code) => {
         clearInterval(vigilante);
         if (code === 0) resolve();
-        else reject(new Error(hayAlguienViendo() ? 'cortado: hay alguien viendo algo' : `ffmpeg salió con ${code}`));
+        else reject(new Error(hayAlguienViendoOPlex() ? 'cortado: hay alguien viendo algo' : `ffmpeg salió con ${code}`));
       });
       proc.on('error', (err) => {
         clearInterval(vigilante);
@@ -206,7 +206,7 @@ export function generate(fileId: number): Promise<TrickplayManifest | null> {
 
     // Un corte a la mitad deja hojas sueltas: se tiran para que la proxima vez
     // se rehaga entera y no quede media pelicula con miniaturas.
-    if (hayAlguienViendo()) {
+    if (hayAlguienViendoOPlex()) {
       rmSync(dir, { recursive: true, force: true });
       return null;
     }
@@ -398,8 +398,8 @@ export async function generarLote(todo = false, solo = false): Promise<number> {
       if (lote.parando) break;
       // Leer los fotogramas clave de una película entera deja sin datos al
       // vídeo que se esté sirviendo del mismo disco: se espera.
-      lote.esperando = hayAlguienViendo();
-      if (!(await esperarSiHayAlguienViendo(() => !lote.parando))) break;
+      lote.esperando = hayAlguienViendoOPlex();
+      if (!(await esperarSiHayAlguienViendo(() => !lote.parando, hayAlguienViendoOPlex))) break;
       lote.esperando = false;
       lote.actual = f.nombre;
       try {
@@ -439,7 +439,7 @@ export async function generarLote(todo = false, solo = false): Promise<number> {
 
 /** Que la tanda automática no lo repita cada noche. Si lo que pasó es que alguien se puso a ver algo, no es un fallo. */
 function apuntarFallo(fileId: number): void {
-  if (hayAlguienViendo()) return;
+  if (hayAlguienViendoOPlex()) return;
   const f = db.prepare('SELECT path, size FROM media_files WHERE id = ?').get(fileId) as { path: string; size: number | null } | undefined;
   if (f && existsSync(f.path)) apuntarAnalisis('miniaturas', [f]);
 }

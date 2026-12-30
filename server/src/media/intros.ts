@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { ROOT, config } from '../config.ts';
 import { db } from '../db.ts';
 import { apuntarAnalisis, sinAnalizar } from './analisis.ts';
-import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
+import { esperarSiHayAlguienViendo, hayAlguienViendoOPlex } from './ocupado.ts';
 
 const run = promisify(execFile);
 const SCRIPT = join(ROOT, 'server', 'scripts', 'intros.py');
@@ -221,8 +221,8 @@ export function detectarTodas(soloNuevas = true) {
       for (const serie of pendientes) {
         if (job.parando) break;
         // Nadie analiza nada mientras se ve una película: comparten disco.
-        job.esperando = hayAlguienViendo();
-        if (!(await esperarSiHayAlguienViendo(() => !job.parando))) break;
+        job.esperando = hayAlguienViendoOPlex();
+        if (!(await esperarSiHayAlguienViendo(() => !job.parando, hayAlguienViendoOPlex))) break;
         job.esperando = false;
         job.showId = serie.id;
         job.showTitle = serie.title;
@@ -232,8 +232,8 @@ export function detectarTodas(soloNuevas = true) {
           for (const tipo of tipos) {
             job.kind = tipo;
             // También entre temporadas: una serie larga son horas de disco.
-            job.esperando = hayAlguienViendo();
-            if (!(await esperarSiHayAlguienViendo(() => !job.parando))) break;
+            job.esperando = hayAlguienViendoOPlex();
+            if (!(await esperarSiHayAlguienViendo(() => !job.parando, hayAlguienViendoOPlex))) break;
             job.esperando = false;
             try {
               job.found += await detectSeason(serie.id, season, tipo, soloNuevas);

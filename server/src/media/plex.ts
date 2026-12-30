@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { db } from '../db.ts';
 import { config } from '../config.ts';
 import { anotarPlex, puntosDe } from './cupo.ts';
+import { anotarViendoPlex } from './ocupado.ts';
 
 let plexDbInstancia: DatabaseSync | null = null;
 function getPlexDb(): DatabaseSync | null {
@@ -97,6 +98,20 @@ export async function mirarPlex(): Promise<void> {
     console.log(`[cupo] Plex no contesta: ${(e as Error).message}`);
   }
   anotarPlex(puntos);
+}
+
+/** Apunta si alguien está viendo algo en Plex (una pausa no cuenta). Si no contesta, cuenta como que no: Plex parado no lee el disco. */
+export async function mirarSiVenPlex(): Promise<void> {
+  const token = traerTokenLocal();
+  if (!token) return;
+  try {
+    const r = await fetch(plexBaseUrl() + '/status/sessions', { headers: { Accept: 'application/json', 'X-Plex-Token': token }, signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const sesiones = ((await r.json()) as { MediaContainer?: { Metadata?: { Player?: { state?: string } }[] } }).MediaContainer?.Metadata ?? [];
+    anotarViendoPlex(sesiones.some((s) => s.Player?.state !== 'paused'));
+  } catch {
+    anotarViendoPlex(false);
+  }
 }
 
 const ratingKeyCache = new Map<string, number>();
