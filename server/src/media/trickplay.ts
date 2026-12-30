@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR, config } from '../config.ts';
 import { db } from '../db.ts';
+import { apuntarAnalisis, sinAnalizar } from './analisis.ts';
 import { existe } from './images.ts';
+import { clavesDeMkv } from './indice-mkv.ts';
 import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
 
 const run = promisify(execFile);
@@ -113,12 +115,15 @@ export function generate(fileId: number): Promise<TrickplayManifest | null> {
     const file = db.prepare('SELECT path FROM media_files WHERE id = ?').get(fileId) as { path: string } | undefined;
     if (!file) return null;
 
-    const keys = await keyframeTimes(file.path);
-    if (keys.length < 2) return null;
+    // Cuántos fotogramas clave hay: lo dice el índice del MKV en 0,06 s; con ffprobe había que leer la película entera
+    // (15-26 s con 3-4 GB, y salía el mismo número). Lo que no trae índice, como antes.
+    const enIndice = (await clavesDeMkv(file.path).catch(() => null))?.length ?? 0;
+    const claves = enIndice > 1 ? enIndice : (await keyframeTimes(file.path)).length;
+    if (claves < 2) return null;
 
     // Only used to decide how much to thin out; the authoritative timestamps
     // come from ffmpeg itself below.
-    const stride = Math.max(1, Math.ceil(keys.length / MAX_TILES));
+    const stride = Math.max(1, Math.ceil(claves / MAX_TILES));
 
     const dir = dirFor(fileId);
     mkdirSync(dir, { recursive: true });
@@ -284,9 +289,11 @@ const PENDIENTE = join(DATA_DIR, 'trickplay-lote.json');
 export function reanudarLoteSiPendiente(): void {
   if (!existsSync(PENDIENTE) || lote.running) return;
   try {
-    const { todo } = JSON.parse(readFileSync(PENDIENTE, 'utf8')) as { todo?: boolean };
-    const total = generarLote(Boolean(todo));
-    console.log(`[miniaturas] reanudado el lote pendiente: ${total} por hacer`);
+    const { todo, solo } = JSON.parse(readFileSync(PENDIENTE, 'utf8')) as { todo?: boolean; solo?: boolean };
+    generarLote(Boolean(todo), Boolean(solo)).then(
+      (total) => console.log(`[miniaturas] reanudado el lote pendiente: ${total} por hacer`),
+      (err) => console.error('[miniaturas] no se pudo reanudar el lote:', (err as Error).message),
+    );
   } catch (err) {
     console.error('[miniaturas] no se pudo reanudar el lote:', (err as Error).message);
   }
@@ -306,7 +313,7 @@ const UNIONES = `LEFT JOIN items i ON i.id = f.item_id
                  LEFT JOIN episodes e ON e.id = f.episode_id
                  LEFT JOIN items s ON s.id = e.show_id`;
 
-function porHacer(todo: boolean): { id: number; nombre: string }[] {
+async function porHacer(todo: boolean, solo: boolean): Promise<{ id: number; nombre: string }[]> {
   type Fila = { id: number; nombre: string | null };
   const filas: Fila[] = [];
 
@@ -337,34 +344,50 @@ function porHacer(todo: boolean): { id: number; nombre: string }[] {
   if (todo) {
     filas.push(
       ...(db
-        .prepare(`SELECT f.id, ${NOMBRE} FROM media_files f ${UNIONES} WHERE f.duration > 300 ORDER BY f.id`)
+        .prepare(`SELECT f.id, ${NOMBRE} FROM media_files f ${UNIONES} WHERE f.duration > 300${solo ? ' AND ' + sinAnalizar('miniaturas') : ''} ORDER BY f.id`)
         .all() as Fila[]),
     );
   }
 
   const vistos: Record<number, boolean> = {};
+  const unicas = filas.filter((f) => !vistos[f.id] && (vistos[f.id] = true));
+  // Solo mirar si existe, y sin parar el servidor: de una en una y a la espera del disco eran 2 s congelado (5.742 ficheros).
+  const hecha: boolean[] = [];
+  for (let i = 0; i < unicas.length; i += 64) {
+    hecha.push(...(await Promise.all(unicas.slice(i, i + 64).map((f) => existe(manifestFor(f.id))))));
+  }
   const salida: { id: number; nombre: string }[] = [];
-  for (const f of filas) {
-    if (vistos[f.id]) continue;
-    vistos[f.id] = true;
-    // Solo mirar si existe: parsear miles de manifests aquí congelaba el servidor al arrancar el lote.
-    if (existsSync(manifestFor(f.id))) continue;
+  for (const [i, f] of unicas.entries()) {
+    if (hecha[i]) continue;
     salida.push({ id: f.id, nombre: f.nombre ?? String(f.id) });
     if (!todo && salida.length >= 60) break;
   }
   return salida;
 }
 
-export function generarLote(todo = false) {
+/** `solo`: lo lanza el servidor por su cuenta; se salta los ficheros de los que ya se vio que no salen. */
+export async function generarLote(todo = false, solo = false): Promise<number> {
   if (lote.running) throw new Error('Ya hay miniaturas generándose');
-  const pendientes = porHacer(todo);
+  lote.running = true;
+  let pendientes: { id: number; nombre: string }[];
+  try {
+    pendientes = await porHacer(todo, solo);
+  } catch (err) {
+    lote.running = false;
+    throw err;
+  }
+  if (!pendientes.length) {
+    lote.running = false;
+    rmSync(PENDIENTE, { force: true });
+    return 0;
+  }
 
   Object.assign(lote, {
     running: true, total: pendientes.length, hechas: 0, fallos: 0, actual: '', parando: false, esperando: false, finishedAt: null,
   });
 
   try {
-    writeFileSync(PENDIENTE, JSON.stringify({ todo, desde: new Date().toISOString() }));
+    writeFileSync(PENDIENTE, JSON.stringify({ todo, solo, desde: new Date().toISOString() }));
   } catch {
     // Sin el apunte solo se pierde la reanudación automática.
   }
@@ -382,7 +405,10 @@ export function generarLote(todo = false) {
       try {
         const hecho = await generate(f.id);
         if (hecho) lote.hechas++;
-        else lote.fallos++;
+        else {
+          lote.fallos++;
+          apuntarFallo(f.id);
+        }
       } catch (err) {
         const motivo = (err as Error).message;
         // Cortar porque alguien se ha puesto a ver algo no es un fallo: se repite esta misma
@@ -394,6 +420,7 @@ export function generarLote(todo = false) {
           continue;
         }
         lote.fallos++;
+        apuntarFallo(f.id);
         console.error('[miniaturas]', f.nombre, motivo);
       }
     }
@@ -408,6 +435,13 @@ export function generarLote(todo = false) {
   });
 
   return lote.total;
+}
+
+/** Que la tanda automática no lo repita cada noche. Si lo que pasó es que alguien se puso a ver algo, no es un fallo. */
+function apuntarFallo(fileId: number): void {
+  if (hayAlguienViendo()) return;
+  const f = db.prepare('SELECT path, size FROM media_files WHERE id = ?').get(fileId) as { path: string; size: number | null } | undefined;
+  if (f && existsSync(f.path)) apuntarAnalisis('miniaturas', [f]);
 }
 
 /**

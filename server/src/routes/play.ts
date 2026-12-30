@@ -25,7 +25,7 @@ import { capitulosDentro, fotoCapitulo } from '../media/foto-capitulo.ts';
 import { cobertura, generarLote, lote, pararLote, readManifest, hojaServible } from '../media/trickplay.ts';
 import { marcarActividad } from '../media/ocupado.ts';
 import { extraPorId, extrasDe, guardarProgresoExtra, miniatura, extrasTmdb, descargarExtraTmdb, actualizarTipoExtra, actualizarExtra, identificarExtrasDeItem, identificarExtrasBiblioteca } from '../media/extras.ts';
-import { detectForShow, detectarTodas, job, pararDeteccion, showsWithRanges, skipRangesFor } from '../media/intros.ts';
+import { coberturaTramos, detectForShow, detectarTodas, job, pararDeteccion, showsWithRanges, skipRangesFor } from '../media/intros.ts';
 import { creditosDeEpisodio } from '../media/creditos-episodio.ts';
 import { detectarPeliculas, jobPeliculas, pararPeliculas, resumenPeliculas, skipDePelicula } from '../media/creditos-detector.ts';
 import { jobIntroDB, pararIntroDB, sincronizarBibliotecaIntroDB } from '../media/sync-introdb.ts';
@@ -1272,7 +1272,7 @@ export default async function playRoutes(app: FastifyInstance) {
     if (!user.is_admin) return reply.code(403).send({ error: 'Solo un administrador puede generarlas' });
     const { todo } = (req.body ?? {}) as { todo?: boolean };
     try {
-      const total = generarLote(Boolean(todo));
+      const total = await generarLote(Boolean(todo));
       return { started: true, total };
     } catch (err) {
       return reply.code(409).send({ error: (err as Error).message });
@@ -1348,7 +1348,7 @@ export default async function playRoutes(app: FastifyInstance) {
   // La lista de series con tramos lleva títulos: un perfil infantil no debe ver los de adultos.
   app.get('/api/skip/status', async (req) => {
     const user = currentUser(req);
-    return { job, shows: (showsWithRanges() as { id: number }[]).filter((s) => itemPermitido(s.id, user)) };
+    return { job, cobertura: coberturaTramos(), shows: (showsWithRanges() as { id: number }[]).filter((s) => itemPermitido(s.id, user)) };
   });
 
   app.post('/api/skip/detect', async (req, reply) => {

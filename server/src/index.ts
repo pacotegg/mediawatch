@@ -10,7 +10,8 @@ import { limpiarCache as limpiarCacheImagenes } from './media/images.ts';
 import { probarPlacebo } from './media/tono.ts';
 import { hayAlguienViendo } from './media/ocupado.ts';
 import { comprimirImagenesDeLaBiblioteca } from './media/imagenes-webp.ts';
-import { limpiarHuerfanas as limpiarTrickplayHuerfano, reanudarLoteSiPendiente } from './media/trickplay.ts';
+import { generarLote, limpiarHuerfanas as limpiarTrickplayHuerfano, lote as loteMiniaturas, reanudarLoteSiPendiente } from './media/trickplay.ts';
+import { detectarTodas, job as jobCabeceras, temporadasPendientes } from './media/intros.ts';
 import { reanudarAfinadoSiPendiente, revisarAfinadas } from './media/creditos-afinado.ts';
 import animeRoutes from './routes/anime.ts';
 import actividadRoutes from './routes/actividad.ts';
@@ -472,6 +473,27 @@ function medirTrasEscanear(carpetas?: string[]) {
     .then(() => (config.gestionarNfo ? revisarEnWorker(carpetas) : undefined)).catch((e) => console.error('[gestor]', (e as Error).message));
 }
 
+/**
+ * Lo que un vídeo nuevo necesita para verse bien: dónde están la cabecera y los créditos, y las miniaturas de la barra. Antes solo
+ * se hacía a mano desde Ajustes. Primero lo corto y luego lo largo, de uno en uno; los dos esperan si alguien ve algo.
+ */
+let preparando = false;
+async function prepararLoNuevo(): Promise<void> {
+  if (preparando || jobCabeceras.running || loteMiniaturas.running) return;
+  preparando = true;
+  try {
+    if (temporadasPendientes().length) {
+      detectarTodas();
+      while (jobCabeceras.running) await new Promise((r) => setTimeout(r, 5000));
+    }
+    if (loteMiniaturas.running) return;
+    const n = await generarLote(true, true);
+    if (n) console.log(`[miniaturas] tanda automática: ${n} por hacer`);
+  } finally {
+    preparando = false;
+  }
+}
+
 let escaneando = false;
 /**
  * `carpetas`: escaneo PARCIAL, solo esas carpetas de esa biblioteca (lo que pide el vigilante).
@@ -504,6 +526,7 @@ async function escanearSiToca(motivo: string, solo?: string[], carpetas?: string
     // Identificación automática de títulos nuevos sin .nfo (por TMDb o por ID en carpeta)
     void identificarPendientes().catch((e) => console.error('[identificar]', (e as Error).message));
     medirTrasEscanear(parcial ? carpetas : undefined);
+    void prepararLoNuevo().catch((e) => console.error('[preparar]', (e as Error).message));
   } catch (err) {
     console.error('[escaneo] fallo:', (err as Error).message);
   } finally {

@@ -81,6 +81,7 @@ export type EstadoEscaneo = {
   scanning: boolean;
   progreso: { library: string; done: number; total: number; current: string } | null;
   ultimo: {
+    fin: string;
     ok: boolean;
     error: string | null;
     resultados: { name: string; count: number }[];
@@ -442,7 +443,7 @@ export const api = {
   miniaturas: (todo = false) => pedir<{ started: boolean; total: number }>('/api/trickplay/lote', { method: 'POST', body: JSON.stringify({ todo }) }),
   pararMiniaturas: () => pedir<{ parando: boolean }>('/api/trickplay/parar', { method: 'POST', body: '{}' }),
   estadoMiniaturas: () =>
-    pedir<{ lote: { running: boolean; total: number; hechas: number; fallos: number; actual: string } }>('/api/trickplay/estado'),
+    pedir<{ lote: { running: boolean; total: number; hechas: number; fallos: number; actual: string; esperando?: boolean }; cobertura: { hechas: number; total: number } }>('/api/trickplay/estado'),
   notasOmdb: () => pedir<{ started: boolean; total: number }>('/api/omdb/rellenar', { method: 'POST', body: '{}' }),
   pararOmdb: () => pedir<{ parando: boolean }>('/api/omdb/parar', { method: 'POST', body: '{}' }),
   capitulosLanzar: () => pedir<{ lanzado: boolean }>('/api/mantenimiento/capitulos', { method: 'POST', body: '{}' }),
@@ -478,7 +479,7 @@ export const api = {
       '/api/omdb/estado',
     ),
   estadoCabeceras: () =>
-    pedir<{ job: { running: boolean; showTitle: string; season: number | null; kind: string; found: number; total: number; hechas: number } }>(
+    pedir<{ job: { running: boolean; showTitle: string; season: number | null; kind: string; found: number; total: number; hechas: number; esperando?: boolean }; cobertura?: { episodios: number; cabeceras: number; creditos: number } }>(
       '/api/skip/status',
     ),
   detectarCreditosPeliculas: () => pedir<{ started: boolean; total: number }>('/api/skip/peliculas/detectar', { method: 'POST', body: '{}' }),

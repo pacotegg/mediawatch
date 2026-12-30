@@ -33,7 +33,7 @@ import './filtros.ts';
 import './vuelo-cartel.ts';
 
 /* La misma que `version` de public/config.xml: al subirla, subir las dos. */
-export const VERSION_APP = '3.70.0';
+export const VERSION_APP = '3.71.0';
 
 /*
  * El móvil como mando.

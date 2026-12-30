@@ -115,7 +115,7 @@ export function pantallaAjustes(pestanaInicial?: string) {
   ];
   if (soyAdmin) {
     paneles.push(
-      { id: 'biblioteca', titulo: tr('Biblioteca', 'Library'), cuerpo: grupo(tr('Tareas de la biblioteca', 'Library tasks'), filasTareas(biblioteca)) },
+      { id: 'biblioteca', titulo: tr('Biblioteca', 'Library'), cuerpo: biblioteca.map((g) => grupo(g.titulo, filasTareas(g.tareas))).join('') },
       {
         id: 'servidor',
         titulo: tr('Servidor', 'Server'),
@@ -157,7 +157,7 @@ export function pantallaAjustes(pestanaInicial?: string) {
 
   const consultar: { [id: string]: () => void } = {};
   if (soyAdmin) {
-    consultar.biblioteca = conectarTareas(biblioteca);
+    consultar.biblioteca = conectarTareas(biblioteca.reduce<Parameters<typeof conectarTareas>[0]>((t, g) => t.concat(g.tareas), []));
     const mirarServidor = conectarTareas(delServidor);
     consultar.servidor = () => { mirarServidor(); ponerAvisos(); };
   }

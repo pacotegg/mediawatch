@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 // reventaba con «config is not defined» en cuanto se lanzaba.
 import { ROOT, config } from '../config.ts';
 import { db } from '../db.ts';
+import { apuntarAnalisis, sinAnalizar } from './analisis.ts';
 import { esperarSiHayAlguienViendo, hayAlguienViendo } from './ocupado.ts';
 
 const run = promisify(execFile);
@@ -65,12 +66,13 @@ export function pararDeteccion() {
 
 type Detected = { episodeId: number; tipo: string; startS: number; endS: number; confianza: number };
 
-async function detectSeason(showId: number, season: number, kind: 'cabecera' | 'creditos'): Promise<number> {
+/** `soloFaltan`: guarda solo lo que no se sabía; un tramo que ya estaba (de IntroDB, puesto a mano) no se toca. */
+async function detectSeason(showId: number, season: number, kind: 'cabecera' | 'creditos', soloFaltan = false): Promise<number> {
   const episodes = db
-    .prepare(`SELECT e.id AS episodeId, f.path, f.duration
+    .prepare(`SELECT e.id AS episodeId, f.path, f.size, f.duration
               FROM episodes e JOIN media_files f ON f.episode_id = e.id
               WHERE e.show_id = ? AND e.season = ? ORDER BY e.episode`)
-    .all(showId, season) as { episodeId: number; path: string; duration: number | null }[];
+    .all(showId, season) as { episodeId: number; path: string; size: number | null; duration: number | null }[];
 
   if (episodes.length < 2) return 0;
 
@@ -108,6 +110,7 @@ async function detectSeason(showId: number, season: number, kind: 'cabecera' | '
       // Sin motivo legible es una averia de verdad: que suba y se registre.
       if (!motivo) throw err;
       console.log(`[cabeceras] ${kind} sin resultado en temporada ${season}: ${motivo}`);
+      apuntarAnalisis(kind, episodes);
       return 0;
     }
 
@@ -116,16 +119,16 @@ async function detectSeason(showId: number, season: number, kind: 'cabecera' | '
 
     const insert = db.prepare(`INSERT INTO skip_ranges (episode_id, kind, start_s, end_s, confidence, created_at)
                                VALUES (?,?,?,?,?,?)
-                               ON CONFLICT(episode_id, kind) DO UPDATE SET
+                               ON CONFLICT(episode_id, kind) ${soloFaltan ? 'DO NOTHING' : `DO UPDATE SET
                                  start_s = excluded.start_s, end_s = excluded.end_s,
-                                 confidence = excluded.confidence, created_at = excluded.created_at`);
+                                 confidence = excluded.confidence, created_at = excluded.created_at`}`);
     const now = new Date().toISOString();
     let saved = 0;
     for (const r of parsed as Detected[]) {
-      if (r.endS - r.startS < 10) continue;
-      insert.run(r.episodeId, kind === 'cabecera' ? 'intro' : 'credits', r.startS, r.endS, r.confianza, now);
-      saved++;
+      if (r.endS - r.startS < (kind === 'cabecera' ? 5 : 10)) continue;
+      saved += Number(insert.run(r.episodeId, kind === 'cabecera' ? 'intro' : 'credits', r.startS, r.endS, r.confianza, now).changes);
     }
+    apuntarAnalisis(kind, episodes);
     return saved;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -167,30 +170,45 @@ export function detectForShow(showId: number, kind: 'cabecera' | 'creditos') {
   });
 }
 
+type Pendiente = { id: number; title: string; temporadas: { season: number; tipos: ('cabecera' | 'creditos')[] }[] };
+
+/**
+ * Qué temporadas falta analizar, y de qué. Por episodio y no por serie: antes bastaba un solo tramo en una serie para no volver
+ * a mirarla nunca, y las temporadas y episodios nuevos se quedaban sin cabecera para siempre (30/12/2026).
+ */
+export function temporadasPendientes(soloNuevas = true): Pendiente[] {
+  const falta = (tipo: 'cabecera' | 'creditos', kind: string) =>
+    `SUM(NOT EXISTS (SELECT 1 FROM skip_ranges r WHERE r.episode_id = e.id AND r.kind = '${kind}') AND ${sinAnalizar(tipo)})`;
+  const filas = db
+    .prepare(`SELECT s.id, s.title, e.season, ${falta('cabecera', 'intro')} AS cabecera, ${falta('creditos', 'credits')} AS creditos
+                FROM items s JOIN episodes e ON e.show_id = s.id JOIN media_files f ON f.episode_id = e.id
+               WHERE s.kind = 'show'
+               GROUP BY s.id, e.season HAVING COUNT(DISTINCT e.id) >= 2
+               ORDER BY s.title, s.id, e.season`)
+    .all() as { id: number; title: string; season: number; cabecera: number; creditos: number }[];
+  const series: Pendiente[] = [];
+  for (const f of filas) {
+    const tipos = (['cabecera', 'creditos'] as const).filter((t) => !soloNuevas || f[t] > 0);
+    if (!tipos.length) continue;
+    let serie = series[series.length - 1];
+    if (!serie || serie.id !== f.id) series.push(serie = { id: f.id, title: f.title, temporadas: [] });
+    serie.temporadas.push({ season: f.season, tipos });
+  }
+  return series;
+}
+
 /**
  * Recorre la biblioteca entera buscando cabecera y creditos.
  *
  * Es trabajo caro: hay que sacar la huella acustica de cada episodio con
  * ffmpeg, y son 3808. Por eso va serie a serie, en segundo plano, se puede
- * parar, y se salta las temporadas que ya tienen resultados: relanzarlo despues
- * de anadir una serie nueva cuesta solo esa serie.
+ * parar, y solo mira las temporadas con algo por saber: relanzarlo despues
+ * de anadir una temporada nueva cuesta solo esa temporada.
  */
 export function detectarTodas(soloNuevas = true) {
   if (job.running) throw new Error('Ya hay una detección en curso');
 
-  const series = db
-    .prepare(`SELECT s.id, s.title FROM items s
-               WHERE s.kind = 'show'
-                 AND (SELECT COUNT(*) FROM episodes e WHERE e.show_id = s.id) >= 2
-               ORDER BY s.title`)
-    .all() as { id: number; title: string }[];
-
-  const hechas = new Set(
-    (db
-      .prepare(`SELECT DISTINCT e.show_id AS id FROM skip_ranges r JOIN episodes e ON e.id = r.episode_id`)
-      .all() as { id: number }[]).map((r) => r.id),
-  );
-  const pendientes = soloNuevas ? series.filter((s) => !hechas.has(s.id)) : series;
+  const pendientes = temporadasPendientes(soloNuevas);
 
   Object.assign(job, {
     running: true, showId: null, showTitle: '', season: null, kind: 'todo',
@@ -208,16 +226,17 @@ export function detectarTodas(soloNuevas = true) {
         job.esperando = false;
         job.showId = serie.id;
         job.showTitle = serie.title;
-        const temporadas = db
-          .prepare('SELECT DISTINCT season FROM episodes WHERE show_id = ? ORDER BY season')
-          .all(serie.id) as { season: number }[];
-        for (const { season } of temporadas) {
+        for (const { season, tipos } of serie.temporadas) {
           if (job.parando) break;
           job.season = season;
-          for (const tipo of ['cabecera', 'creditos'] as const) {
+          for (const tipo of tipos) {
             job.kind = tipo;
+            // También entre temporadas: una serie larga son horas de disco.
+            job.esperando = hayAlguienViendo();
+            if (!(await esperarSiHayAlguienViendo(() => !job.parando))) break;
+            job.esperando = false;
             try {
-              job.found += await detectSeason(serie.id, season, tipo);
+              job.found += await detectSeason(serie.id, season, tipo, soloNuevas);
             } catch (err) {
               // Una serie que falla no puede llevarse por delante el recorrido.
               console.error('[cabeceras]', serie.title, season, tipo, (err as Error).message);
@@ -236,6 +255,18 @@ export function detectarTodas(soloNuevas = true) {
       console.log(`[cabeceras] terminado: ${job.hechas}/${job.total} series, ${job.found} tramos`);
     }
   });
+}
+
+/** Episodios de temporadas con dos o más (con uno solo no hay con qué comparar), y cuántos tienen cabecera o créditos. */
+export function coberturaTramos(): { episodios: number; cabeceras: number; creditos: number } {
+  const con = (kind: string) => `SUM(EXISTS (SELECT 1 FROM skip_ranges r WHERE r.episode_id = e.id AND r.kind = '${kind}'))`;
+  return db
+    .prepare(`SELECT COUNT(*) AS episodios, COALESCE(${con('intro')}, 0) AS cabeceras, COALESCE(${con('credits')}, 0) AS creditos
+                FROM episodes e
+               WHERE EXISTS (SELECT 1 FROM media_files f WHERE f.episode_id = e.id)
+                 AND EXISTS (SELECT 1 FROM episodes o JOIN media_files f ON f.episode_id = o.id
+                              WHERE o.show_id = e.show_id AND o.season = e.season AND o.id <> e.id)`)
+    .get() as { episodios: number; cabeceras: number; creditos: number };
 }
 
 export function showsWithRanges() {

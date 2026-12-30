@@ -106,8 +106,21 @@ export async function pantallaPortada(volviendo = false) {
   ponerPrepararVuelta(() => { if (!portadaVale()) adelantar('portada', () => api.portada()); });
   const lienzoPortada = marco.querySelector<HTMLElement>('[data-lienzo]');
   const miRaiz = marco;
+  /*
+   * Con las filas puestas y el mando quieto, las primeras carátulas de cada una se piden y descodifican ya. Si no, se hacía al
+   * llegar a ellas: la primera bajada iba a 22 fps y con esto a 39 (QN93A, 30/12/2026).
+   */
+  const adelantarCaratulas = () => {
+    if (!lienzoPortada || !lienzoPortada.isConnected) return;
+    if (marco !== miRaiz || Date.now() - ultimaTecla < 600) { window.setTimeout(adelantarCaratulas, 400); return; }
+    const faltan = Array.prototype.slice.call(lienzoPortada.querySelectorAll('.tarjeta:nth-child(-n+9) img[data-src]'), 0, 3) as HTMLImageElement[];
+    if (!faltan.length) return;
+    faltan.forEach(pedirCaratula);
+    window.setTimeout(adelantarCaratulas, 100);
+  };
   const ponerFila = (n: number) => {
-    if (n >= filas.length || !lienzoPortada || !lienzoPortada.isConnected) return;
+    if (n >= filas.length) { adelantarCaratulas(); return; }
+    if (!lienzoPortada || !lienzoPortada.isConnected) return;
     // Con una ficha encima se espera: aquí todo se mide y se conecta en la pantalla de ahora.
     if (marco !== miRaiz) { window.setTimeout(() => ponerFila(n), 400); return; }
     lienzoPortada.insertAdjacentHTML('beforeend', filaHtml(filas[n].title, filas[n].items));

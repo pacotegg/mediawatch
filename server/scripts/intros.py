@@ -28,7 +28,11 @@ FFMPEG = os.environ.get("MEDIAWATCH_FFMPEG") or r"C:\Users\HTPC\AppData\Local\Mi
 # chromaprint emite ~8.05 valores por segundo con su configuracion por defecto.
 POR_SEGUNDO = 11025.0 / 1024 / 1.3346
 BITS_TOLERADOS = 8          # de 32; por encima de esto ya no es el mismo audio
-MIN_RACHA_S = 12.0          # una cabecera mas corta que esto no merece boton
+MIN_RACHA_S = 12.0          # con esto basta un solo par de episodios
+# Cabeceras cortas («Finales felices» da 10 s, «Como conoci a vuestra madre» 6-7): dos episodios cualesquiera comparten por
+# azar hasta 4 s, asi que se piden mas de 5,5 y que dos pares coincidan en el sitio. Medido el 30/12/2026.
+MIN_CORTA_S = 5.5
+MISMO_SITIO_S = 3.0
 
 
 POPCOUNT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
@@ -62,7 +66,7 @@ def distancias(a, b):
     return POPCOUNT[x].sum(axis=1)
 
 
-def racha_mas_larga(a, b):
+def racha_mas_larga(a, b, minimo=MIN_RACHA_S):
     """Tramo comun mas largo entre dos huellas, probando todos los desfases.
 
     Devuelve (inicio_en_a, inicio_en_b, longitud) en fotogramas.
@@ -73,7 +77,7 @@ def racha_mas_larga(a, b):
         ia = max(0, -lag)
         ib = max(0, lag)
         largo = min(n - ia, m - ib)
-        if largo < MIN_RACHA_S * POR_SEGUNDO:
+        if largo < minimo * POR_SEGUNDO:
             continue
 
         coincide = distancias(a[ia:ia + largo], b[ib:ib + largo]) <= BITS_TOLERADOS
@@ -88,6 +92,22 @@ def racha_mas_larga(a, b):
         if largos[k] > mejor[2]:
             mejor = (ia + int(inicios[k]), ib + int(inicios[k]), int(largos[k]))
     return mejor
+
+
+def elegir(encontrados, minimo=MIN_RACHA_S, cortas=False):
+    """El tramo de un episodio entre los (inicio, largo) que dieron sus pares, en segundos: (inicio, largo, pares) o None."""
+    largas = [t for t in encontrados if t[1] >= minimo]
+    if largas:
+        # La mediana aguanta mejor un par que se haya emparejado con otra cosa.
+        return float(np.median([t[0] for t in largas])), float(np.median([t[1] for t in largas])), len(largas)
+    if not cortas:
+        return None
+    # Lo corto que empieza con el fichero es el logotipo de la cadena, no la cabecera.
+    posibles = [t for t in encontrados if t[1] >= MIN_CORTA_S and t[0] >= MISMO_SITIO_S]
+    mejor = max(([t for t in posibles if abs(t[0] - c[0]) <= MISMO_SITIO_S] for c in posibles), key=len, default=[])
+    if len(mejor) < 2:
+        return None
+    return float(np.median([t[0] for t in mejor])), float(np.median([t[1] for t in mejor])), len(mejor)
 
 
 def main():
@@ -129,30 +149,31 @@ def main():
 
     # Cada episodio se compara con los siguientes; un tramo que sale en varios
     # pares y siempre por el mismo sitio es la cabecera, no una casualidad.
+    cortas = args.modo == "cabecera"
+    minimo = min(MIN_CORTA_S, args.min_segundos) if cortas else args.min_segundos
     tramos = {eid: [] for eid, _ in huellas}
     for i in range(len(huellas)):
         for j in range(i + 1, min(i + 4, len(huellas))):
             ea, ha = huellas[i]
             eb, hb = huellas[j]
-            ia, ib, largo = racha_mas_larga(ha, hb)
-            if largo >= args.min_segundos * POR_SEGUNDO:
-                tramos[ea].append((ia, largo))
-                tramos[eb].append((ib, largo))
+            ia, ib, largo = racha_mas_larga(ha, hb, minimo)
+            if largo >= minimo * POR_SEGUNDO:
+                tramos[ea].append((ia / POR_SEGUNDO, largo / POR_SEGUNDO))
+                tramos[eb].append((ib / POR_SEGUNDO, largo / POR_SEGUNDO))
 
     salida = []
     for eid, encontrados in tramos.items():
-        if not encontrados:
+        elegido = elegir(encontrados, args.min_segundos, cortas)
+        if not elegido:
             continue
-        # La mediana aguanta mejor un par que se haya emparejado con otra cosa.
-        inicio = float(np.median([t[0] for t in encontrados]))
-        largo = float(np.median([t[1] for t in encontrados]))
+        inicio, largo, pares = elegido
         base = desplazamientos.get(eid, 0.0)
         salida.append({
             "episodeId": eid,
             "tipo": args.modo,
-            "startS": round(base + inicio / POR_SEGUNDO, 2),
-            "endS": round(base + (inicio + largo) / POR_SEGUNDO, 2),
-            "confianza": len(encontrados),
+            "startS": round(base + inicio, 2),
+            "endS": round(base + inicio + largo, 2),
+            "confianza": pares,
         })
 
     print(json.dumps(salida, ensure_ascii=False))

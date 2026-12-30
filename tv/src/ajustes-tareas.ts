@@ -2,6 +2,7 @@
 import { api } from './api.ts';
 import { aviso, esc, marco } from './comun.ts';
 import { confirmar } from './dialogos.ts';
+import { cuandoFue } from './fechas.ts';
 import { tr } from './i18n.ts';
 import { actual, enfocar, indexar } from './nav.ts';
 
@@ -28,6 +29,12 @@ const noFalta = () => tr('No falta ninguna', 'None missing');
 const ultimaVez = () => tr('Última vez: ', 'Last run: ');
 const de = () => tr(' de ', ' of ');
 const gigas = (bytes: number) => (bytes / 1e9).toFixed(1).replace('.', tr(',', '.')) + ' GB';
+
+const enPausa = () => tr(' · en pausa: alguien está viendo algo', ' · paused: someone is watching');
+/** «5.532 de 5.742 vídeos», o que están todos. */
+const cubiertas = (hechas: number, total: number, que: string) =>
+  hechas >= total ? tr('Hechas en todos los ', 'Done for all ') + que : miles(hechas) + de() + miles(total) + ' ' + que;
+const miles = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, tr('.', ','));
 
 /** `tvwatch-2026-12-23-03-00-00.db.gz` (hora UTC) → «23/12/2026 04:00», en la hora de aquí. */
 export function fechaDeCopia(nombre: string | null): string {
@@ -61,50 +68,54 @@ async function estadoActores(): Promise<EstadoTarea> {
     a.traducidas + tr(' traducidas', ' translated') + (a.error ? ' · ' + a.error : ''));
 }
 
-export function tareasBiblioteca(abrirEscaneo: () => void): Tarea[] {
+/** Las tareas de la pestaña «Biblioteca», por para qué sirven. */
+export function tareasBiblioteca(abrirEscaneo: () => void): { titulo: string; tareas: Tarea[] }[] {
   const iniciar = tr('Iniciar', 'Start');
-  return [
+  const contenido: Tarea[] = [
     {
       id: 'escaneo',
       nombre: tr('Actualizar la biblioteca', 'Scan library'),
       ayuda: tr('Busca títulos nuevos y retira los que ya no están. Puedes elegir una sola carpeta.', 'Finds new titles and drops the ones that are gone. You can pick a single folder.'),
+      textoParar: tr('Ver', 'View'),
+      estado: () => api.estadoEscaneo().then((r) => {
+        if (r.scanning) return enMarcha(r.progreso ? r.progreso.library + ' · ' + r.progreso.done + de() + r.progreso.total : tr('Arrancando…', 'Starting…'));
+        const u = r.ultimo;
+        if (!u) return parado(tr('Lo nuevo entra solo a los pocos minutos', 'New titles show up by themselves in a few minutes'));
+        if (!u.ok) return parado(tr('La última vez falló: ', 'The last run failed: ') + (u.error || ''));
+        const c = u.cambios;
+        const cuantos = c && (c.titulosAnadidos || c.titulosRetirados) ? '+' + c.titulosAnadidos + ' / −' + c.titulosRetirados + tr(' títulos', ' titles') : tr('sin cambios', 'no changes');
+        return parado(ultimaVez() + cuandoFue(u.fin, new Date(), tr('hoy', 'today'), tr('ayer', 'yesterday')) + ' · ' + cuantos);
+      }),
       botones: [{ texto: iniciar, lanzar: () => { abrirEscaneo(); return Promise.resolve(''); } }],
     },
-    {
-      id: 'actores',
-      nombre: tr('Actores y actrices', 'Actors and actresses'),
-      ayuda: tr('Busca las fotos y biografías que faltan y traduce al español las que están en inglés, empezando por los principales. Puede tardar más de un día; si la paras, luego sigue por donde iba.',
-        'Finds missing photos and biographies and translates English ones into Spanish, leads first. It can take over a day; if you stop it, it picks up where it was.'),
-      botones: [{ texto: iniciar, lanzar: () => api.actoresLanzar().then(() => '') }],
-      parar: () => api.actoresParar().then((r) => (r.parando ? '' : nadaEnMarcha())),
-      estado: estadoActores,
-    },
+  ];
+  const alReproducir: Tarea[] = [
     {
       id: 'miniaturas',
       nombre: tr('Miniaturas de la barra', 'Seek-bar thumbnails'),
-      ayuda: tr('Las imágenes que salen al avanzar. Se hacen una vez por título; para toda la biblioteca son días.', 'The pictures shown while seeking. Made once per title; the whole library takes days.'),
+      ayuda: tr('Las imágenes que salen al avanzar. Las de lo nuevo se hacen solas cuando nadie está viendo nada; aquí puedes adelantarlas.', 'The pictures shown while seeking. New titles get them by themselves when nobody is watching; you can start it now.'),
       botones: [
         { texto: tr('Lo que voy a ver', 'What I will watch'), lanzar: () => api.miniaturas(false).then((r) => (r.total ? '' : noFalta())) },
         { texto: tr('Toda la biblioteca', 'Whole library'), lanzar: () => api.miniaturas(true).then((r) => (r.total ? '' : noFalta())) },
       ],
       parar: () => api.pararMiniaturas().then((r) => (r.parando ? tr('Se para al acabar la que está en curso', 'Stops after the current one') : nadaEnMarcha())),
-      estado: () => api.estadoMiniaturas().then(({ lote: l }) =>
+      estado: () => api.estadoMiniaturas().then(({ lote: l, cobertura: k }) =>
         l.running
-          ? enMarcha((l.hechas + l.fallos) + de() + l.total + ' · ' + l.actual)
-          : parado(l.total ? ultimaVez() + l.hechas + tr(' hechas', ' done') + (l.fallos ? ', ' + l.fallos + tr(' fallidas', ' failed') : '') : '')),
+          ? enMarcha((l.hechas + l.fallos) + de() + l.total + (l.esperando ? enPausa() : ' · ' + l.actual))
+          : parado(cubiertas(k.hechas, k.total, tr('vídeos', 'videos')) + (l.fallos ? ' · ' + l.fallos + tr(' fallidas', ' failed') : ''))),
     },
     {
       id: 'cabeceras',
-      nombre: tr('Cabeceras de las series', 'Series intros'),
-      ayuda: tr('Busca dónde empieza y acaba la cabecera en las series nuevas, para el botón de saltarla. Puede tardar horas.', 'Finds where intros start and end in new series, for the skip button. It can take hours.'),
-      botones: [{ texto: iniciar, lanzar: () => api.detectarCabeceras().then(() => '') }],
+      nombre: tr('Cabeceras y créditos de las series', 'Series intros and credits'),
+      ayuda: tr('Para los botones de saltar la cabecera y pasar al siguiente episodio. Lo nuevo se analiza solo cuando nadie está viendo nada; no todas las series tienen cabecera.', 'For the skip-intro and next-episode buttons. New episodes are analysed by themselves when nobody is watching; not every series has an intro.'),
+      botones: [{ texto: iniciar, lanzar: () => api.detectarCabeceras().then((r) => (r.total ? '' : noFalta())) }],
       parar: () => api.pararCabeceras().then((r) => (r.parando ? tr('Se para al acabar la temporada en curso', 'Stops after the current season') : nadaEnMarcha())),
-      estado: () => api.estadoCabeceras().then(({ job: j }) => {
+      estado: () => api.estadoCabeceras().then(({ job: j, cobertura: k }) => {
         // `total` solo lo rellena el recorrido de toda la biblioteca; analizar una serie suelta deja «0 de 0», que no dice nada.
         const cuantas = j.total ? j.hechas + de() + j.total + ' · ' : '';
         return j.running
-          ? enMarcha(cuantas + j.showTitle + (j.season ? ' T' + j.season : ''))
-          : parado(j.found ? ultimaVez() + j.found + tr(' tramos', ' segments') : '');
+          ? enMarcha(cuantas + (j.esperando ? enPausa().slice(3) : j.showTitle + (j.season ? ' T' + j.season : '')))
+          : parado(k ? tr('Cabecera en ', 'Intro in ') + miles(k.cabeceras) + tr(' y créditos en ', ' and credits in ') + miles(k.creditos) + de() + miles(k.episodios) + tr(' episodios', ' episodes') : '');
       }),
     },
     {
@@ -130,6 +141,17 @@ export function tareasBiblioteca(abrirEscaneo: () => void): Tarea[] {
           : parado(r.conCapitulos + tr(' películas los tienen de internet', ' movies have them from online') +
             (r.fin && r.codigo ? tr(' · terminó con error', ' · ended with an error') : ''))),
     },
+  ];
+  const fichas: Tarea[] = [
+    {
+      id: 'actores',
+      nombre: tr('Actores y actrices', 'Actors and actresses'),
+      ayuda: tr('Busca las fotos y biografías que faltan y traduce al español las que están en inglés, empezando por los principales. Puede tardar más de un día; si la paras, luego sigue por donde iba.',
+        'Finds missing photos and biographies and translates English ones into Spanish, leads first. It can take over a day; if you stop it, it picks up where it was.'),
+      botones: [{ texto: iniciar, lanzar: () => api.actoresLanzar().then(() => '') }],
+      parar: () => api.actoresParar().then((r) => (r.parando ? '' : nadaEnMarcha())),
+      estado: estadoActores,
+    },
     {
       id: 'notas',
       nombre: tr('Notas que faltan', 'Missing ratings'),
@@ -153,6 +175,11 @@ export function tareasBiblioteca(abrirEscaneo: () => void): Tarea[] {
         lanzar: () => api.identificarExtras().then((r) => r.identificados + de() + r.totalGenericos + tr(' identificados', ' identified')),
       }],
     },
+  ];
+  return [
+    { titulo: tr('Títulos', 'Titles'), tareas: contenido },
+    { titulo: tr('Al ver algo', 'While watching'), tareas: alReproducir },
+    { titulo: tr('En las fichas', 'On title pages'), tareas: fichas },
   ];
 }
 
@@ -243,7 +270,7 @@ export function conectarTareas(tareas: Tarea[]): () => void {
       if (activa === corriendo) return;
       corriendo = activa;
       botones[0].textContent = activa ? t.textoParar || tr('Parar', 'Stop') : t.botones[0].texto;
-      botones[0].classList.toggle('parar', activa);
+      botones[0].classList.toggle('parar', activa && !!t.parar);
       if (botones.length < 2) return;
       const enfocado = actual();
       botones.slice(1).forEach((b) => b.classList.toggle('oculto', activa));
