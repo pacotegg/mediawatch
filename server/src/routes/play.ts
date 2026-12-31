@@ -915,7 +915,7 @@ export default async function playRoutes(app: FastifyInstance) {
       .header('X-TvWatch-Session', session.id);
 
     req.raw.on('close', () => stopSession(session.id));
-    return reply.send(session.proc.stdout);
+    return reply.send(session.salida);
   });
 
   /*

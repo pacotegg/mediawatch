@@ -24,7 +24,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
-import { anotarConversion, puntosDe } from './cupo.ts';
+import { anotarConversion, MENSAJE_OCUPADO, puntosDe } from './cupo.ts';
+import { anotarAveria, cpuLibre, filtroCpu, graficaAveriada, ocuparCpu, usaGrafica, vigilarGrafica } from './respaldo-cpu.ts';
 import { vppSdr } from './tono.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -180,6 +181,9 @@ type Sesion = {
   ultimoUso: number;
   muerta: boolean;
   dispositivo?: string;
+  cpu: boolean;
+  /** La gráfica dejó de leer vídeo: hay que repetirla con el procesador. */
+  sinImagen: boolean;
 };
 
 const sesiones = new Map<string, Sesion>();
@@ -250,8 +254,8 @@ function clave(p: PeticionSegmento) {
   return [p.fileId, p.calidad.nombre, p.audioStreamIndex, a.mode, a.downmixStereo, a.normalize, p.audioDelayMs ?? 0, p.surround ? 's' : '', p.dispositivo ?? ''].join('|');
 }
 
-export function argumentos(p: PeticionSegmento, desde: number, dir: string): string[] {
-  const qsv = config.hwaccel === 'qsv';
+export function argumentos(p: PeticionSegmento, desde: number, dir: string, cpu = false): string[] {
+  const qsv = config.hwaccel === 'qsv' && !cpu;
   const { gop, duracion: paso } = troceado(p.info);
   const { ancho, alto } = dimensiones(p.info, p.calidad);
   const bitrate = String(Math.round(p.calidad.bitrate / 1000)) + 'k';
@@ -304,7 +308,7 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string): str
   } else {
     const encoder = isHevc ? 'libx265' : 'libx264';
     video = [
-      '-vf', `scale=${ancho || -2}:${alto}`,
+      '-vf', cpu ? filtroCpu(ancho, alto, Boolean(p.info.video?.hdr) && config.tonemap) : `scale=${ancho || -2}:${alto}`,
       '-c:v', encoder,
       '-preset', 'veryfast',
       '-b:v', bitrate,
@@ -369,7 +373,8 @@ let lanzar: Lanzar = lanzarFfmpeg;
 /** Solo para las pruebas: un ffmpeg que se cae cuando se le dice. */
 export function usarFfmpegDePrueba(otro: Lanzar) { lanzar = otro; }
 
-function arrancar(p: PeticionSegmento, desde: number): Sesion {
+function arrancar(p: PeticionSegmento, desde: number, cpu = graficaAveriada()): Sesion {
+  if (cpu && !cpuLibre(p.dispositivo)) throw new Error(MENSAJE_OCUPADO);
   const k = clave(p);
   const anterior = sesiones.get(k);
   if (anterior) matar(anterior);
@@ -377,10 +382,21 @@ function arrancar(p: PeticionSegmento, desde: number): Sesion {
   const dir = join(RAIZ, `${k.replace(/[|]/g, '_')}-${desde}`);
   mkdirSync(dir, { recursive: true });
 
-  const proc = lanzar(argumentos(p, desde, dir), { stdio: ['ignore', 'ignore', 'pipe'] });
-  prioridadDeReproduccion(proc);
-  anotarConversion(proc, puntosDe(p.info.video, p.calidad.alto), p.dispositivo);
-  const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo };
+  const proc = lanzar(argumentos(p, desde, dir, cpu), { stdio: ['ignore', 'ignore', 'pipe'] });
+  if (cpu) ocuparCpu(proc, p.dispositivo);
+  else {
+    prioridadDeReproduccion(proc);
+    anotarConversion(proc, puntosDe(p.info.video, p.calidad.alto), p.dispositivo);
+  }
+  const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo, cpu, sinImagen: false };
+  if (!cpu && usaGrafica()) {
+    vigilarGrafica(proc, () => {
+      if (sesion.muerta) return;
+      anotarAveria(`fichero ${p.fileId}`);
+      sesion.sinImagen = true;
+      matar(sesion);
+    });
+  }
 
   let errores = '';
   proc.stderr.on('data', (d) => {
@@ -450,7 +466,11 @@ export async function segmento(p: PeticionSegmento, esperaMs = 40_000, reintento
     // una sesión sustituida por un salto se quedaba los 40 s enteros en vez de fallar al momento.
     if ((sesion.muerta || !vivo(sesion)) && !existsSync(rutaFinal)) {
       // Se cayo solo (no lo sustituyo un salto ni lo cerro nadie): un segundo intento limpio antes de rendirse.
-      if (!sesion.muerta && !reintento) return segmento(p, Math.max(5_000, limite - Date.now()), true);
+      // Si iba con la gráfica, el segundo va con el procesador.
+      if ((!sesion.muerta || sesion.sinImagen) && !reintento) {
+        if (!sesion.cpu && usaGrafica() && cpuLibre(p.dispositivo) && (sesiones.get(k) ?? sesion) === sesion) arrancar(p, p.segmento, true);
+        return segmento(p, Math.max(5_000, limite - Date.now()), true);
+      }
       throw new Error('La conversión terminó sin producir ese trozo');
     }
     await new Promise((r) => setTimeout(r, 120));

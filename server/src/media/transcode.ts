@@ -3,7 +3,8 @@ import { prioridadDeReproduccion } from './prioridad.ts';
 import { entradaQsv } from './decodificador.ts';
 import { anotarConversion, puntosDe } from './cupo.ts';
 import { vppSdr } from './tono.ts';
-import type { Readable } from 'node:stream';
+import { anotarAveria, cpuLibre, filtroCpu, graficaAveriada, ocuparCpu, usaGrafica, vigilarGrafica } from './respaldo-cpu.ts';
+import { PassThrough, type Readable } from 'node:stream';
 import { config } from '../config.ts';
 import type { MediaInfo } from './probe.ts';
 
@@ -195,8 +196,18 @@ function encajar(v: { width: number; height: number }, alto: number): { w: numbe
 }
 
 /** `exacta`: igual que en la entrada, que tiene que casar con el filtro (ver decodificador.ts). */
-export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false): string[] {
+export function videoArgs(plan: PlaybackPlan, info: MediaInfo, exacta = false, cpu = false): string[] {
   if (plan.videoAction === 'copy') return ['-c:v', 'copy'];
+  // Con la gráfica averiada: H.264 de 1080p como mucho, que lo lee cualquier aparato y el procesador lo hace a tiempo.
+  if (cpu && info.video) {
+    const v = info.video;
+    const alto = Math.min(plan.targetHeight > 0 && v.height > plan.targetHeight ? plan.targetHeight : 1080, 1080);
+    const { w, h } = v.height > alto || v.width > 1920 ? encajar(v, alto) : { w: v.width, h: v.height };
+    return [
+      '-vf', filtroCpu(w, h, Boolean(info.video.hdr) && config.tonemap),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', ...topeDeTasa(plan), '-g', '120',
+    ];
+  }
 
   const filters: string[] = [];
   const qsv = config.hwaccel === 'qsv';
@@ -349,10 +360,10 @@ export function audioArgs(plan: Pick<PlaybackPlan, 'audioAction'>, options: Audi
   ];
 }
 
-export function buildFfmpegArgs(opts: StreamOptions): string[] {
+export function buildFfmpegArgs(opts: StreamOptions, cpu = false): string[] {
   const { plan, info, startSeconds, audioStreamIndex } = opts;
   const hwDecode =
-    plan.videoAction === 'encode' && config.hwaccel === 'qsv'
+    plan.videoAction === 'encode' && config.hwaccel === 'qsv' && !cpu
       ? entradaQsv(info.video?.codec, startSeconds > 0).antes
       : [];
 
@@ -370,7 +381,7 @@ export function buildFfmpegArgs(opts: StreamOptions): string[] {
     '-map', `0:${audioStreamIndex}`,
     '-sn', '-dn',
     '-map_chapters', '-1',
-    ...videoArgs(plan, info, startSeconds > 0),
+    ...videoArgs(plan, info, startSeconds > 0, cpu),
     ...audioArgs(plan, opts.audioOptions, opts.audioDelayMs ?? 0),
     /*
      * Imagen y sonido tienen que empezar a la vez. El sonido copiado salía desde el fotograma clave anterior al salto (hasta
@@ -399,7 +410,10 @@ export type Session = {
   userId: number;
   /** El aparato (ocho caracteres del token), para poder pararle solo a él. */
   sesion?: string | null;
+  /** El ffmpeg de ahora: cambia si la gráfica falla y se repite con el procesador. */
   proc: ChildProcessByStdio<null, Readable, Readable>;
+  /** Lo que se envía al aparato, venga del ffmpeg que venga. */
+  salida: Readable;
   plan: PlaybackPlan;
   startedAt: number;
   startSeconds: number;
@@ -408,38 +422,74 @@ export type Session = {
 
 export const sessions = new Map<string, Session>();
 
-export function startStream(opts: StreamOptions & { fileId: number; userId: number; title: string; sesion?: string | null }): Session {
-  const args = buildFfmpegArgs(opts);
-  const proc = spawn(config.ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  prioridadDeReproduccion(proc);
-  if (opts.plan.videoAction === 'encode') anotarConversion(proc, puntosDe(opts.info.video, opts.plan.targetHeight), opts.sesion);
-  const id = `${opts.fileId}-${Date.now().toString(36)}`;
+type Lanzar = (args: string[], opciones: { windowsHide: true; stdio: ['ignore', 'pipe', 'pipe'] }) => ChildProcessByStdio<null, Readable, Readable>;
+let lanzar: Lanzar = (args, opciones) => spawn(config.ffmpeg, args, opciones);
+/** Solo para las pruebas. */
+export function usarFfmpegDeTuberia(otro: Lanzar) { lanzar = otro; }
 
-  let stderr = '';
-  proc.stderr.on('data', (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-4000);
-  });
-  /*
- * Un `spawn` que no arranca —ffmpeg movido, bloqueado por el antivirus, disco
- * sin responder— emite «error» en el proceso hijo, y un «error» sin nadie
- * escuchando en Node no es un aviso: tumba el servidor entero. Estando viendo
- * una película eso es la película cortada y la aplicación sin servidor.
- */
-  proc.on('error', (e) => {
-    console.error(`[ffmpeg ${id}] no arrancó: ${e.message}`);
-    sessions.delete(id);
-  });
-  proc.on('close', (code) => {
-    if (code && code !== 255) console.error(`[ffmpeg ${id}] salida ${code}: ${stderr.trim()}`);
-    sessions.delete(id);
-  });
+export function startStream(opts: StreamOptions & { fileId: number; userId: number; title: string; sesion?: string | null }): Session {
+  const id = `${opts.fileId}-${Date.now().toString(36)}`;
+  const convierte = opts.plan.videoAction === 'encode';
+  const salida = new PassThrough();
+  let enviado = false;
+
+  const arrancar = (cpu: boolean) => {
+    const proc = lanzar(buildFfmpegArgs(opts, cpu), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (cpu) ocuparCpu(proc, opts.sesion);
+    else {
+      prioridadDeReproduccion(proc);
+      if (convierte) anotarConversion(proc, puntosDe(opts.info.video, opts.plan.targetHeight), opts.sesion);
+    }
+
+    let sustituido = false;
+    const pasarACpu = () => {
+      if (sustituido || !sessions.has(id)) return;
+      sustituido = true;
+      proc.stdout.unpipe(salida);
+      proc.kill('SIGKILL');
+      // Con algo ya enviado no se puede empezar otro vídeo en la misma respuesta: se corta, y al volver a pedirlo va por el procesador.
+      if (enviado || !cpuLibre(opts.sesion)) {
+        sessions.delete(id);
+        salida.destroy(new Error('La gráfica dejó de convertir'));
+      } else session.proc = arrancar(true);
+    };
+    if (convierte && !cpu && usaGrafica()) vigilarGrafica(proc, () => { if (sessions.has(id)) anotarAveria(`fichero ${opts.fileId}`); pasarACpu(); });
+
+    let stderr = '';
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    /*
+     * Un `spawn` que no arranca —ffmpeg movido, bloqueado por el antivirus, disco
+     * sin responder— emite «error» en el proceso hijo, y un «error» sin nadie
+     * escuchando en Node no es un aviso: tumba el servidor entero. Estando viendo
+     * una película eso es la película cortada y la aplicación sin servidor.
+     */
+    proc.on('error', (e) => {
+      console.error(`[ffmpeg ${id}] no arrancó: ${e.message}`);
+      if (sustituido) return;
+      sessions.delete(id);
+      salida.end();
+    });
+    proc.on('close', (code) => {
+      if (sustituido) return;
+      if (code && code !== 255) console.error(`[ffmpeg ${id}] salida ${code}: ${stderr.trim()}`);
+      if (code && convierte && !cpu && !enviado && usaGrafica() && sessions.has(id) && cpuLibre(opts.sesion)) return pasarACpu();
+      sessions.delete(id);
+      salida.end();
+    });
+    proc.stdout.once('data', () => { enviado = true; });
+    proc.stdout.pipe(salida, { end: false });
+    return proc;
+  };
 
   const session: Session = {
     id,
     fileId: opts.fileId,
     userId: opts.userId,
     sesion: opts.sesion ?? null,
-    proc,
+    proc: arrancar(convierte && graficaAveriada() && cpuLibre(opts.sesion)),
+    salida,
     plan: opts.plan,
     startedAt: Date.now(),
     startSeconds: opts.startSeconds,
