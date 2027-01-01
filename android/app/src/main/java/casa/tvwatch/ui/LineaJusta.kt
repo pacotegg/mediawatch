@@ -61,7 +61,8 @@ object DatosEnPantalla {
 
 /** La calidad siguiente que de verdad aligera este fichero, o null si no hay: pedir 8 Mb/s de uno de 7 no cambia nada. */
 internal fun calidadMasLigera(actual: Calidad, bitrate: Long): Calidad? =
-  Calidad.entries.drop(actual.ordinal + 1).firstOrNull { bitrate <= 0 || it.kbps * 1000L < bitrate * 0.85 }
+  // De las de siempre: las intermedias son para elegirlas a mano, y bajar a pasitos serían más cortes.
+  listOf(Calidad.ALTA, Calidad.MEDIA, Calidad.BAJA, Calidad.MINIMA).filter { it.ordinal > actual.ordinal }.firstOrNull { bitrate <= 0 || it.kbps * 1000L < bitrate * 0.85 }
 
 /**
  * Se queda sin vídeo a media película. Se sirve siempre la calidad elegida (de fábrica, la original); solo si hay cortes de

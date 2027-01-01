@@ -323,6 +323,14 @@ private fun Navegacion(nav: NavHostController) {
    * abre su pantalla de control; si no, el reproductor de aquí.
    */
   fun reproducir(fileId: Int, itemId: Int, episodioId: Int?, desde: Double) {
+    if (Dlna.estado.value.aparato != null) {
+      ambito.launch {
+        val t = Cache.fichaGuardada(itemId)?.title ?: try { withContext(Dispatchers.IO) { Api.ficha(itemId) }.title } catch (e: Exception) { "Media Watch" }
+        Dlna.emitir(contexto, fileId, itemId, episodioId, t, desde)
+        contexto.startActivity(android.content.Intent(contexto, ControlDlna::class.java))
+      }
+      return
+    }
     if (Cast.emitiendo(contexto)) {
       val titulo = Cache.fichaGuardada(itemId)?.title
       if (titulo != null) {

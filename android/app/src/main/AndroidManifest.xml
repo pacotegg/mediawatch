@@ -115,6 +115,18 @@
       </intent-filter>
     </service>
 
+    <!-- Enviar a un aparato DLNA: el mando y lo que mantiene vivo el puente con la pantalla apagada. -->
+    <activity
+        android:name=".ControlDlna"
+        android:exported="false"
+        android:label="Enviando"
+        android:launchMode="singleTask"
+        android:theme="@style/Tema" />
+    <service
+        android:name=".EnvioDlna"
+        android:exported="false"
+        android:foregroundServiceType="mediaPlayback" />
+
     <!-- Lo que contesta el sistema al instalar una versión nueva. -->
     <receiver android:name=".ui.ResultadoDeInstalar" android:exported="false" />
 

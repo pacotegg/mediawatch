@@ -27,7 +27,8 @@ import { entradaQsv } from './decodificador.ts';
 import { anotarConversion, MENSAJE_OCUPADO, puntosDe } from './cupo.ts';
 import { anotarAveria, cpuLibre, filtroCpu, graficaAveriada, ocuparCpu, usaGrafica, vigilarGrafica } from './respaldo-cpu.ts';
 import { vppSdr } from './tono.ts';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { filtroTexto, grafoImagen, NOMBRE_SRT, srtDesde, type Quemado } from './subtitulo-quemado.ts';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import type { MediaInfo } from './probe.ts';
@@ -68,11 +69,26 @@ export const CALIDADES: Calidad[] = [
   { nombre: 'baja', alto: 480, bitrate: 1_200_000, nombreLegible: '480p' },
 ];
 
+/*
+ * Las que se eligen a mano en la ficha (`kbps=` en la lista maestra). No entran en la escalera: quien pide 720p a 2,5 Mb/s
+ * quiere eso y no que el reproductor suba por su cuenta.
+ */
+const ELEGIBLES: Calidad[] = ([[1080, 12_000], [1080, 8_000], [1080, 5_000], [720, 4_000], [720, 2_500], [480, 1_500]] as const)
+  .map(([alto, kbps]) => ({ nombre: `${alto}p${kbps}`, alto, bitrate: kbps * 1000, nombreLegible: `${alto}p` }));
+
+export const calidadDeNombre = (nombre: string) => [...CALIDADES, ...ELEGIBLES].find((c) => c.nombre === nombre);
+
 const AUDIO_BITRATE = 128_000;
 
 /** No se ofrece más alto que el original: subir de escala no añade detalle. */
-export function escalera(info: MediaInfo, maxAlto = Infinity): Calidad[] {
+export function escalera(info: MediaInfo, maxAlto = Infinity, kbps = 0): Calidad[] {
   const alto = info.video?.height ?? 1080;
+  if (kbps > 0) {
+    const caben = ELEGIBLES.filter((c) => c.alto <= maxAlto && c.bitrate <= kbps * 1000);
+    // Una panorámica de 1920x800 es un 1080p: se mira también el ancho.
+    const comoDe = Math.max(alto, ((info.video?.width ?? 0) * 9) / 16);
+    return [caben.find((c) => c.alto <= comoDe * 1.08) ?? ELEGIBLES[ELEGIBLES.length - 1]];
+  }
   // Con margen: un 1036p (2,40:1 en 1920) es un 1080p a todos los efectos.
   // `maxAlto`: tope que pide el cliente (el Chromecast fuera de casa elegía 1080p y se cortaba por falta de subida).
   const utiles = CALIDADES.filter((c) => c.alto <= alto * 1.08 && c.alto <= maxAlto);
@@ -115,11 +131,11 @@ export function audioEnvolvente(info: MediaInfo, audioStreamIndex: number, surro
 
 const SURROUND_BITRATE = 640_000;
 
-export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, envolvente: { codec: string } | null = null, maxAlto = Infinity) {
+export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, envolvente: { codec: string } | null = null, maxAlto = Infinity, kbps = 0) {
   const lineas = ['#EXTM3U', '#EXT-X-VERSION:6', '#EXT-X-INDEPENDENT-SEGMENTS'];
   if (envolvente) {
     const codecAudio = envolvente.codec === 'ac3' ? 'ac-3' : 'ec-3';
-    for (const c of escalera(info, maxAlto)) {
+    for (const c of escalera(info, maxAlto, kbps)) {
       const { ancho, alto } = dimensiones(info, c);
       lineas.push(
         `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + SURROUND_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,${codecAudio}",NAME="${c.nombreLegible} 5.1"`,
@@ -132,7 +148,7 @@ export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, 
     const paramsSinSurround = new URLSearchParams(consulta.startsWith('?') ? consulta.slice(1) : consulta);
     paramsSinSurround.delete('surround');
     const qEstereo = paramsSinSurround.toString() ? `?${paramsSinSurround.toString()}` : '';
-    for (const c of escalera(info, maxAlto)) {
+    for (const c of escalera(info, maxAlto, kbps)) {
       const { ancho, alto } = dimensiones(info, c);
       lineas.push(
         `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
@@ -140,7 +156,7 @@ export function listaMaestra(fileId: number, info: MediaInfo, consulta: string, 
       );
     }
   } else {
-    for (const c of escalera(info, maxAlto)) {
+    for (const c of escalera(info, maxAlto, kbps)) {
       const { ancho, alto } = dimensiones(info, c);
       lineas.push(
         `#EXT-X-STREAM-INF:BANDWIDTH=${c.bitrate + AUDIO_BITRATE},RESOLUTION=${ancho}x${alto},CODECS="avc1.640029,mp4a.40.2",NAME="${c.nombreLegible}"`,
@@ -184,6 +200,8 @@ type Sesion = {
   cpu: boolean;
   /** La gráfica dejó de leer vídeo: hay que repetirla con el procesador. */
   sinImagen: boolean;
+  /** Primer trozo que ya no hace (solo si se convierte hasta donde llegan los subtítulos que hay). */
+  acaba: number;
 };
 
 const sesiones = new Map<string, Sesion>();
@@ -243,6 +261,8 @@ export type PeticionSegmento = {
   audioDelayMs?: number;
   /** AC3/DD+ 5.1 en vez de AAC estéreo: para un Chromecast con Dolby detrás. */
   surround?: boolean;
+  /** El subtítulo que se dibuja sobre la imagen. */
+  quemado?: Quemado;
   /** Token de sesión del aparato que pide el trozo, para poder cortarlo desde Actividad. */
   dispositivo?: string;
 };
@@ -251,7 +271,7 @@ export type PeticionSegmento = {
 // ffmpeg, y cuando una saltaba o cerraba, `arrancar`/`cerrarSesiones` se llevaba por delante el de la otra.
 function clave(p: PeticionSegmento) {
   const a = p.audioOptions;
-  return [p.fileId, p.calidad.nombre, p.audioStreamIndex, a.mode, a.downmixStereo, a.normalize, p.audioDelayMs ?? 0, p.surround ? 's' : '', p.dispositivo ?? ''].join('|');
+  return [p.fileId, p.calidad.nombre, p.audioStreamIndex, a.mode, a.downmixStereo, a.normalize, p.audioDelayMs ?? 0, p.surround ? 's' : '', ...(p.quemado ? [p.quemado.id, p.quemado.desfase] : []), p.dispositivo ?? ''].join('|');
 }
 
 export function argumentos(p: PeticionSegmento, desde: number, dir: string, cpu = false): string[] {
@@ -320,6 +340,14 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string, cpu 
     ];
   }
 
+  const q = p.quemado;
+  if (q) {
+    // Se dibuja en memoria normal. Con libplacebo la imagen ya ha salido de la gráfica; si no, se baja.
+    const filtro = qsv && !video[1].includes('libplacebo') ? `${video[1]},hwdownload,format=nv12` : video[1];
+    if ('imagen' in q) video.splice(0, 2, '-filter_complex', grafoImagen(filtro, q, ancho, alto));
+    else video[1] = `${filtro},${filtroTexto(ancho, alto)}`;
+  }
+
   const filtrosAudio: string[] = [];
   const retardo = p.audioDelayMs ?? 0;
   if (retardo > 0) filtrosAudio.push(`adelay=${Math.round(retardo)}:all=1`);
@@ -345,13 +373,15 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string, cpu 
     ...(desde > 0 ? ['-ss', (desde * paso).toFixed(6)] : []),
     ...(qsv ? entrada.antes : []),
     '-i', p.path,
-    '-map', '0:v:0', '-map', `0:${p.audioStreamIndex}`,
+    '-map', q && 'imagen' in q ? '[o]' : '0:v:0', '-map', `0:${p.audioStreamIndex}`,
     '-sn', '-dn', '-map_chapters', '-1',
     ...video,
     ...audio,
     // Copiado (Dolby), el sonido saldría desde el fotograma clave anterior: 4 s de más en el primer trozo (medido).
     '-copypriorss:a', '0',
     '-max_muxing_queue_size', '4096',
+    // Con solo una parte de los subtítulos se convierte hasta donde llegan; el trozo siguiente abre otra con todos.
+    ...(q && 'frases' in q && q.hasta !== null ? ['-t', (q.hasta - desde * paso).toFixed(6)] : []),
     // Los tiempos del trozo tienen que coincidir con su posición real en la
     // película, o el reproductor la coloca donde no es al cambiar de calidad.
     '-output_ts_offset', (desde * paso).toFixed(6),
@@ -367,8 +397,9 @@ export function argumentos(p: PeticionSegmento, desde: number, dir: string, cpu 
   ];
 }
 
-type Lanzar = (args: string[], opciones: { stdio: ['ignore', 'ignore', 'pipe'] }) => ReturnType<typeof lanzarFfmpeg>;
-const lanzarFfmpeg = (args: string[], opciones: { stdio: ['ignore', 'ignore', 'pipe'] }) => spawn(config.ffmpeg, args, opciones);
+type Opciones = { stdio: ['ignore', 'ignore', 'pipe']; cwd?: string };
+type Lanzar = (args: string[], opciones: Opciones) => ReturnType<typeof lanzarFfmpeg>;
+const lanzarFfmpeg = (args: string[], opciones: Opciones) => spawn(config.ffmpeg, args, opciones);
 let lanzar: Lanzar = lanzarFfmpeg;
 /** Solo para las pruebas: un ffmpeg que se cae cuando se le dice. */
 export function usarFfmpegDePrueba(otro: Lanzar) { lanzar = otro; }
@@ -382,13 +413,17 @@ function arrancar(p: PeticionSegmento, desde: number, cpu = graficaAveriada()): 
   const dir = join(RAIZ, `${k.replace(/[|]/g, '_')}-${desde}`);
   mkdirSync(dir, { recursive: true });
 
-  const proc = lanzar(argumentos(p, desde, dir, cpu), { stdio: ['ignore', 'ignore', 'pipe'] });
+  const conTexto = p.quemado && 'frases' in p.quemado ? p.quemado : null;
+  if (conTexto) writeFileSync(join(dir, NOMBRE_SRT), srtDesde(conTexto, desde * troceado(p.info).duracion));
+  // En su carpeta, para nombrar el `.srt` sin ruta: la «:» de «C:» y las barras rompen el filtro.
+  const proc = lanzar(argumentos(p, desde, dir, cpu), { stdio: ['ignore', 'ignore', 'pipe'], ...(conTexto ? { cwd: dir } : {}) });
   if (cpu) ocuparCpu(proc, p.dispositivo);
   else {
     prioridadDeReproduccion(proc);
     anotarConversion(proc, puntosDe(p.info.video, p.calidad.alto), p.dispositivo);
   }
-  const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo, cpu, sinImagen: false };
+  const sesion: Sesion = { clave: k, dir, proc, desde, ultimoUso: Date.now(), muerta: false, dispositivo: p.dispositivo, cpu, sinImagen: false,
+    acaba: conTexto && conTexto.hasta !== null ? Math.round(conTexto.hasta / troceado(p.info).duracion) : Infinity };
   if (!cpu && usaGrafica()) {
     vigilarGrafica(proc, () => {
       if (sesion.muerta) return;
@@ -444,7 +479,7 @@ export async function segmento(p: PeticionSegmento, esperaMs = 40_000, reintento
   let sirve = false;
   // Un ffmpeg que ya termino no va a producir nada mas. Sin mirarlo, una sesion rota contestaba 503 al instante a cada peticion y cada peticion le
   // renovaba la vida: no se recuperaba nunca (17/12/2026, 31 seguidos en dos minutos).
-  if (sesion && !sesion.muerta && vivo(sesion) && p.segmento >= sesion.desde) {
+  if (sesion && !sesion.muerta && vivo(sesion) && p.segmento >= sesion.desde && p.segmento < sesion.acaba) {
     const ultimo = ultimoSegmentoEnDisco(sesion.dir, sesion.desde);
     sirve = p.segmento > ultimo && p.segmento <= ultimo + ALCANCE;
   }

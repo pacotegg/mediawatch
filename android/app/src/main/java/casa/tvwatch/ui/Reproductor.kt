@@ -132,6 +132,7 @@ import casa.tvwatch.datos.Registro
 import casa.tvwatch.datos.RangoSalto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -367,8 +368,8 @@ private fun Reproduciendo(
   var rescates by remember(fileId) { mutableStateOf(0) }
   /** Se le ha dicho al servidor que aquí no se lee HEVC, para que lo recodifique. */
   var sinHevc by remember(fileId) { mutableStateOf(false) }
-  /** La calidad pedida a mano: la de casa o la de fuera, según por dónde se entró. */
-  var calidad by remember(fileId) { mutableStateOf(Calidad.actual()) }
+  /** La calidad pedida a mano: la elegida en la ficha o, si no, la de casa o la de fuera, según por dónde se entró. */
+  var calidad by remember(fileId) { mutableStateOf(Calidad.para(itemId)) }
 
   /**
    * Lo que se manda al reproductor: la URL y, con ella, el título y la
@@ -728,6 +729,15 @@ private fun Reproduciendo(
     }
     gestor?.addSessionManagerListener(oyente, CastSession::class.java)
     onDispose { gestor?.removeSessionManagerListener(oyente, CastSession::class.java) }
+  }
+
+  // Lo mismo si con la película en marcha se elige un aparato DLNA.
+  LaunchedEffect(fileId) {
+    if (casa.tvwatch.Dlna.estado.value.aparato != null) return@LaunchedEffect
+    casa.tvwatch.Dlna.estado.first { it.aparato != null }
+    casa.tvwatch.Dlna.emitir(contexto, fileId, itemId, episodioId, Cache.fichaGuardada(itemId)?.title ?: "Media Watch", posicionActual())
+    contexto.startActivity(android.content.Intent(contexto, casa.tvwatch.ControlDlna::class.java))
+    salir()
   }
 
   /*
@@ -1535,6 +1545,7 @@ private fun Reproduciendo(
             val donde = desfase + reproductor.currentPosition / 1000.0
             calidad = c
             Calidad.recordar(c)
+            Calidad.elegirPara(itemId, null)
             ambito.launch { cargar(donde) }
           }
         },
@@ -2146,7 +2157,8 @@ private fun MenuDePistas(
         fontSize = 11.sp,
       )
       Spacer(Modifier.height(6.dp))
-      Calidad.entries.forEach { c ->
+      val utiles = info?.let { Calidad.utiles(it.video?.height ?: 0, it.video?.width ?: 0, it.bitrate) } ?: Calidad.entries
+      (if (calidadActual in utiles) utiles else Calidad.entries.filter { it in utiles || it == calidadActual }).forEach { c ->
         Text(
           (if (c == calidadActual) "\u2713  " else "     ") + c.etiqueta,
           color = if (c == calidadActual) Realce else Texto,

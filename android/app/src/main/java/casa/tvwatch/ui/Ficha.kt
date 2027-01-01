@@ -82,6 +82,7 @@ import casa.tvwatch.datos.Ajustes
 import casa.tvwatch.datos.Api
 import casa.tvwatch.datos.AudioDeFichero
 import casa.tvwatch.datos.PistaAudio
+import casa.tvwatch.datos.Calidad
 import casa.tvwatch.datos.EleccionDePistas
 import casa.tvwatch.datos.InfoReproduccion
 import casa.tvwatch.datos.Pistas
@@ -96,6 +97,10 @@ import casa.tvwatch.datos.conVisto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import casa.tvwatch.Dlna
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 /**
  * La ficha de una película o una serie.
@@ -164,6 +169,7 @@ fun PantallaFicha(
   var audioElegido by remember(itemId) { mutableStateOf<Int?>(null) }
   var subElegido by remember(itemId) { mutableStateOf<String?>(null) }
   var dialogoPistas by remember(itemId) { mutableStateOf<String?>(null) }
+  var calidadElegida by remember(itemId) { mutableStateOf(Calidad.elegidaPara(itemId)) }
   var codecDescarga by remember { mutableStateOf("h265") }
   val ambito = rememberCoroutineScope()
 
@@ -204,6 +210,11 @@ fun PantallaFicha(
     } catch (e: Exception) {
       fallo = e.message ?: "No se pudo abrir la ficha."
     }
+  }
+
+  // Lo enviado por DLNA se maneja en otra pantalla y esta ficha sigue abierta debajo: al parar, se vuelve a pedir por dónde iba.
+  LaunchedEffect(itemId) {
+    Dlna.estado.map { it.fileId }.distinctUntilChanged().drop(1).collect { if (it == null) intento++ }
   }
 
   LaunchedEffect(itemId) {
@@ -297,7 +308,7 @@ fun PantallaFicha(
   fun prepararPistas(fileId: Int) {
     val i = infoPistas
     EleccionDePistas.guardar(
-      if (i != null && (audioElegido != null || subElegido != null)) {
+      if (i != null && (audioElegido != null || subElegido != null || (i.savedSubtitle ?: "off") != "off")) {
         EleccionDePistas.Eleccion(fileId, audioElegido, i.subtitles.firstOrNull { it.id == subElegido })
       } else {
         null
@@ -369,6 +380,7 @@ fun PantallaFicha(
         if (idFicheroDePistas != null) {
           BotonIcono("Audio", "audio", activo = audioElegido != null) { dialogoPistas = "audio" }
           BotonIcono("Subtítulos", "subtitulos", activo = subElegido != null) { dialogoPistas = "subs" }
+          BotonIcono("Calidad", "calidad", activo = calidadElegida != null) { dialogoPistas = "calidad" }
         }
         /*
          * El tráiler se abre en la app de YouTube (o en el navegador si no
@@ -821,6 +833,27 @@ fun PantallaFicha(
         alElegir = {
           audioElegido = it.toIntOrNull()
           recordarParaLaSerie(audioElegido, subElegido)
+          dialogoPistas = null
+        },
+        alCerrar = { dialogoPistas = null },
+      )
+    } else if (dialogoDePistas == "calidad") {
+      val v = infoDelDialogo.video
+      val utiles = Calidad.utiles(v?.height ?: 0, v?.width ?: 0, infoDelDialogo.bitrate)
+      val peso = if (infoDelDialogo.bitrate > 0) String.format(" · %.1f Mb/s", infoDelDialogo.bitrate / 1_000_000.0) else ""
+      SelectorDePistas(
+        titulo = "Calidad para este título",
+        opciones = utiles.map { c ->
+          c.name to when {
+            c == Calidad.ORIGINAL -> "Original" + (v?.let { " · ${it.height}p" } ?: "") + peso
+            c.altura > 1080 -> c.etiqueta + " (solo al verla aquí)"
+            else -> c.etiqueta
+          }
+        },
+        elegida = (calidadElegida ?: Calidad.actual()).let { if (it in utiles) it else Calidad.ORIGINAL }.name,
+        alElegir = {
+          calidadElegida = Calidad.deNombre(it)
+          Calidad.elegirPara(itemId, calidadElegida)
           dialogoPistas = null
         },
         alCerrar = { dialogoPistas = null },

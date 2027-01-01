@@ -25,6 +25,7 @@ import { db } from '../db.ts';
 import { esperarSiHayAlguienViendo } from '../media/ocupado.ts';
 import { ocrSupAVtt } from '../media/pgs-ocr.ts';
 import { probeFile } from '../media/probe.ts';
+import { guardadoVale, videoDesde } from '../media/subtitulo-guardado.ts';
 
 const run = promisify(execFile);
 const probar = process.argv.includes('--probar');
@@ -61,15 +62,17 @@ const cachePath = (fileId: number, idx: number) => join(CACHE, `${fileId}-${idx}
 async function pendientes(f: Fila): Promise<Pista[]> {
   // El índice real de ffmpeg, no el guardado: si el fichero se sustituyó después del escaneo, el guardado miente.
   const info = await probeFile(f.path);
+  const enDisco = await videoDesde(f.path);
   return info.subs
     .filter((s) => s.codec === 'hdmv_pgs_subtitle' && (todos || IDIOMAS.has(String(s.language ?? ''))))
-    .filter((s) => !existsSync(cachePath(f.fileId, s.streamIndex)))
+    .filter((s) => !guardadoVale(cachePath(f.fileId, s.streamIndex), enDisco))
     .map((s) => ({ streamIndex: s.streamIndex, lang: s.language }));
 }
 
 async function procesar(f: Fila, pistas: Pista[]): Promise<{ hechas: number; fallidas: number }> {
   const sello = `pre_${process.pid}_${Date.now()}`;
   const sups = pistas.map((p) => join(CACHE, `${sello}_${p.streamIndex}.sup`));
+  const enDisco = await videoDesde(f.path);
   const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', f.path];
   pistas.forEach((p, i) => args.push('-map', `0:${p.streamIndex}`, '-c:s', 'copy', sups[i]));
   let hechas = 0;
@@ -82,7 +85,7 @@ async function procesar(f: Fila, pistas: Pista[]): Promise<{ hechas: number; fal
     }
     for (const [i, p] of pistas.entries()) {
       const destino = cachePath(f.fileId, p.streamIndex);
-      if (existsSync(destino)) { hechas++; continue; } // la pidió la tele mientras tanto
+      if (guardadoVale(destino, enDisco)) { hechas++; continue; } // la pidió la tele mientras tanto
       try {
         if (!existsSync(sups[i])) throw new Error('ffmpeg no escribió la pista');
         // Igual que la ruta: un .sup casi vacío es una pista sin frases, y se guarda vacía para no repetirla.

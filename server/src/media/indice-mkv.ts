@@ -8,14 +8,14 @@ import { open, type FileHandle } from 'node:fs/promises';
 
 export type Clave = { t: number; byte: number };
 
-const ID = { ebml: 0x1a45dfa3, segmento: 0x18538067, seekHead: 0x114d9b74, info: 0x1549a966, pistas: 0x1654ae6b, cues: 0x1c53bb6b, cluster: 0x1f43b675 };
+export const ID = { ebml: 0x1a45dfa3, segmento: 0x18538067, seekHead: 0x114d9b74, info: 0x1549a966, pistas: 0x1654ae6b, cues: 0x1c53bb6b, cluster: 0x1f43b675, etiquetas: 0x1254c367 };
 /** Un índice de verdad ocupa KB; más que esto es un fichero roto y no se carga en memoria. */
 const MAX_CUES = 32 * 1024 * 1024;
 
 type Elemento = { id: number; datos: number; largo: number };
 
 /** Cabecera EBML en `p`: identificador y tamaño. `largo` = -1 si el tamaño es desconocido (grabaciones en directo). */
-function cabecera(b: Buffer, p: number): Elemento | null {
+export function cabecera(b: Buffer, p: number): Elemento | null {
   if (p >= b.length || b[p] === 0) return null;
   const nId = Math.clz32(b[p]) - 23;
   if (nId > 4 || p + nId >= b.length) return null;
@@ -33,7 +33,7 @@ function cabecera(b: Buffer, p: number): Elemento | null {
   return { id, datos: q + nTam, largo: todosUnos ? -1 : largo };
 }
 
-function* hijos(b: Buffer, desde: number, hasta: number): Generator<Elemento> {
+export function* hijos(b: Buffer, desde: number, hasta: number): Generator<Elemento> {
   for (let p = desde; p < hasta; ) {
     const e = cabecera(b, p);
     if (!e || e.largo < 0 || e.datos + e.largo > hasta) return;
@@ -42,13 +42,13 @@ function* hijos(b: Buffer, desde: number, hasta: number): Generator<Elemento> {
   }
 }
 
-function entero(b: Buffer, e: Elemento): number {
+export function entero(b: Buffer, e: Elemento): number {
   let n = 0;
   for (let i = 0; i < e.largo; i++) n = n * 256 + b[e.datos + i];
   return n;
 }
 
-async function leer(f: FileHandle, desde: number, largo: number): Promise<Buffer> {
+export async function leer(f: FileHandle, desde: number, largo: number): Promise<Buffer> {
   const b = Buffer.alloc(largo);
   const { bytesRead } = await f.read(b, 0, largo, desde);
   return b.subarray(0, bytesRead);

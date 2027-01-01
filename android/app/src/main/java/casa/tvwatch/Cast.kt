@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.DrawableCompat
-import androidx.mediarouter.app.MediaRouteButton
 import casa.tvwatch.datos.Ajustes
 import casa.tvwatch.datos.Api
 import casa.tvwatch.datos.EleccionDePistas
@@ -247,7 +246,8 @@ object Cast {
      * Tope de calidad: la que hayas elegido (ajuste de casa o de fuera, o el menú «Calidad» del reproductor).
      * «Original» no pone tope. Fuera de casa, 1080p tardó 14,6 s en mandar el primer trozo y se paraba (20/11).
      */
-    val tope = casa.tvwatch.datos.Calidad.actual().altura
+    val elegida = casa.tvwatch.datos.Calidad.elegidaPara(itemId)
+    val tope = (elegida ?: casa.tvwatch.datos.Calidad.actual()).altura
 
     // La lista de subtítulos se pide al servidor: fuera del hilo principal.
     CoroutineScope(Dispatchers.Main).launch {
@@ -309,6 +309,8 @@ object Cast {
       else "$base/api/play/$fileId/hls/master.m3u8?token=$token" +
         (if (surround) "&surround=1" else "") +
         (if (tope > 0) "&max=$tope" else "") +
+        // Solo la elegida en la ficha fija la tasa; con la general, el Chromecast sigue eligiendo según la línea.
+        (elegida?.kbps?.takeIf { it > 0 }?.let { "&kbps=$it" } ?: "") +
         (audio?.let { "&audio=${it.id}" } ?: ""),
     )
       .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
@@ -482,7 +484,7 @@ fun BotonDeCast(modifier: Modifier = Modifier, color: Color = Color.White) {
   AndroidView(
     modifier = modifier,
     factory = { ctx ->
-      MediaRouteButton(ctx).also { boton ->
+      BotonDeEnvio(ctx).also { boton ->
         try {
           CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, boton)
           // El icono del SDK sale gris oscuro; sobre negro no se ve. Blanco.

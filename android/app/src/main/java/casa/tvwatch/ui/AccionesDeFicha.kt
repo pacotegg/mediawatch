@@ -79,6 +79,8 @@ private val ACCIONES: Map<String, List<Trazo>> = mapOf(
     Trazo("M15 9.2a4 4 0 0 1 0 5.6M17.6 6.7a7.5 7.5 0 0 1 0 10.6"),
   ),
   "subtitulos" to listOf(Trazo(PANTALLA), Trazo("M7 12h4M13.5 12H17M7 15h6.5M15.5 15H17")),
+  // Tres mandos deslizantes, a distinta altura.
+  "calidad" to listOf(Trazo("M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"), Trazo("M15 5v4M9 10v4M13 15v4", grosor = 2.4f)),
   "extras" to listOf(
     Trazo("M8.5 4h10.5a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5H8.5A1.5 1.5 0 0 1 7 13V5.5A1.5 1.5 0 0 1 8.5 4z"),
     Trazo("M4 7.5v10.2c0 .8.7 1.5 1.5 1.5H17"),

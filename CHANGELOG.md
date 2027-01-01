@@ -12,6 +12,23 @@ Solo se escribe lo que sale de un commit o del dosier. Las versiones sin registr
 ni el dosier dice qué traían. Los commits que caen entre dos versiones se recogen
 al final, en bloques por intervalo, sin asignarlos a un número.
 
+## 5.11 — 01/01/2027
+
+- Botón «Calidad» en la ficha, junto a Audio y Subtítulos: original, 4K, 1080p, 720p o 480p con más o menos peso, solo para ese título. Solo salen las que aligeran algo.
+- Al enviar a un aparato por DLNA ya se ven los subtítulos que elijas, y se pueden cambiar o quitar desde el mando. El servidor los dibuja sobre la imagen.
+
+## 5.10 — 01/01/2027
+
+- Si un decodificador o una tele no puede con lo que se le envía, la app prueba sola otras formas de mandárselo.
+
+## 5.9 — 01/01/2027
+
+- Los decodificadores y teles con DLNA también salen si el móvil tiene una VPN encendida.
+
+## 5.8 — 01/01/2027
+
+- Nuevo: enviar películas y series a decodificadores y teles con DLNA, desde el mismo botón del Chromecast. Con pausa, saltos, volumen, idioma y progreso guardado. El móvil hace de puente: tiene que seguir en la misma wifi.
+
 ## 5.7 — 25/12/2026
 
 - En la tele, los menús ya no salen cortados: la fila en la que estás se ve entera, con su título y su año.

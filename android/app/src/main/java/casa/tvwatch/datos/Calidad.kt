@@ -14,9 +14,14 @@ package casa.tvwatch.datos
  */
 enum class Calidad(val etiqueta: String, val altura: Int, val kbps: Int) {
   ORIGINAL("Original", 0, 0),
+  K4_ALTA("4K · 20 Mb/s", 2160, 20000),
+  K4_BAJA("4K · 12 Mb/s", 2160, 12000),
+  HD_ALTA("1080p · 12 Mb/s", 1080, 12000),
   ALTA("1080p · 8 Mb/s", 1080, 8000),
+  HD_BAJA("1080p · 5 Mb/s", 1080, 5000),
   MEDIA("720p · 4 Mb/s", 720, 4000),
-  BAJA("480p · 2 Mb/s", 480, 2000),
+  MEDIA_BAJA("720p · 2,5 Mb/s", 720, 2500),
+  BAJA("480p · 1,5 Mb/s", 480, 1500),
   MINIMA("360p · 1 Mb/s", 360, 1000);
 
   companion object {
@@ -24,6 +29,21 @@ enum class Calidad(val etiqueta: String, val altura: Int, val kbps: Int) {
 
     /** La que toca ahora, según se esté dentro o fuera de casa. */
     fun actual(): Calidad = if (Servidor.enCasa()) Ajustes.calidadCasa else Ajustes.calidadFuera
+
+    /**
+     * La elegida en la ficha para un título, que manda sobre la de casa o la de fuera mientras la app siga abierta. Va por
+     * título y no por fichero: en una serie vale para todos los episodios.
+     */
+    @Volatile private var deTitulo: Pair<Int, Calidad>? = null
+    fun elegirPara(itemId: Int, c: Calidad?) { deTitulo = c?.let { itemId to it } }
+    fun elegidaPara(itemId: Int): Calidad? = deTitulo?.takeIf { it.first == itemId }?.second
+    fun para(itemId: Int): Calidad = elegidaPara(itemId) ?: actual()
+
+    /** Las que cambian algo en este vídeo: ni más resolución ni más peso de los que tiene. Una panorámica de 1920x800 es un 1080p. */
+    fun utiles(alto: Int, ancho: Int, bitrate: Long): List<Calidad> {
+      val comoDe = maxOf(alto, ancho * 9 / 16)
+      return entries.filter { it == ORIGINAL || ((comoDe <= 0 || it.altura <= comoDe * 1.08) && (bitrate <= 0 || it.kbps * 1000L < bitrate * 0.87)) }
+    }
 
     /** Guardarla para el sitio en el que se está. */
     fun recordar(c: Calidad) {

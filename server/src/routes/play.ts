@@ -6,7 +6,7 @@ import { anotarConversion, cabe, MENSAJE_OCUPADO, puntosDe } from '../media/cupo
 import { mirarPlex } from '../media/plex.ts';
 import { argsColchon, claveAnterior, COLCHON, corteLimpio, type ModoCorte } from '../media/claves.ts';
 import { cabecera, cerrarApple, listaDe, maestra, peldanyos, salidaAudio, trozo, type CapsApple } from '../media/hls-apple.ts';
-import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos, CALIDADES } from '../media/hls.ts';
+import { audioEnvolvente, cerrarSesiones, cerrarSesionesDe, calidadDeNombre, escalera, listaDeCalidad, listaMaestra, segmento, troceado, numeroDeSegmentos } from '../media/hls.ts';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { readFile, rename, stat as statAsync, unlink, writeFile } from 'node:fs/promises';
@@ -34,6 +34,8 @@ import { enCasa } from '../media/en-casa.ts';
 import type { ServerResponse } from 'node:http';
 import { estadoLimite, MENSAJE_LIMITE } from '../media/limite-diario.ts';
 import { mapaSubtitulos } from '../media/mapa-subtitulos.ts';
+import { guardadoVale, videoDesde } from '../media/subtitulo-guardado.ts';
+import { subtituloParaQuemar, type Quemado } from '../media/subtitulo-quemado.ts';
 import { autoEnriquecerPeliculaEnSegundoPlano, fusionarNombresConTiemposLocales, obtenerCapitulosBd, sonCapitulosGenericos } from '../media/chapterdb.ts';
 
 function caps(req: FastifyRequest): ClientCaps {
@@ -392,14 +394,14 @@ export const lecturasDeSubtitulos = () => lecturas;
  * Y en esa lectura se sacan TODAS las pistas de texto (22/12/2026): la web pide de golpe las del fichero y eran cuatro lecturas enteras a la vez del
  * mismo disco. `cacheDe` dice donde se guarda cada pista. Cada una va a un temporal y se renombra al final: a medias no cuenta.
  */
-export async function extraerSubtituloIncrustado(ruta: string, streamIndex: number, textuales: number[], cacheDe: (indice: number) => string): Promise<string> {
+export async function extraerSubtituloIncrustado(ruta: string, streamIndex: number, textuales: number[], cacheDe: (indice: number) => string, desde = 0): Promise<string> {
   const deOtro = extracciones.get(ruta);
   if (deOtro) {
     await deOtro;
     // Si a la suya le fallo esta pista, se intenta aqui; lo normal es que ya este guardada.
-    if (!existsSync(cacheDe(streamIndex))) return extraerSubtituloIncrustado(ruta, streamIndex, [], cacheDe);
+    if (!guardadoVale(cacheDe(streamIndex), desde)) return extraerSubtituloIncrustado(ruta, streamIndex, [], cacheDe, desde);
   } else {
-    const pistas = [...new Set([streamIndex, ...textuales])].filter((i) => i === streamIndex || !existsSync(cacheDe(i)));
+    const pistas = [...new Set([streamIndex, ...textuales])].filter((i) => i === streamIndex || !guardadoVale(cacheDe(i), desde));
     const tarea = (async () => {
       const parte = (i: number) => `${cacheDe(i)}.parte`;
       const correr = (cuales: number[]) => new Promise<boolean>((hecho) => {
@@ -421,6 +423,8 @@ export async function extraerSubtituloIncrustado(ruta: string, streamIndex: numb
     extracciones.set(ruta, tarea);
     await tarea;
   }
+  // Si no ha salido, mejor nada que los de la versión anterior.
+  if (!guardadoVale(cacheDe(streamIndex), desde)) return '';
   return readFile(cacheDe(streamIndex), 'utf8').catch(() => '');
 }
 
@@ -935,17 +939,46 @@ export default async function playRoutes(app: FastifyInstance) {
 
   const arrastrar = (q: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    for (const k of ['audio', 'audiomode', 'downmix', 'normalize', 'audiodelay', 'token', 'surround']) {
+    for (const k of ['audio', 'audiomode', 'downmix', 'normalize', 'audiodelay', 'token', 'surround', 'quemar']) {
       if (q[k] !== undefined) p.set(k, String(q[k]));
     }
     const s = p.toString();
     return s ? `?${s}` : '';
   };
 
+  /** `kbps=5000`: una sola calidad, la elegida a mano. */
+  const kbpsPedidos = (v: string | undefined) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 500 && n <= 100_000 ? n : 0;
+  };
   /** `max=720` limita la lista maestra a esa altura; cualquier otra cosa no limita. */
   const maxAltoPedido = (v: string | undefined) => {
     const n = Number(v);
     return Number.isInteger(n) && n >= 240 && n <= 4320 ? n : Infinity;
+  };
+
+  /** El subtítulo que hay que dibujar sobre la imagen (`quemar=embedded-3`), con el desfase guardado. `null` si la pista no existe. */
+  const quemadoDe = async (id: string, fileId: number, ruta: string, info: MediaInfo, segundo: number): Promise<Quemado | null> => {
+    const m = /^(embedded|external)-(\d{1,9})$/.exec(id);
+    if (!m) return null;
+    const n = Number(m[2]);
+    const pista = m[1] === 'embedded' ? info.subs.find((s) => s.streamIndex === n) : undefined;
+    const externo = m[1] === 'external'
+      ? (db.prepare('SELECT external FROM sub_tracks WHERE id = ? AND file_id = ? AND external IS NOT NULL').get(n, fileId) as { external: string } | undefined)?.external
+      : undefined;
+    if (!pista && !externo) return null;
+    const desfase = (db.prepare('SELECT offset_ms FROM sub_offsets WHERE file_id = ? AND track_id = ?').get(fileId, id) as { offset_ms: number } | undefined)?.offset_ms ?? 0;
+    const cache = join(SUBS_CACHE, `quemado-${fileId}-${id}.json`);
+    return subtituloParaQuemar({
+      ruta, id, indice: pista?.streamIndex, codec: pista?.codec, externo, desfase: desfase / 1000, cache,
+      desde: segundo, paso: troceado(info).duracion,
+      deVerdad: async () => {
+        const entero = (i: number) => `${cache}-${i}.vtt`;
+        const vtt = await extraerSubtituloIncrustado(ruta, n, [], entero);
+        await unlink(entero(n)).catch(() => {});
+        return vtt;
+      },
+    });
   };
 
   app.get('/api/play/:fileId/hls/master.m3u8', async (req, reply) => {
@@ -964,12 +997,21 @@ export default async function playRoutes(app: FastifyInstance) {
     // Solo al empezar: a quien ya está viendo no se le niegan los trozos.
     await mirarPlex();
     if (!cabe(puntosDe(info.video, 1080), sesionDe(req))) return reply.code(503).send({ error: MENSAJE_OCUPADO, ocupado: true });
+    // Aquí y no en el primer trozo: si no se pueden sacar (o tardan, que solo pasa en los pocos ficheros sin índice), que lo diga.
+    if (q.quemar) {
+      const listo = quemadoDe(q.quemar, fileId, row.path, info, Math.max(0, Number(q.desde) || 0));
+      listo.catch(() => {});
+      const que = await Promise.race([listo.catch(() => 'mal' as const), new Promise<'tarde'>((r) => setTimeout(r, 25_000, 'tarde').unref())]);
+      if (que === null) return reply.code(400).send({ error: 'Esa pista de subtítulos no existe' });
+      if (que === 'mal') return reply.code(503).send({ error: 'No se han podido sacar esos subtítulos del vídeo' });
+      if (que === 'tarde') return reply.code(503).send({ error: 'Los subtítulos de este vídeo tardan unos minutos la primera vez. Prueba en un rato o envíalo sin ellos.' });
+    }
     const audioIndexMaestro = pedidaMaestro ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
 
     return reply
       .header('Content-Type', 'application/vnd.apple.mpegurl')
       .header('Cache-Control', 'no-store')
-      .send(listaMaestra(fileId, info, arrastrar(q), audioEnvolvente(info, audioIndexMaestro, q.surround === '1'), maxAltoPedido(q.max)));
+      .send(listaMaestra(fileId, info, arrastrar(q), audioEnvolvente(info, audioIndexMaestro, q.surround === '1'), maxAltoPedido(q.max), kbpsPedidos(q.kbps)));
   });
 
   app.get('/api/play/:fileId/hls/:calidad.m3u8', async (req, reply) => {
@@ -983,7 +1025,7 @@ export default async function playRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Contenido no disponible para este perfil' });
     }
     const info = await mediaInfo(fileId);
-    if (!escalera(info).some((c) => c.nombre === calidad)) return reply.code(404).send({ error: 'Calidad desconocida' });
+    if (!escalera(info).some((c) => c.nombre === calidad) && !(/^\d+p\d+$/.test(calidad) && calidadDeNombre(calidad))) return reply.code(404).send({ error: 'Calidad desconocida' });
 
     return reply
       .header('Content-Type', 'application/vnd.apple.mpegurl')
@@ -1005,7 +1047,7 @@ export default async function playRoutes(app: FastifyInstance) {
     }
     const info = await mediaInfo(fileId);
 
-    const cal = CALIDADES.find((c) => c.nombre === calidad);
+    const cal = calidadDeNombre(calidad);
     if (!cal) return reply.code(404).send({ error: 'Calidad desconocida' });
 
     // El trozo tiene que ser uno que exista: entero, no negativo y dentro de la duración. Sin esto, `-5` o `99999999`
@@ -1021,6 +1063,8 @@ export default async function playRoutes(app: FastifyInstance) {
     const audioIndex = pedidaTrozo ?? info.audio.find((a) => a.default)?.streamIndex ?? info.audio[0]?.streamIndex ?? 0;
 
     try {
+      const quemado = q.quemar ? await quemadoDe(q.quemar, fileId, row.path, info, numero * troceado(info).duracion) : undefined;
+      if (quemado === null) return reply.code(400).send({ error: 'Esa pista de subtítulos no existe' });
       const datos = await segmento({
         fileId,
         path: row.path,
@@ -1031,6 +1075,7 @@ export default async function playRoutes(app: FastifyInstance) {
         audioOptions: opcionesAudio(q, info.audio.find((a) => a.streamIndex === audioIndex)?.channels ?? 2),
         audioDelayMs: Math.max(-10_000, Math.min(10_000, Number(q.audiodelay ?? 0) || 0)),
         surround: q.surround === '1',
+        quemado,
         dispositivo: sesionDe(req) ?? undefined,
       });
       return reply.header('Content-Type', 'video/mp2t').header('Cache-Control', 'no-store').send(datos);
@@ -1203,12 +1248,13 @@ export default async function playRoutes(app: FastifyInstance) {
       // SQLite reutiliza el número de un extra borrado: con la ruta en el nombre, el nuevo no hereda sus subtítulos.
       const cacheDe = (i: number) => join(SUBS_CACHE, `${extra ? 'extra-' + createHash('sha1').update(extra.path).digest('hex') : fileId}-${i}.vtt`);
       const cachePath = cacheDe(streamIndex);
-      if (existsSync(cachePath)) {
+      const file = extra ?? fileRow(Number(fileId));
+      if (!file) return reply.code(404).send('');
+      const enDisco = await videoDesde(file.path);
+      if (guardadoVale(cachePath, enDisco)) {
         const vtt = readFileSync(cachePath, 'utf8');
         return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
       }
-      const file = extra ?? fileRow(Number(fileId));
-      if (!file) return reply.code(404).send('');
 
       const info = await mediaInfo(Number(fileId));
       const subInfo = info.subs.find((s) => s.streamIndex === streamIndex);
@@ -1219,7 +1265,7 @@ export default async function playRoutes(app: FastifyInstance) {
         return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
       }
 
-      const vtt = await extraerSubtituloIncrustado(file.path, streamIndex, info.subs.filter((s) => s.textual).map((s) => s.streamIndex), cacheDe);
+      const vtt = await extraerSubtituloIncrustado(file.path, streamIndex, info.subs.filter((s) => s.textual).map((s) => s.streamIndex), cacheDe, enDisco);
       return reply.send(ajuste !== 0 ? desplazarVtt(vtt, ajuste) : vtt);
     }
 
